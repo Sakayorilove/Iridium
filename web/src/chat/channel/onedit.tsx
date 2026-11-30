@@ -10,14 +10,14 @@ import { api } from "../../api/client";
 import type { ChannelMembers, Trigger } from "../../api/types.gen";
 import { t } from "../../i18n";
 import { toast } from "../../toast";
-import { cn, IconKey, MenuPortal } from "../../ui";
+import { cn, IconKey, MenuPortal, MENU_ITEM } from "../../ui";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { triggerWords, useRecvName, useRecvOptions } from "./recv";
 import { dailyCron, EVENTS, triggerLine } from "./scripts";
 
 const POPUP = "g-unfold glass thick float rounded-lg p-1.5 text-ink outline-none";
-const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill data-popup-open:bg-fill pointer-coarse:h-9";
+const ITEM = MENU_ITEM;
 const ROW = "flex min-h-7 items-center gap-1 text-sm leading-5";
 const INPUT = "no-ring h-7 min-w-0 flex-1 rounded-md bg-fill px-2 text-sm placeholder:text-ink-3";
 
@@ -88,7 +88,7 @@ function AddMenu({ channel, session, add, type }: { channel: string; session: st
   );
   return (
     <Menu.Root>
-      <Menu.Trigger aria-label={t("on.add")} className="g-press grid size-6 place-items-center rounded-md text-ink-2 hover:bg-fill hover:text-ink data-popup-open:bg-fill pointer-coarse:size-8">
+      <Menu.Trigger aria-label={t("on.add")} className="g-press grid size-6 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-8">
         <Plus size={14} />
       </Menu.Trigger>
       <MenuPortal>

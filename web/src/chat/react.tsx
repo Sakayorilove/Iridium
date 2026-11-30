@@ -13,7 +13,7 @@ import { LOCAL_ME, useApps, useMe } from "../data";
 import { t } from "../i18n";
 import { useList } from "../store";
 import { errText, toast } from "../toast";
-import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal } from "../ui";
+import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal, MENU_ITEM, MENU_KEY } from "../ui";
 import { Face } from "./channel/face";
 import { acts } from "./copyable";
 import { EMOJI, recentEmoji, ROW, usedEmoji } from "./emoji";
@@ -27,7 +27,7 @@ export { reactionLine, recalls } from "./reactions";
  *  bubble with a face beside it (left, right), its reactions under the bubble. */
 export type Act = { channel: string; seq?: number; key?: BlockOf; may: boolean; side?: "left" | "right" };
 
-const ITEM = "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-base outline-none select-none data-highlighted:bg-fill pointer-coarse:h-9";
+const ITEM = MENU_ITEM;
 const POPUP = "g-unfold glass thick float rounded-lg text-ink outline-none";
 
 /** act's number, as given or as its block is known; and what the server is to be told it is by. */
@@ -60,7 +60,7 @@ export function ReactRows({ act }: { act: Act }) {
   if (!act.may || !id) return null;
   const has = (e: string) => list.some((r) => r.emoji === e && r.users.some(mine));
   const key = (e: string) => (
-    <Menu.Item key={e} onClick={() => toggle(act, id, e, has(e))} aria-label={e} aria-pressed={has(e)} className={cn("grid size-8 cursor-default place-items-center rounded-md text-md leading-none outline-none select-none data-highlighted:bg-fill pointer-coarse:size-10", has(e) && "bg-fill-2")}>
+    <Menu.Item key={e} onClick={() => toggle(act, id, e, has(e))} aria-label={e} aria-pressed={has(e)} className={cn(MENU_KEY, "text-md leading-none", has(e) && "g-picked-in")}>
       {e}
     </Menu.Item>
   );
@@ -70,7 +70,7 @@ export function ReactRows({ act }: { act: Act }) {
       <div className="grid grid-cols-6 justify-items-center">
         {recent.slice(0, ROW - 1).map(key)}
         <Menu.SubmenuRoot>
-          <Menu.SubmenuTrigger aria-label={t("top.more")} className="grid size-8 cursor-default place-items-center rounded-md text-ink-2 outline-none select-none data-highlighted:bg-fill data-popup-open:bg-fill pointer-coarse:size-10">
+          <Menu.SubmenuTrigger aria-label={t("top.more")} className={`${MENU_KEY} text-ink-2`}>
             <SmilePlus size={17} />
           </Menu.SubmenuTrigger>
           <MenuPortal>
@@ -165,7 +165,7 @@ function Chip({ r, on, ring, press }: { r: ReactionSum; on: boolean; ring?: bool
           e.preventDefault();
           setOpen(true);
         }}
-        className={cn("g-fade inline-flex h-6 items-center rounded-full text-xs select-none [-webkit-touch-callout:none] pointer-coarse:h-7", on ? "bg-fill-2 text-ink shadow-[inset_0_0_0_0.5px_var(--edge)]" : "bg-fill text-ink-3", ring && "ring-2 ring-paper")}
+        className={cn("g-fade inline-flex h-6 items-center rounded-full text-xs select-none [-webkit-touch-callout:none] pointer-coarse:h-7", on ? "g-picked text-ink" : "bg-fill text-ink-3", ring && "ring-2 ring-paper")}
       >
         <button type="button" disabled={!press} onClick={press} aria-label={r.emoji} aria-pressed={on} className="g-press grid h-full place-items-center pr-1 pl-2 text-sm leading-none">
           {r.emoji}
