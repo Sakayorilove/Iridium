@@ -121,6 +121,7 @@ type Server struct {
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
+	halts   halts   // why each session's last turn failed, as its agent told it (halts.go)
 	// channelsSeq: the state "channels", up by one at each change of a channel's members.
 	channelsSeq atomic.Int64
 	// scripts: the channels' scripts running and waiting (scripts.go); scriptsSeq, the state
@@ -197,9 +198,12 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// are said where it was called before the call closes.
 	s.sat.OnTaken(s.answers.took)
 	s.sat.OnTurnStart(func(id string) { s.answers.add(id, func() { s.twins.drop(id); s.turnBegan(id) }) })
-	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool) {
+	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool, failed string) {
 		taken, self := s.answers.ended(id)
-		s.answers.add(id, func() { s.turnEnded(id, taken, self, background) })
+		s.answers.add(id, func() {
+			s.halts.fail(id, failed)
+			s.turnEnded(id, taken, self, background)
+		})
 	})
 	m.SetInChannel(s.inSharedChannel)
 	m.SetChannelOf(s.channelOf)
@@ -450,9 +454,6 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	setup, first := req.Members, ""
 	if setup != nil {
 		first, req.Text, req.Members = req.Text, "", nil
-		if len(setup.Agents) >= MaxAgents {
-			return "", &createError{errFull}
-		}
 		for _, a := range append([]api.NewMember{{Nick: setup.Nick}}, setup.Agents...) {
 			if a.Nick != "" && !deliver.ValidNick(a.Nick) {
 				return "", &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
@@ -690,17 +691,9 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logf("server: %s: interrupt asked by %s", id, who)
 	// Who stopped it, for the line its channel gets (kumo, 2026-11-28: not a bare 无回复).
-	if c.session != id {
-		name := c.Name
-		if c.Host() && !c.byAgent() {
-			name = "Iridium"
-		} else if c.session != "" {
-			name = "@" + cmp.Or(s.ch.Nick(c.session), c.session)
-		}
-		s.stoppedBy.Store(id, name)
-	}
+	marked := c.session != id && s.markStopped(c, id)
 	err := s.m.Interrupt(ctx, id)
-	if err != nil {
+	if err != nil && marked {
 		s.stoppedBy.Delete(id)
 	}
 	s.done(w, err)
@@ -721,7 +714,38 @@ func (s *Server) stopTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
-	s.done(w, s.m.Stop(r.Context(), r.PathValue("id")))
+	id := r.PathValue("id")
+	// Its process stopped by another than its agent: its turn's calls told as stopped too.
+	if c := callerOf(r); c.session != id {
+		s.markStopped(c, id)
+	}
+	s.done(w, s.m.Stop(r.Context(), id))
+}
+
+// markStopped keeps who stops session id's turn (c, not its own agent), by name, for the lines its
+// calls get (closeCalls); only for a turn at work: one already over is not this stop's, and a
+// mark left by it would name a later turn's silence. Whether it was kept.
+func (s *Server) markStopped(c caller, id string) bool {
+	if st, err := s.m.State(id); err != nil || st.Status == api.StatusIdle {
+		return false
+	}
+	s.stoppedBy.Store(id, stopperName(s, c.session, c))
+	return true
+}
+
+// stopperName is how the line of a stopped call names who stopped it: Iridium for the host's
+// own page, an agent by its nick, a login by its name.
+func stopperName(s *Server, session string, c ...caller) string {
+	if session != "" {
+		return "@" + cmp.Or(s.ch.Nick(session), session)
+	}
+	if len(c) > 0 {
+		if c[0].Host() && !c[0].byAgent() {
+			return "Iridium"
+		}
+		return c[0].Name
+	}
+	return ""
 }
 
 var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|prefs|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
@@ -744,8 +768,8 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 }
 
 // MaxWatch is how many states one stream carries: the page's own, and a channel's agents'
-// (their sessions and contexts, MaxAgents of them).
-const MaxWatch = 40
+// (their sessions and contexts; a channel's agents are not limited, this only bounds a stream).
+const MaxWatch = 512
 
 // watchStates sends c the states keys name (at most MaxWatch) and the drafts,
 // through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.

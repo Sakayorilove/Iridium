@@ -168,6 +168,7 @@ type Driver struct {
 	mode     string // the mode the session should be in
 	ready    chan struct{}
 	failed   error         // the handshake failed
+	turnErr  string        // why the run's last dsh turn failed (turn/end error, blocked); "" it did not
 	gone     chan struct{} // closed when the attached process ends
 	ending   bool          // shut down for an interrupt
 
@@ -229,9 +230,11 @@ func (d *Driver) reset() {
 	d.subagents, d.tasks = nil, nil
 	d.state = agent.Idle
 	d.starting, d.started, d.outstanding, d.asks = false, "", "", nil
-	d.reply, d.run, d.context, d.window, d.compact = "", agent.Tokens{}, 0, 0, false
+	// The window is kept: dsh tells it (request/context) only when it changes from what the
+	// session recorded, so a resumed session's requests say nothing of it.
+	d.reply, d.run, d.context, d.compact = "", agent.Tokens{}, 0, false
 	d.model, d.effort, d.version, d.perm, d.plan, d.planKnown = "", "", "", "", false, false
-	d.failed, d.ending = nil, false
+	d.failed, d.ending, d.turnErr = nil, false, ""
 }
 
 func closed() chan struct{} {
@@ -628,7 +631,7 @@ func (d *Driver) waitPrompted(ctx context.Context) error {
 }
 
 // Send writes a message: session/prompt, or session/query for the commands dsh runs itself
-// (RunsItself). One while a run goes waits in dsh's inbox and runs next in the same run.
+// (RunsItself). One while a run goes is marked steer: it joins the run at its next step.
 func (d *Driver) Send(ctx context.Context, m agent.Message) error {
 	text := m.Text.String()
 	if m.ID == "" || (text == "" && len(m.Images) == 0) {
@@ -683,7 +686,13 @@ func (d *Driver) Send(ctx context.Context, m agent.Message) error {
 		<-c.ch
 		close(prompted)
 	}()
-	if err := d.write(request(id, method, map[string]any{"sessionId": d.sessionID(), "contentBlocks": blocks})); err != nil {
+	params := map[string]any{"sessionId": d.sessionID(), "contentBlocks": blocks}
+	if busy && !command {
+		// Into the running turn at its next step (the plugin's server; a stock one ignores it
+		// and runs it next, as a followup). session/query takes no other key.
+		params["steer"] = true
+	}
+	if err := d.write(request(id, method, params)); err != nil {
 		d.mu.Lock()
 		delete(d.pending, id)
 		if d.outstanding == m.ID {
@@ -1436,12 +1445,27 @@ func (d *Driver) event(e *event) {
 	case "turn/end":
 		var v struct {
 			Reason struct {
-				Kind string `json:"kind"`
+				Kind  string `json:"kind"`
+				Error *struct {
+					Message string `json:"message"`
+				} `json:"error"`
 			} `json:"reason"`
 		}
 		_ = json.Unmarshal(e.Data, &v)
-		if v.Reason.Kind == "error" || v.Reason.Kind == "blocked" {
+		// Its words go to Iridium at the run's end (TurnFailed): dsh's record does not keep them.
+		// A later turn of the same run that does not fail (a retry, a message joined) clears it.
+		switch v.Reason.Kind {
+		case "error", "blocked":
 			d.emitLocked(agent.ProtocolError{Reason: "turn_" + v.Reason.Kind, Detail: string(e.Data)})
+			d.turnErr = "dsh: " + v.Reason.Kind
+			if v.Reason.Error != nil && v.Reason.Error.Message != "" {
+				d.turnErr = v.Reason.Error.Message
+			}
+		case "max-tokens":
+			d.turnErr = "The reply reached the maximum output tokens."
+		case "aborted", "interrupted":
+		default:
+			d.turnErr = ""
 		}
 	default:
 		if !ignored[e.Type] {
@@ -1642,6 +1666,10 @@ func (d *Driver) end(compactOnly bool) {
 	}
 	d.state = agent.Idle
 	d.emitLocked(agent.StateChange{State: agent.Idle})
+	if d.turnErr != "" {
+		d.emitLocked(agent.TurnFailed{Why: d.turnErr})
+		d.turnErr = ""
+	}
 	d.emitLocked(agent.TurnEnd{Reply: d.reply, CompactOnly: compactOnly, Background: len(d.tasks) > 0})
 	d.reply = ""
 }
@@ -1653,6 +1681,7 @@ func (d *Driver) move(s agent.State, input string) {
 	}
 	d.state = s
 	if was == agent.Idle {
+		d.turnErr = ""
 		d.reply = ""
 		d.emitLocked(agent.TurnStart{Input: input})
 	}

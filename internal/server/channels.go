@@ -43,40 +43,6 @@ import (
 // the words under their number and what the channel said since it last read it (package
 // strategy plans it, assemble writes it, and what was given is kept: store.Injection).
 
-// MaxAgents is how many agents a channel may have invited; those its agents launched (Spawned,
-// by an agent in it) are not counted (docs/channels.md "成员"). MaxAll: how many in all.
-const (
-	MaxAgents = 8
-	MaxAll    = 32
-)
-
-// atMost is a channel full at max agents, each counted (a test's).
-func atMost(max int) func([]string) bool {
-	return func(agents []string) bool { return len(agents) >= max }
-}
-
-// full is channel ch's room for one more agent: launched (started by an agent in it) or not.
-// Those counts passes over (archived) are not counted.
-func (s *Server) full(ch string, launched bool) func([]string) bool {
-	return func(agents []string) bool {
-		agents = slices.DeleteFunc(slices.Clone(agents), func(a string) bool { return !s.counts(ch, a) })
-		if len(agents) >= MaxAll {
-			return true
-		}
-		if launched {
-			return false
-		}
-		invited := slices.DeleteFunc(agents, func(a string) bool { return s.launchedIn(ch, a, agents) })
-		return len(invited) >= MaxAgents
-	}
-}
-
-// launchedIn: session a was started for channel ch by one of its agents.
-func (s *Server) launchedIn(ch, a string, agents []string) bool {
-	sp := s.spawnedOf(a)
-	return sp != nil && sp.Channel == ch && sp.By != "" && sp.By != a && slices.Contains(agents, sp.By)
-}
-
 // link is where a session's turn stands in a channel's run: the agents passing what is said
 // there on to each other since a person last spoke in it. origin: that person; epoch: which run
 // of the channel (a person speaking begins the next); hop: how many agents (or scripts) in a row
@@ -531,6 +497,7 @@ func (s *Server) turnBegan(id string) {
 	over := s.calls.take(id, func(c called) bool { return c.old })
 	unlock()
 	s.closeCalls(id, over)
+	s.halts.over(id)
 }
 
 // turnEnded: a turn of session's agent ended (also one cut short, its process gone); taken, the
@@ -639,7 +606,8 @@ func (s *Server) answering(id string, taken []string, self bool) (called, bool) 
 }
 
 // closeCalls closes calls over of session id, whose turn ended (turnEnded): each it said nothing
-// for is told in its channel.
+// for is told in its channel; one whose turn was stopped (by a person, another agent) as stopped,
+// not as said nothing.
 func (s *Server) closeCalls(id string, over []called) {
 	done := map[string]bool{}
 	// Stopped by someone: said so, by whom, not as a silence (kumo, 2026-11-28).
@@ -655,8 +623,13 @@ func (s *Server) closeCalls(id string, over []called) {
 		done[c.Channel] = true
 		nick := s.ch.Nick(id)
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
-		// (kumo, 2026-11-15: not a bare 无回复).
-		why, words := s.turnError(id), ""
+		// (kumo, 2026-11-15: not a bare 无回复). As its agent told it (every agent but Claude,
+		// whose record has it): its own channel has its error line already.
+		told := s.halts.why(id)
+		if told != "" && c.Channel == id {
+			continue
+		}
+		why, words := cmp.Or(errorWords(s.MaskText(told)), s.turnError(id)), ""
 		// Called by another agent and nothing to say: nothing is told either (kumo, 2026-11-16);
 		// only one a person called, one stopped, or one whose turn failed, leaves its line.
 		if !stopped && why == "" && (c.React || s.agentSaid(c.Channel, c.Seq)) {
@@ -673,16 +646,24 @@ func (s *Server) closeCalls(id string, over []called) {
 			words = fmt.Sprintf("无回复（#%d）", c.Seq)
 		}
 		s.sat.Note(c.Channel, "@"+nick+" "+words, "", &ev)
-		// Started by another agent for this channel: that one is told too.
-		if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel {
-			if in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq); err == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				if _, _, err := s.m.SendAs(ctx, sp.By, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
-					s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, sp.By, id, err)
-				}
-				cancel()
-			}
+		// Started by another agent for this channel: that one is told too, unless it stopped it.
+		if sp := s.spawnedOf(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && ev.By == stopperName(s, sp.By)) {
+			s.tellSilent(sp.By, id, nick, c)
 		}
+	}
+}
+
+// tellSilent tells session by, which started session id for c's channel, that id said nothing
+// there for c.
+func (s *Server) tellSilent(by, id, nick string, c called) {
+	in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, _, err := s.m.SendAs(ctx, by, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
+		s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, by, id, err)
 	}
 }
 
@@ -947,8 +928,6 @@ func (s *Server) membersGet(w http.ResponseWriter, r *http.Request) {
 // memberFault answers with a membership's error.
 func (s *Server) memberFault(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errFull):
-		refuse(w, http.StatusConflict, "full", err.Error())
 	case errors.Is(err, channel.ErrOn):
 		refuse(w, http.StatusUnprocessableEntity, "bad_on", err.Error())
 	case errors.Is(err, channel.ErrNick), errors.Is(err, channel.ErrPeople):
@@ -1023,12 +1002,6 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 // the channel's folder) as any session is: listed in its folder, with a channel of its own.
 // Where it was started and by whom is kept (Spawned). The session it is.
 func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.SessionState, req api.NewMember) (string, error) {
-	// Before a session is started for it; Join counts again, one at a time. One an agent in it
-	// starts is launched (not counted among those invited).
-	launched := req.Session == "" && c.session != "" && s.ch.Speaks(ch, c.session)
-	if s.full(ch, launched)(s.ch.Agents(ch)) {
-		return "", errFull
-	}
 	if req.Nick != "" && !deliver.ValidNick(req.Nick) {
 		return "", channel.ErrNick
 	}
@@ -1070,7 +1043,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	// Its nick with the joining: one that does not join keeps the nick it had.
 	m, err := channel.Member{}, s.ring(ch, store.AgentMember(id), req.On)
 	if err == nil {
-		m, err = s.ch.Join(ch, id, req.On, req.Nick, s.harnessOf, s.full(ch, launched))
+		m, err = s.ch.Join(ch, id, req.On, req.Nick, s.harnessOf)
 	}
 	if err != nil {
 		if started {
@@ -1079,9 +1052,6 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 				s.logf("server: forgetting where %s was started: %v", id, err)
 			}
 			_ = s.m.ArchiveTree(ctx, id, true)
-		}
-		if errors.Is(err, channel.ErrFull) {
-			err = errFull
 		}
 		return "", err
 	}
@@ -1092,8 +1062,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 
 // launch puts session id, just started by session by's agent (ir new), in the channel by works
 // for (docs/channels.md "拉起"): the one whose call it is answering, else its own. It is there as
-// one invited by it (Spawned, recv at), not counted among those invited. No room: the session
-// goes to the archive, and errFull. first: the words it was started with, given it as a call
+// one invited by it (Spawned, recv at). Not joined: the session goes to the archive. first: the words it was started with, given it as a call
 // from by in that channel (as by's own words there would be), its answer said there (kumo,
 // 2026-11-16: not kept in its own session, a face that flashed up and went).
 func (s *Server) launch(c caller, by, id, first string) error {
@@ -1108,7 +1077,7 @@ func (s *Server) launch(c caller, by, id, first string) error {
 		ch = by
 	}
 	s.keepSpawned(id, api.Spawned{By: by, Channel: ch})
-	m, err := s.ch.Join(ch, id, nil, "", s.harnessOf, s.full(ch, true))
+	m, err := s.ch.Join(ch, id, nil, "", s.harnessOf)
 	if err != nil {
 		if err := s.st.Keep(spawnedKey(id), ""); err != nil {
 			s.logf("server: forgetting where %s was started: %v", id, err)
@@ -1116,9 +1085,6 @@ func (s *Server) launch(c caller, by, id, first string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = s.m.ArchiveTree(ctx, id, true)
-		if errors.Is(err, channel.ErrFull) {
-			err = errFull
-		}
 		return &createError{err}
 	}
 	s.logf("server: channel %s: %s launched %s as @%s", ch, by, id, m.Nick)
@@ -1154,8 +1120,7 @@ func (s *Server) firstWords(c caller, by, id, first string) error {
 	return err
 }
 
-// counts: session's agent is one channel ch gives messages to and counts among its agents
-// (MaxAgents): the channel's own always; one in it by a subscription unless its session is in
+// counts: session's agent is one channel ch gives messages to: the channel's own always; one in it by a subscription unless its session is in
 // the archive (it is passed over until it is shown again) or gone.
 func (s *Server) counts(ch, session string) bool {
 	if session == ch {
@@ -1350,9 +1315,6 @@ func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSessi
 	if req.Members != nil {
 		setup = *req.Members
 	}
-	if len(setup.Agents) > MaxAgents {
-		return false, &createError{errFull}
-	}
 	for _, a := range setup.Agents {
 		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
 			return false, &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
@@ -1406,8 +1368,6 @@ func (s *Server) spawnedOf(id string) *api.Spawned {
 	}
 	return &sp
 }
-
-var errFull = fmt.Errorf("a channel has at most %d agents invited, %d in all", MaxAgents, MaxAll)
 
 // peoplePut sets who the channel's people are; the one who sets them stays one.
 func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
