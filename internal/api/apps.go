@@ -43,6 +43,11 @@ type App struct {
 	// runs agents or command lines (an executor: ir join, a dsh plugin) last said in its hello;
 	// nil for any other app.
 	Computer *Computer `json:"computer,omitempty"`
+	// OnHost, HostHome: a computer whose executor says (in its hello) it is on Iridium's own
+	// machine; and that its home is Iridium's home folder, so it runs as Iridium's OS user (or one
+	// sharing that home). As it says them: not proof. Not known of an app that is no computer.
+	OnHost   bool `json:"onHost,omitempty"`
+	HostHome bool `json:"hostHome,omitempty"`
 	// Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
 	// PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
 	// paired at the host since, and for any app not a computer.
@@ -122,8 +127,36 @@ type Login struct {
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
 	// Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
-	// their app is.
-	Class Class `json:"class,omitempty"`
+	// their app is. Channels: a basic one's, the channels it enters (to who manages only).
+	Class    Class    `json:"class,omitempty"`
+	Channels []string `json:"channels,omitempty"`
+}
+
+// SetClass is PUT /v1/internal/apps/ir_web/logins/{login}/class: the login trusted, or basic with
+// the channels it enters (each a channel of its own, not an agent's session nor two people's).
+type SetClass struct {
+	Class    Class    `json:"class"`
+	Channels []string `json:"channels,omitempty"`
+}
+
+// ClassState answers PUT …/class: the login's class and channels now. Warn: each agent of a
+// channel given that runs unattended (an approval mode that asks nobody): what a basic login
+// asks of it there it does with no one asked.
+type ClassState struct {
+	Class    Class       `json:"class"`
+	Channels []string    `json:"channels"`
+	Warn     []ClassWarn `json:"warn,omitempty"`
+}
+
+// ClassWarn is an agent that runs unattended in a channel a basic login is given: the channel
+// (its id, its name), the agent's kind, its nick there, its approval mode (the agent's own id
+// for it: auto, dontAsk, bypassPermissions, danger-full-access).
+type ClassWarn struct {
+	Channel string `json:"channel"`
+	Name    string `json:"name,omitempty"`
+	Agent   Agent  `json:"agent"`
+	Nick    string `json:"nick"`
+	Mode    string `json:"mode"`
 }
 
 // Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
@@ -232,10 +265,13 @@ type Me struct {
 	Public    bool   `json:"public"` // a public origin is set: passkeys are on
 }
 
-// NewInvite asks for a slot for a new login of ir_web, a trusted one. An agent's goes to a
-// confirmation that a trusted person (or the host) allows.
+// NewInvite asks for a slot for a new login of ir_web: trusted (the default), or basic with the
+// channels it is to enter. An agent's goes to a confirmation that a trusted person (or the host)
+// allows, who picks its class and channels there (NeedAnswer).
 type NewInvite struct {
-	Name string `json:"name,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Class    Class    `json:"class,omitempty"`
+	Channels []string `json:"channels,omitempty"`
 }
 
 // AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
@@ -317,6 +353,9 @@ type Need struct {
 	// the app or login of ir_web that began the turn, if known.
 	Card   *Card  `json:"card,omitempty"`
 	Origin string `json:"origin,omitempty"`
+	// Channels: invite, the channels the asking agent was called in, which a basic login it
+	// makes enters unless the answer says other ones.
+	Channels []string `json:"channels,omitempty"`
 }
 
 // Needs is the carried state "needs" (GET /v1/internal/needs): the pending ones, oldest first, as the
@@ -345,6 +384,9 @@ type NeedAnswer struct {
 	Name string `json:"name,omitempty"`
 	// AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
 	AgentsOff []string `json:"agentsOff,omitempty"`
+	// Class, Channels: invite, the login it makes (none said: basic, with Need.Channels).
+	Class    Class    `json:"class,omitempty"`
+	Channels []string `json:"channels,omitempty"`
 }
 
 // PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,
@@ -369,6 +411,11 @@ type PairRequest struct {
 	Wants json.RawMessage `json:"wants,omitempty" tstype:"-"`
 	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
 	Login *PairLogin `json:"login,omitempty"`
+	// OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
+	// Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
+	// Iridium's OS user (or one sharing that home). Both as the app says them: not proof.
+	OnHost   bool `json:"onHost,omitempty"`
+	HostHome bool `json:"hostHome,omitempty"`
 }
 
 // PairLogin is the login a pairing app speaks as. Name: ID when not given.

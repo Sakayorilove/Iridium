@@ -122,6 +122,10 @@ type Session struct {
 	// Bare: a channel that is no session's (docs/channels.md): no agent of its own, no record;
 	// what is said in it is its messages. Listed as a session is, in its folder.
 	Bare bool `json:"bare,omitempty"`
+	// DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a basic login may be
+	// given (PUT …/class takes these alone): a channel of its own, not two people's.
+	DM        bool `json:"dm,omitempty"`
+	Grantable bool `json:"grantable,omitempty"`
 	// Agents: of a session whose channel has several agents (docs/channels.md), all of them in
 	// the order they joined, itself first. In: the channels it is in beside its own. Spawned:
 	// where it was started, if for a channel.
@@ -474,6 +478,9 @@ type NewSession struct {
 	Name string `json:"-"`
 	// ForChannel: started directly for a shared channel (not of the JSON; set by the server).
 	ForChannel bool `json:"-"`
+	// Input: the id Text is given under (not of the JSON; set by the server, which notes whose
+	// it is first); "": one is made.
+	Input string `json:"-"`
 }
 
 // Send gives the session a message: a new turn when idle; while a turn runs it joins that turn

@@ -1,10 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +18,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/secrets"
-	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
@@ -36,6 +39,8 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}", s.approver(s.removeLogin))
 	// An app (and its logins) trusted or not: a trusted person sets it.
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/trusted", s.approver(s.putAppTrusted))
+	// A login of ir_web's class, a basic one's channels: a trusted person sets them (basic.go).
+	mux.HandleFunc("PUT /v1/internal/apps/ir_web/logins/{login}/class", s.approver(s.putClass))
 	mux.HandleFunc("POST /v1/internal/invites", s.manage(s.invite))
 	mux.HandleFunc("GET /v1/internal/needs", s.listNeeds) // needs_more.go
 	mux.HandleFunc("POST /v1/internal/needs/{id}", s.approver(s.answerNeed))
@@ -203,6 +208,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 	a := s.gate().Access()
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}, Full: true}
 	computers := s.computers()
+	hostHome, _ := os.UserHomeDir()
 	host, _ := s.gate().Endpoint(gate.HostID)
 	h := s.appOf(host)
 	h.Computer = s.hostComputer()
@@ -225,6 +231,9 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		app.Trusted = s.appTrusted(e.ID)
 		if m := computers[e.ID]; m != nil {
 			app.Computer, app.Online = m, m.Online
+			// On Iridium's machine (its hello said Iridium's machine id), as Iridium's user.
+			app.OnHost = m.Under == api.HostID
+			app.HostHome = app.OnHost && m.Home != "" && filepath.Clean(m.Home) == filepath.Clean(hostHome)
 			// One paired before its type was said is a computer all the same: one word for it.
 			if app.Type == "" {
 				app.Type = api.TypeComputer
@@ -252,8 +261,20 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		out.Invites = append(out.Invites, api.PendingInvite{ID: i.ID, Name: i.Name, Setup: i.Setup,
 			CreatedAt: ms(i.CreatedAt), ExpiresAt: ms(i.ExpiresAt)})
 	}
-	if !s.manager(callerOf(r)) {
+	if c := callerOf(r); !s.manager(c) {
+		full := out
 		out = publicApps(out)
+		if !s.trusted(c) {
+			out = s.sharedApps(c, out)
+		}
+		// Its own row with its passkeys' count, as the whole list has it.
+		for i, l := range out.Logins {
+			if c.Web() && l.App == gate.WebApp && l.ID == c.Login {
+				if j := slices.IndexFunc(full.Logins, func(x api.Login) bool { return x.App == l.App && x.ID == l.ID }); j >= 0 {
+					out.Logins[i].Passkeys = full.Logins[j].Passkeys
+				}
+			}
+		}
 	}
 	reply(w, http.StatusOK, out)
 }
@@ -433,14 +454,21 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.agent {
-		s.ask(w, c, api.NeedInvite, req.Name)
+		cf := s.asks.addNeed(api.Need{Kind: api.NeedInvite, Name: req.Name, Asker: c.Name, Session: c.session, Channels: s.inviteChannels(c.session)})
+		s.logf("server: %s asks a person for an invite (%s), need %s", c.Name, req.Name, cf.ID)
+		reply(w, http.StatusAccepted, api.Pending{Need: cf})
 		return
 	}
 	if !s.mayApprove(c) {
 		forbid(w, errApprove)
 		return
 	}
-	inv, err := s.makeInvite(req.Name)
+	slot, err := s.slotOf(req.Class, req.Channels)
+	if err != nil {
+		s.fault(w, err)
+		return
+	}
+	inv, err := s.makeInvite(req.Name, slot)
 	if err != nil {
 		s.gateDone(w, err)
 		return
@@ -455,21 +483,14 @@ func (s *Server) ask(w http.ResponseWriter, c caller, kind api.NeedKind, name st
 	reply(w, http.StatusAccepted, api.Pending{Need: cf})
 }
 
-// inviteSlot is what an invite keeps for the login that takes it (webapp.Invite.Perms): its class.
-// One that says none, or says it badly, makes a basic login with no channels (as one taken from
-// before 2026-11-30 said less than all).
-type inviteSlot struct {
-	Class api.Class `json:"class"`
-}
-
-// makeInvite makes a slot for a trusted login of ir_web (the only kind made yet; docs/api.md
-// "身份").
-func (s *Server) makeInvite(name string) (*api.Invite, error) {
-	slot, err := json.Marshal(inviteSlot{Class: api.ClassTrusted})
+// makeInvite makes a slot for a login of ir_web of the class (and channels) slot says
+// (docs/api.md "身份").
+func (s *Server) makeInvite(name string, slot inviteSlot) (*api.Invite, error) {
+	b, err := json.Marshal(slot)
 	if err != nil {
 		return nil, err
 	}
-	inv, err := s.web().CreateInvite(name, slot)
+	inv, err := s.web().CreateInvite(name, b)
 	if err != nil {
 		return nil, err
 	}
@@ -481,20 +502,26 @@ func (s *Server) makeInvite(name string) (*api.Invite, error) {
 	return out, nil
 }
 
-// joined is the gate's word that a login of ir_web registered: it takes its invite's class (the
-// first-run link's, trusted). Its row was made basic; till this is done it sees nothing.
+// joined is the gate's word that a login of ir_web registered: it takes its invite's class and
+// channels (the first-run link's: trusted). Its row was made basic; till this is done it sees
+// nothing. A channel gone since the invite was made is not given.
 func (s *Server) joined(j webapp.Joined) {
-	class := store.ClassBasic
-	var slot inviteSlot
-	if j.Setup || json.Unmarshal(j.Perms, &slot) == nil && slot.Class == api.ClassTrusted {
-		class = store.ClassTrusted
+	slot := readSlot(j.Perms)
+	if j.Setup {
+		slot = inviteSlot{Class: api.ClassTrusted}
 	}
-	if _, err := s.st.SetLoginClass(j.Endpoint.ID, class); err != nil {
+	var chs []string
+	for _, ch := range slot.Channels {
+		if s.grantable(ch) {
+			chs = append(chs, ch)
+		}
+	}
+	if _, err := s.setClass(j.Endpoint.ID, slot.Class, chs); err != nil {
 		s.logf("server: the new login %s's class: %v", j.Endpoint.ID, err)
+		s.trustChanged(j.Endpoint.ID)
 	}
-	s.trustChanged(j.Endpoint.ID)
-	if class != store.ClassTrusted {
-		s.logf("server: the new login %s is basic: its invite gave no class", j.Endpoint.Name)
+	if slot.Class != api.ClassTrusted {
+		s.logf("server: the new login %s is basic, in %d channels", j.Endpoint.Name, len(chs))
 	}
 }
 
@@ -539,7 +566,15 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		_, err = s.st.DeleteLogin(cf.App.ID, cf.Login)
 	case !a.Allow:
 	case cf.Kind == api.NeedInvite:
-		out.Invite, err = s.makeInvite(cf.Name)
+		// Basic unless the person says otherwise, in the channels the need offers or those said.
+		class, chs := cmp.Or(a.Class, api.ClassBasic), a.Channels
+		if chs == nil {
+			chs = cf.Channels
+		}
+		var slot inviteSlot
+		if slot, err = s.slotOf(class, chs); err == nil {
+			out.Invite, err = s.makeInvite(cf.Name, slot)
+		}
 		if err == nil {
 			st.Name, st.ExpiresAt = out.Invite.Name, out.Invite.ExpiresAt
 		}

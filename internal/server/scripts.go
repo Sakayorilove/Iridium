@@ -55,12 +55,12 @@ const (
 )
 
 func (s *Server) scriptRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts", s.scriptsGet)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts", s.scriptAdd)
-	mux.HandleFunc("PATCH /v1/internal/channels/{id}/scripts/{name}", s.scriptPatch)
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/scripts/{name}", s.scriptRemove)
-	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts/{name}/runs", s.scriptRunsGet)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts/{name}/run", s.scriptTry)
+	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts", s.trustedOnly(s.scriptsGet))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts", s.trustedOnly(s.scriptAdd))
+	mux.HandleFunc("PATCH /v1/internal/channels/{id}/scripts/{name}", s.trustedOnly(s.scriptPatch))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/scripts/{name}", s.trustedOnly(s.scriptRemove))
+	mux.HandleFunc("GET /v1/internal/channels/{id}/scripts/{name}/runs", s.trustedOnly(s.scriptRunsGet))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/scripts/{name}/run", s.trustedOnly(s.scriptTry))
 }
 
 // ---- the API ----
@@ -660,7 +660,7 @@ func (s *Server) scriptSay(x store.Script, text string, lk link, quote int64, ca
 		go func(t string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			if _, err := s.deliverTo(ctx, ch, t, seq, text, "", from, nil, s.chain.reach(who, lk)); err != nil {
+			if _, err := s.deliverTo(ctx, ch, t, seq, text, "", from, nil, s.chain.reach(who, lk), nil); err != nil {
 				s.logf("server: script %s of %s: message %d to %s: %v", x.Name, ch, seq, t, err)
 			}
 		}(t)

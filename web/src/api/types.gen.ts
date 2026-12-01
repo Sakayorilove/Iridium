@@ -153,6 +153,12 @@ export interface Session {
    */
   bare?: boolean;
   /**
+   * DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a basic login may be
+   * given (PUT …/class takes these alone): a channel of its own, not two people's.
+   */
+  dm?: boolean;
+  grantable?: boolean;
+  /**
    * Agents: of a session whose channel has several agents (docs/channels.md), all of them in
    * the order they joined, itself first. In: the channels it is in beside its own. Spawned:
    * where it was started, if for a channel.
@@ -789,6 +795,13 @@ export interface App {
    */
   computer?: Computer;
   /**
+   * OnHost, HostHome: a computer whose executor says (in its hello) it is on Iridium's own
+   * machine; and that its home is Iridium's home folder, so it runs as Iridium's OS user (or one
+   * sharing that home). As it says them: not proof. Not known of an app that is no computer.
+   */
+  onHost?: boolean;
+  hostHome?: boolean;
+  /**
    * Owner: whose computer it is, the login of ir_web that allowed its pairing (or set it later,
    * PUT /v1/internal/apps/{id}/owner); one there before 2026-11-30, the first login's; nil for one
    * paired at the host since, and for any app not a computer.
@@ -890,9 +903,40 @@ export interface Login {
   device?: Device;
   /**
    * Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
-   * their app is.
+   * their app is. Channels: a basic one's, the channels it enters (to who manages only).
    */
   class?: Class;
+  channels?: string[];
+}
+/**
+ * SetClass is PUT /v1/internal/apps/ir_web/logins/{login}/class: the login trusted, or basic with
+ * the channels it enters (each a channel of its own, not an agent's session nor two people's).
+ */
+export interface SetClass {
+  class: Class;
+  channels?: string[];
+}
+/**
+ * ClassState answers PUT …/class: the login's class and channels now. Warn: each agent of a
+ * channel given that runs unattended (an approval mode that asks nobody): what a basic login
+ * asks of it there it does with no one asked.
+ */
+export interface ClassState {
+  class: Class;
+  channels: string[];
+  warn?: ClassWarn[];
+}
+/**
+ * ClassWarn is an agent that runs unattended in a channel a basic login is given: the channel
+ * (its id, its name), the agent's kind, its nick there, its approval mode (the agent's own id
+ * for it: auto, dontAsk, bypassPermissions, danger-full-access).
+ */
+export interface ClassWarn {
+  channel: string;
+  name?: string;
+  agent: Agent;
+  nick: string;
+  mode: string;
 }
 /**
  * Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
@@ -1002,11 +1046,14 @@ export interface Me {
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of ir_web, a trusted one. An agent's goes to a
- * confirmation that a trusted person (or the host) allows.
+ * NewInvite asks for a slot for a new login of ir_web: trusted (the default), or basic with the
+ * channels it is to enter. An agent's goes to a confirmation that a trusted person (or the host)
+ * allows, who picks its class and channels there (NeedAnswer).
  */
 export interface NewInvite {
   name?: string;
+  class?: Class;
+  channels?: string[];
 }
 /**
  * AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
@@ -1112,6 +1159,11 @@ export interface Need {
    */
   card?: Card;
   origin?: string;
+  /**
+   * Channels: invite, the channels the asking agent was called in, which a basic login it
+   * makes enters unless the answer says other ones.
+   */
+  channels?: string[];
 }
 /**
  * Needs is the carried state "needs" (GET /v1/internal/needs): the pending ones, oldest first, as the
@@ -1151,6 +1203,11 @@ export interface NeedAnswer {
    * AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
    */
   agentsOff?: string[];
+  /**
+   * Class, Channels: invite, the login it makes (none said: basic, with Need.Channels).
+   */
+  class?: Class;
+  channels?: string[];
 }
 /**
  * PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,
@@ -1176,6 +1233,13 @@ export interface PairRequest {
    * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
    */
   login?: PairLogin;
+  /**
+   * OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
+   * Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
+   * Iridium's OS user (or one sharing that home). Both as the app says them: not proof.
+   */
+  onHost?: boolean;
+  hostHome?: boolean;
 }
 /**
  * PairLogin is the login a pairing app speaks as. Name: ID when not given.
