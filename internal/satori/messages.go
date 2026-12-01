@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	gomime "mime"
 	"net/http"
 	"net/url"
@@ -662,8 +663,9 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, raw string)
 	s.b.ServeFile(w, r, p)
 }
 
-// messageUpdate changes the words of a message sent while it waits in the queue (message.create's
-// id); once the agent took it, it stays as it is (422 no_such_message).
+// messageUpdate changes the words of a message sent: a person's own, said in a channel, for
+// everyone (amend, kumo 2026-12-01: 编辑); else one while it waits in the queue (message.create's
+// id), which once the agent took it stays as it is (422 no_such_message).
 func (s *Service) messageUpdate(_ context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
@@ -683,7 +685,56 @@ func (s *Service) messageUpdate(_ context.Context, c Caller, body []byte) (any, 
 	if strings.TrimSpace(text) == "" {
 		return nil, bad("content: words")
 	}
+	if done, err := s.amend(c, req.ChannelID, req.MessageID, text); done || err != nil {
+		return struct{}{}, err
+	}
 	return s.queued(c, req.ChannelID, req.MessageID, &text)
+}
+
+// amend changes the words of message id of channel, said by c itself (a person's words), for
+// everyone: where it still waits for an agent too; marked edited; message-updated told with it
+// whole. Not c's own words in a channel's log: not done, nothing said (queued goes on).
+func (s *Service) amend(c Caller, channel, id, text string) (bool, error) {
+	acts, ok := s.b.(Acts)
+	if !ok || s.log == nil || id == "" {
+		return false, nil
+	}
+	st, err := s.channel(c, channel)
+	if err != nil {
+		return false, nil
+	}
+	m, logged := s.logged(st.ID, id)
+	if !logged || m.Kind != channel_.KindUser {
+		return false, nil
+	}
+	who, err := acts.Actor(c, st.ID)
+	if err != nil || who.ID == "" || s.authorOf(m, nil).ID != who.ID {
+		return false, nil
+	}
+	if m.Text == text {
+		return true, nil
+	}
+	// Where it still waits for an agent: the words it will be given.
+	if m.Ref != "" && slices.ContainsFunc(st.Queue, func(q api.Queued) bool { return q.ID == m.Ref }) {
+		if err := s.b.EditQueued(c, st.ID, m.Ref, &text); err != nil {
+			s.logf("satori: channel %s: editing %d: %v", st.ID, m.Seq, err)
+		}
+	}
+	if _, err := s.b.EditGiven(c, st.ID, m.Seq, m.Text, &text); err != nil {
+		s.logf("satori: channel %s: editing %d: %v", st.ID, m.Seq, err)
+	}
+	now, err := s.log.Amend(st.ID, m.Seq, text)
+	if err != nil {
+		if errors.Is(err, channel_.ErrNoMessage) {
+			return true, errNoMessage(id)
+		}
+		return true, err
+	}
+	d := logData(now)
+	msg := Message{ID: strconv.FormatInt(now.Seq, 10), Content: s.logContent(now), User: s.authorOf(now, nil), CreatedAt: now.At, UpdatedAt: now.D.Edited, Data: d}
+	s.emit(st.Session, Event{Type: "message-updated", Message: &msg, User: msg.User}, nil, d.Kind)
+	acts.Amended(c, now)
+	return true, nil
 }
 
 // messageDelete takes a message back: one said in a channel (by its number, or the input it was

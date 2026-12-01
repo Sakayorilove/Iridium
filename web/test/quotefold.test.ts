@@ -8,7 +8,7 @@ import { insertNick, insertWords, msgOf, quoteAt, startsAt, type Msg } from "../
 import { oldRead, recentFrom } from "../src/chat/channel/folds";
 import { around } from "../src/chat/channel/jump";
 import { ChannelLog } from "../src/chat/channel/log";
-import { forwardPlain, msgWords, splitForwards, withForwards } from "../src/chat/forward";
+import { forwardContent, forwardPlain, msgWords, splitForwards, withForwards } from "../src/chat/forward";
 
 describe("a mention put in", () => {
   test("one space before it unless at a line's start or after one, one after it", () => {
@@ -104,10 +104,10 @@ describe("old words folded of themselves", () => {
     expect(recentFrom([true, false, true], 5)).toBe(0);
     expect(recentFrom([], 5)).toBe(0);
   });
-  test("long, read, and before the latest five rounds", () => {
+  test("read, and before the latest five rounds (long or not is by the lines drawn)", () => {
     const ms: Msg[] = [msg(1, "person", long), msg(2, "agent", long), msg(3, "agent")];
     for (let r = 0; r < 5; r++) ms.push(msg(4 + 2 * r, "person"), msg(5 + 2 * r, "agent", long));
-    expect([...oldRead(ms, 100)]).toEqual([1, 2]);
+    expect([...oldRead(ms, 100)]).toEqual([1, 2, 3]);
     // Not read yet: not folded.
     expect([...oldRead(ms, 1)]).toEqual([1]);
     // Fewer rounds than five: none old.
@@ -136,5 +136,23 @@ describe("a quote gone to", () => {
     expect(asked).toEqual([{ around: 5 }, { after: 8, limit: 500 }, { after: 18, limit: 500 }]);
     // Held already: nothing asked.
     expect(await around(log, 10, async () => page([], false))).toBe(false);
+  });
+});
+
+describe("messages picked and forwarded", () => {
+  test("one merged forward, read back as it was: who, words, a forward inside", () => {
+    const inner = { msgs: [{ id: "", who: "Bob", user: "b", text: "deep", forwards: [] }] };
+    const msgs = [
+      { id: "3", who: "kumo", user: "local", text: "a < b & \"c\"\nline two", forwards: [] },
+      { id: "4", who: "pi", user: "agent:s1", text: "ok", forwards: [inner] },
+    ];
+    const { words, forwards } = splitForwards(forwardContent(msgs));
+    expect(words).toBe("");
+    expect(forwards).toHaveLength(1);
+    expect(forwards[0]!.msgs.map((m) => [m.id, m.who, m.user, m.text])).toEqual([
+      ["3", "kumo", "local", 'a < b & "c"\nline two'],
+      ["4", "pi", "agent:s1", "ok"],
+    ]);
+    expect(forwards[0]!.msgs[1]!.forwards[0]!.msgs[0]!.text).toBe("deep");
   });
 });

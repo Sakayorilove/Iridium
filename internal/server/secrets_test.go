@@ -30,8 +30,8 @@ func TestSecrets(t *testing.T) {
 		t.Fatalf("list: %s", raw)
 	}
 
-	// Credentials are the host's and ir_web's logins' to list, set and delete (decision 14): an
-	// app does none of it.
+	// Credentials are the host's and ir_web's trusted logins' to list and set, the host's to
+	// delete (decision 14; TestTrustTable): an app does none of it.
 	var tok api.Token
 	tok = l.newApp("bot")
 	bot := tok.Token

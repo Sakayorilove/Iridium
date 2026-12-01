@@ -31,7 +31,13 @@ describe("folded words", () => {
   });
   test("not folded: the words alone, no key", () => {
     expect(draw(<LongWords fold={false} lines={10} ctl={ctl(false)}><p>words</p></LongWords>).querySelector("button")).toBeNull();
-    expect(draw(<LongWords fold lines={3}><p>words</p></LongWords>).innerHTML).toBe("<p>words</p>");
+    expect(draw(<LongWords fold={false} lines={30}><p>words</p></LongWords>).innerHTML).toBe("<p>words</p>");
+    // Words that may fold but draw short (here, where nothing is laid out, as their text's lines).
+    const short = draw(<LongWords fold lines={8}><p>words</p></LongWords>);
+    expect(short.querySelector("button")).toBeNull();
+    expect(short.innerHTML).not.toContain("max-height");
+    const long = draw(<LongWords fold lines={9}><p>words</p></LongWords>);
+    expect(long.textContent).toContain(t("chat.moreLines", { n: 6 }));
   });
 });
 

@@ -159,7 +159,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       {manages && (
         <Group title={t("manage.computers")}>
           {computers.map((a) => (
-            <Row key={a.id} face={<ComputerFace a={a} size={24} />} name={a.host ? "Iridium" : a.name} line={<>{!a.host && <Seen online={a.online} at={Math.max(a.computer?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}<span>{osName(a.computer)}</span></>} on={lit === `c:${a.id}`} onClick={() => setSel(`c:${a.id}`)} />
+            <Row key={a.id} face={<ComputerFace a={a} size={24} />} name={a.host ? "Iridium" : a.name} line={<>{!a.host && <Seen online={a.online} at={Math.max(a.computer?.seenAt ?? 0, a.lastSeenAt ?? 0) || a.createdAt || 0} />}<span>{osName(a.computer)}</span>{a.computer?.stale && <span>{t("computer.stale", { v: a.computer.stale })}</span>}</>} on={lit === `c:${a.id}`} onClick={() => setSel(`c:${a.id}`)} />
           ))}
           <AddRow label={t("manage.invite")} on={at === NEW_COMPUTER} onClick={() => setSel(NEW_COMPUTER)} />
         </Group>
@@ -788,22 +788,39 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
       {logins.length > 0 && (
         <Block title={t("manage.logins")}>
           {logins.map((l) => (
-            <div key={l.id} className="flex flex-col">
-              <FoldRow face={<Avatar src={l.avatar} name={l.name} size={24} />} name={l.name} line={<Seen online={l.online} at={l.lastSeenAt || l.createdAt || 0} />} open={sub === l.id} onClick={() => setSub(sub === l.id ? "" : l.id)} />
-              <Unfold open={sub === l.id}>
-                <div className="flex flex-col pl-9">
-                  <Field label={t("apps.removeLogin")}>
-                    <span className="flex-1" />
-                    <SureKey label={t("apps.removeLogin")} sure={t("term.revokeSure")} run={() => void revoke(qc, l.id, l.name).then(() => setSub(""))} className="size-8">
-                      <Trash2 size={15} />
-                    </SureKey>
-                  </Field>
-                </div>
-              </Unfold>
-            </div>
+            <AppLoginRow key={l.id} a={a} l={l} open={sub === l.id} flip={() => setSub(sub === l.id ? "" : l.id)} gone={() => setSub("")} />
           ))}
         </Block>
       )}
+    </div>
+  );
+}
+
+/** A login of an app (not ir_web's) in its app's detail: unfolded, its face, changed as any face is
+ *  (useFacePick, PUT …/logins/{login}/avatar), and its removal (by "<app>/<login>": its bare id
+ *  named an app of that name, or none). */
+function AppLoginRow({ a, l, open, flip, gone }: { a: App; l: Login; open: boolean; flip: () => void; gone: () => void }) {
+  const qc = useQueryClient();
+  const face = useFacePick((b) => api.loginFace(a.id, l.id, b).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
+  return (
+    <div className="flex flex-col">
+      <FoldRow face={<Avatar src={l.avatar} name={l.name} size={24} />} name={l.name} line={<Seen online={l.online} at={l.lastSeenAt || l.createdAt || 0} />} open={open} onClick={flip} />
+      <Unfold open={open}>
+        <div className="flex flex-col pl-9">
+          <Field label={t("term.avatar")}>
+            <span className="flex-1" />
+            <AvatarKey label={t("term.avatar")} onClick={face.open} src={l.avatar} name={l.name} size={28} />
+          </Field>
+          {face.crop}
+          {face.input}
+          <Field label={t("apps.removeLogin")}>
+            <span className="flex-1" />
+            <SureKey label={t("apps.removeLogin")} sure={t("term.revokeSure")} run={() => void revoke(qc, `${a.id}/${l.id}`, l.name).then(gone)} className="size-8">
+              <Trash2 size={15} />
+            </SureKey>
+          </Field>
+        </div>
+      </Unfold>
     </div>
   );
 }
@@ -878,6 +895,9 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
             )}
             {m?.latency ? <span>{m.latency} ms</span> : null}
             <span>{osName(m)}</span>
+            {/* Its executor older than this Iridium (api.Computer.stale): it follows as what runs
+                there ends; one before v0.2.91 with no terminal never does. */}
+            {m?.stale && <span>{t("computer.stale", { v: m.stale })}</span>}
           </>
         }
         keys={

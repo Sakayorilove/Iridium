@@ -144,7 +144,7 @@ func (s *Server) names(ch string, seq int64, text string, author string) []strin
 			called = append(called, e.Attr("name"))
 		}
 	}
-	words := satori.AtWords(text, s.ch.Nick)
+	words := satori.AtWords(satori.ForwardCalls(text), s.ch.Nick)
 	for _, n := range called {
 		words += "\n@" + n
 	}

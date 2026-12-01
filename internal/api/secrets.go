@@ -44,7 +44,10 @@ type Secrets struct {
 // it changes); from an agent, a panel types it (202 Pending). Note, Scope, Always nil or "": as
 // they were (a new one: no note, all, false). Only a panel changes Scope and Always.
 type SetSecret struct {
-	Value      string      `json:"value,omitempty"`
+	Value string `json:"value,omitempty"`
+	// Session: stored from that session's composer (its 存): its agents are told, after the next
+	// message they are given, the name, what shows of the value and how to use it, never the value.
+	Session    string      `json:"session,omitempty"`
 	Note       *string     `json:"note,omitempty"`
 	Scope      SecretScope `json:"scope,omitempty"`
 	Workspaces []int64     `json:"workspaces,omitempty"`

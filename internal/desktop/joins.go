@@ -117,6 +117,24 @@ func (j *Joins) Sync(c Config) {
 }
 
 // Stop ends every join (the app quitting): the agents they started end with them.
+// Busy is how many processes the joins running started run still (agents, command lines): a
+// restart ends them.
+func (j *Joins) Busy() int {
+	j.mu.Lock()
+	var exs []*executor.Executor
+	for u, ex := range j.live {
+		if j.running[u] != nil && ex != nil {
+			exs = append(exs, ex)
+		}
+	}
+	j.mu.Unlock()
+	n := 0
+	for _, ex := range exs {
+		n += ex.Busy()
+	}
+	return n
+}
+
 func (j *Joins) Stop() {
 	j.mu.Lock()
 	defer j.mu.Unlock()

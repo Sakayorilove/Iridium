@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,6 +39,11 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	s.passkeyRoutes(mux)
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}", s.approver(s.revoke))
 	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}", s.approver(s.removeLogin))
+	// The face of another app's login (ir_web's are the gate's: PUT apps/{id}/profile): a trusted
+	// person gives or takes it; anyone sees it where the login speaks.
+	mux.HandleFunc("GET /v1/internal/apps/{id}/logins/{login}/avatar", s.loginAvatarGet)
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
+	mux.HandleFunc("DELETE /v1/internal/apps/{id}/logins/{login}/avatar", s.approver(s.loginAvatarPut))
 	// An app (and its logins) trusted or not: a trusted person sets it.
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/trusted", s.approver(s.putAppTrusted))
 	// A login of ir_web's class, a basic one's channels: a trusted person sets them (basic.go).
@@ -289,7 +295,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, l := range others {
-		out.Logins = append(out.Logins, api.Login{App: l.App, ID: l.ID, Name: l.Name, CreatedAt: ms(l.CreatedAt),
+		out.Logins = append(out.Logins, api.Login{App: l.App, ID: l.ID, Name: l.Name, Avatar: s.loginAvatarURL(l.App, l.ID), CreatedAt: ms(l.CreatedAt),
 			LastSeenAt: ms(l.LastActive), ApprovedAt: ms(l.ApprovedAt)})
 	}
 	for _, i := range s.web().Invites() {
@@ -416,6 +422,9 @@ func (s *Server) dropLogin(w http.ResponseWriter, appRef, login string) {
 	if !gone {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+appRef+"/"+login)
 		return
+	}
+	if err := s.st.DeleteAvatar(loginAvatarKey(info.ID, login)); err != nil {
+		s.logf("server: the face of login %s of %s: %v", login, info.Name, err)
 	}
 	s.logf("server: login %s of %s removed", login, info.Name)
 	s.sat.LoginEvent(info.ID, "login-removed", satori.LoginInfo{ID: login, Name: login})
@@ -780,4 +789,75 @@ func (s *Server) gateDone(w http.ResponseWriter, err error) {
 	default:
 		s.error(w, err)
 	}
+}
+
+// loginAvatarKey is the key the face of login of app (not ir_web) is kept under.
+func loginAvatarKey(app, login string) string { return "login:" + app + "/" + login }
+
+// loginAvatarURL is where the face of login of app is had, its version in it; "" none.
+func (s *Server) loginAvatarURL(app, login string) string {
+	_, v, ok, err := s.st.Avatar(loginAvatarKey(app, login))
+	if err != nil || !ok {
+		return ""
+	}
+	return "/v1/internal/apps/" + url.PathEscape(app) + "/logins/" + url.PathEscape(login) + "/avatar?v=" + v
+}
+
+// appLogin is the app {id} (its ID or name) of a request and its login {login}, one of another
+// app than ir_web; when there is none it has answered.
+func (s *Server) appLogin(w http.ResponseWriter, r *http.Request) (app, login string, ok bool) {
+	info, found := s.gate().Find(r.PathValue("id"))
+	if !found || info.Kind != gate.KindChannel || info.Host() {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_app", "no such app: "+r.PathValue("id"))
+		return "", "", false
+	}
+	login = r.PathValue("login")
+	if _, there, err := s.st.Login(info.ID, login); err != nil || !there {
+		if err != nil {
+			s.error(w, err)
+		} else {
+			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login: "+info.Name+"/"+login)
+		}
+		return "", "", false
+	}
+	return info.ID, login, true
+}
+
+// loginAvatarGet is the face of an app's login; 404 none.
+func (s *Server) loginAvatarGet(w http.ResponseWriter, r *http.Request) {
+	img, v, ok, err := s.st.Avatar(loginAvatarKey(r.PathValue("id"), r.PathValue("login")))
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	if !ok {
+		refuse(w, http.StatusNotFound, "not_found", "no avatar")
+		return
+	}
+	serveFace(w, r, img, v)
+}
+
+// loginAvatarPut gives an app's login a face (the body: a PNG, JPEG or WebP image, or JSON with
+// it in base64), or with DELETE takes it away.
+func (s *Server) loginAvatarPut(w http.ResponseWriter, r *http.Request) {
+	app, login, ok := s.appLogin(w, r)
+	if !ok {
+		return
+	}
+	var err error
+	if r.Method == http.MethodDelete {
+		err = s.st.DeleteAvatar(loginAvatarKey(app, login))
+	} else {
+		img, v, good := avatarBody(w, r)
+		if !good {
+			return
+		}
+		err = s.st.PutAvatar(loginAvatarKey(app, login), img, v)
+	}
+	if err != nil {
+		s.fault(w, err)
+		return
+	}
+	s.terminalsChanged()
+	reply(w, http.StatusOK, map[string]any{"ok": true})
 }

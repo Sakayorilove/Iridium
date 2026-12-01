@@ -8,8 +8,8 @@
 import { LongWords } from "./longwords";
 import { Forwards } from "./forwardcard";
 import { splitForwards } from "./forward";
-import { FOLD_AT, linesOf } from "./channel/folds";
-import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
+import { linesOf } from "./channel/folds";
+import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, Reply, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
 import { Copyable } from "./copyable";
 import { Dispatch, Sent as SentTo, TaskBack } from "./dispatched";
 import { handBack, toldOf } from "./dispatch";
@@ -369,6 +369,26 @@ function SendState({ state }: { state: Going }) {
   );
 }
 
+/** A message its sender changed once it was said (kumo, 2026-12-01): a quiet word after its words. */
+export function EditedMark() {
+  return <span className="ml-1.5 text-xs whitespace-nowrap text-ink-4">{t("msg.edited")}</span>;
+}
+
+/** The message one answers, on one line: the 引用 key's icon, who said it, its words cut short
+ *  (kumo, 2026-12-01: the grey bar in the bubble was ugly). One look wherever it is, over the
+ *  composer as over the words that answer it; the line itself (QUOTE_LINE) is its caller's, a key
+ *  or not. who: none where the words stand for the message (taken back, not on the page). */
+export const QUOTE_LINE = "flex min-w-0 items-center gap-1.5 text-left text-xs leading-[18px] text-ink-3";
+export function QuoteLine({ who, words, icon: Icon = Reply }: { who?: ReactNode; words: ReactNode; icon?: LucideIcon }) {
+  return (
+    <>
+      <Icon size={13} className="shrink-0" aria-hidden />
+      {who && <span className="shrink-0 font-medium text-ink-2">{who}</span>}
+      <span className="min-w-0 flex-1 truncate">{words}</span>
+    </>
+  );
+}
+
 /** words: the text drawn another way than Worded's (a channel's, its nicks too: chat/channel). */
 export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; failed?: boolean; children?: ReactNode; time?: number; n?: number; going?: Going; words?: ReactNode; left?: boolean; card?: ReactNode; menu?: FaceMenu; quote?: ReactNode; under?: ReactNode; bare?: boolean }>(function YouBubble({ text, who, failed, children, time, n, going, words, left, card, menu, quote, under, bare }, ref) {
   // What the words name, where they name it (Worded); the files under the bubble, a picture as
@@ -558,7 +578,7 @@ export function Compaction({ b, since }: { b?: Block; since?: number }) {
   );
 }
 
-const SYSTEM: Record<string, Parameters<typeof t>[0]> = { compact: "sys.compact", interrupted: "sys.interrupted", unreadable: "sys.unreadable", api_error: "sys.apiError", local_command: "sys.localCommand" };
+const SYSTEM: Record<string, Parameters<typeof t>[0]> = { compact: "sys.compact", interrupted: "sys.interrupted", unreadable: "sys.unreadable", api_error: "sys.apiError", local_command: "sys.localCommand", skipped: "sys.skipped" };
 
 /** What the agent said: Markdown, its file links (ir:<id>) in place, then the files its file lines
  *  give ([文件] `path`). */
@@ -696,7 +716,9 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
       return b.event === "api_error" || b.event === "local_command" || b.event === "unreadable" ? (
         <SystemFold b={b} session={session} />
       ) : (
-        <Line more={b.text?.trim() || undefined}>
+        // A line of the agent's output left out (an executor before v0.2.90 held it): a state, its
+        // length not unfolded.
+        <Line more={b.event === "skipped" ? undefined : b.text?.trim() || undefined}>
           {t(SYSTEM[b.event ?? ""] ?? "sys.other")}
           {b.time ? ` · ${clock(b.time)}` : ""}
         </Line>
@@ -1237,10 +1259,9 @@ function ResultView({ r, session }: { r: Result; session: string }) {
  *  key of its own beside the fold's (kumo, 2026-11-21). */
 function SubResult({ r, session, fold }: { r: Result; session: string; fold: boolean }) {
   const [opened, setOpened] = useState(false);
-  const lines = linesOf(r.text);
-  if (!fold || lines <= FOLD_AT) return <ResultView r={r} session={session} />;
+  if (!fold) return <ResultView r={r} session={session} />;
   return (
-    <LongWords fold lines={lines} onOpen={() => setOpened(true)}>
+    <LongWords fold lines={linesOf(r.text)} onOpen={() => setOpened(true)}>
       <Clipped text={r.text} length={r.length} at={r.at} session={session} error={r.error} asked={opened} />
     </LongWords>
   );

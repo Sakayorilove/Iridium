@@ -84,6 +84,10 @@ export function senderName(s: Pick<Session, "id" | "name" | "title" | "cwd" | "w
 
 /** The type a session's row is dragged with (sidebar.tsx), its id the data. */
 export const SESSION_DRAG = "application/x-iridium-session";
+/** The event a session's row dragged by a finger is let go with where it is not a row's drop
+ *  (reorder.ts touchDrag): on the element under the finger, bubbling, its id the detail. Taken
+ *  (the chat named it in its composer), it is cancelled: the phone's sheet then goes down. */
+export const SESSION_DROP = "ir-session-drop";
 /** The type a group's or a folder's row is dragged with (sidebar.tsx): {path, name} as JSON, path
  *  the page's ("<machine>:<path>" at another machine, '/'-separated). */
 export const PLACE_DRAG = "application/x-iridium-place";

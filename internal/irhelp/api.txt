@@ -52,7 +52,7 @@ POST internal/block.list {channel_id, next?, direction?, limit?, order?, _data.b
   _data.blocks:=true: the page's blocks as Iridium keeps them too, in _data.blocks (kind, text, from, tool calls).
 POST internal/block.get {channel_id, message_id} -> Message  one block, untruncated
 POST internal/block.outline {channel_id, from?, to?, limit?} -> Outline  a session's record by turn: who asked and their first words, what the agent did (counts, files), its last words; at, end: the turn's blocks, to read whole with block.list (next=<the number before the dot>); from, to: lines of the record  view=turns.at,turns.from,turns.asked,turns.said
-message.update {channel_id, message_id, content?, _data.text?} -> {}  change a message you sent while it waits in the queue (message_id: message.create's id)
+message.update {channel_id, message_id, content?, _data.text?} -> {}  change a message you sent: a person's own words in a channel, for everyone (marked edited); else one while it waits in the queue (message_id: message.create's id)
 message.delete {channel_id, message_id} -> {}  take back a message: one said in a channel (message_id its number) for everyone; one still waiting in the queue
   Whoever may speak in the channel may take back any message said there, a person's or an agent's words (not an ask, not Iridium's own lines), with no time limit: its words and reactions go for everyone, the channel says who took it back, copies still queued for agents are withdrawn, and an agent that was given it is told its number the next time it is called there.
 reaction.create {channel_id, message_id, emoji} -> {}  put an emoji (one Unicode emoji, also emoji_id) on a message of the channel: the agents your words wake get "#n [you reacted 👍 to: …]"
@@ -74,7 +74,7 @@ POST internal/button {id, option?, choices?, words?, message?} -> {}  answer an 
 POST internal/files/copy {from, to} -> ndjson  copy a file: from, to are paths here or app:path at an app's computer; prints path, size, sha256; run again to resume; socket only
 POST internal/computers/{id}/shell {line, cwd?} -> output  a command line at an app's computer (id or name), or at the host itself (host); --wait for its output and exit code; host or agents  [more]
   Command lines off there (403 no_shell), or a path outside the folders it serves (403 denied, "not under the folders"): a card in your session asks the user to allow it, and the person at that computer confirms it there. Tell the user so, wait, try again; do not work around it. A computer not connected: someone starts it there with the line in 应用管理 → 电脑 → +: curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <iridium url> (with ir there already: ir join <iridium url>); you cannot start it from here.
-PATCH internal/guilds/{id} {name?, position?, split?} -> {ok}  rename a folder group, move it (0 first), split it by subfolder; host or web
+PATCH internal/guilds/{id} {name?, position?} -> {ok}  rename a folder group, move it (0 first); host or web
 GET internal/guilds/{id}/voice - -> ws  the folder group's voice: a member's connection (docs/voice.md); a login only
 GET internal/guilds/{id}/voice/members - -> Member[]  who is in the group's voice  view=id,name,app,muted
 GET internal/apps - -> Apps  apps (a computer is an app: type computer), their computers (the host's too; computer.under: one more connection of that app's computer), logins; online: usable now (a computer connected, a bot with a connection, a login in a browser), false written out; owner: whose computer, a login of ir_web  view=apps.name,apps.type,apps.owner.name,apps.online,logins.name,logins.online
@@ -93,9 +93,11 @@ GET internal/agents/{agent}/choices?machine&channel - -> AgentChoices  the model
 GET internal/agents - -> AgentInfo[]  agents that can start here, their modes  view=agent,modes,defaultMode,missing
 GET internal/sessions/{id}/first?record&since - -> {session, page?, members?, reads?, log?, sessions?, work?}  a session's first screen in one answer, each part as its own API gives it: state, the record's newest page, members; with another agent in the channel also reads, the log, the others' states and the work under their words
 GET internal/sessions/{id}/image?at&n - -> image  the n-th image a tool result gave the model
-POST internal/sessions/{id}/manual {reason, steps?} -> ManualState  Claude, id: your session's: auto mode denied a step you need; ask the person to switch you to manual approval for a while (a card above their composer, they are called as by an @); --wait waits for the answer
-  steps: 1 to 3, 3 if not given: how many steps asked of the person manual mode lasts at most; it waits up to 10 minutes for the answer. Approved: each step not allowed by a rule is asked of the person till that many are answered or this turn ends, then the mode is back; run the step again. Refused, or no answer in time (it is withdrawn): the mode stays. Only a person answers it.
-GET internal/sessions/{id}/manual?wait - -> ManualState  how the latest ask stands: pending, approved, refused, expired; wait up to 60 s
+POST internal/sessions/{id}/approval {reason} -> ApprovalState  Claude, id: your session's: auto mode denied a step you need: you are in manual mode at once for that one step; run it again now: it is asked of a person, reason (one line) shown with it. Allowed: it runs; refused: it does not; either way, or your turn over first, auto mode again. Only a person answers it.
+GET internal/approvals - -> Approvals  what waits on you, a person: each session's step asked (and its card's id), oldest first  view=pending.kind,pending.name,pending.ask.tool
+POST internal/sessions/{id}/manual {reason, steps?} -> ManualState  deprecated (use .../approval; kept one version): ask the person to switch you to manual approval for a while; --wait waits for the answer
+  steps: 1 to 3, 3 if not given; approved: each step not allowed by a rule is asked of the person till that many are answered or this turn ends. Refused, or no answer in 10 minutes: the mode stays.
+GET internal/sessions/{id}/manual?wait - -> ManualState  deprecated, with POST …/manual: how the latest ask stands: pending, approved, refused, expired; wait up to 60 s
 GET internal/sessions/{id}/commands - -> Command[]  the agent's slash commands  view=name,description
 
 # profile
@@ -115,8 +117,6 @@ DELETE internal/memory/{id} - -> {ok}  forget one
 GET internal/favorites - -> Favorites  the channels you favoured (a session's is its id), in your order: the page lists them first; your own alone
 PUT internal/favorites {channels} -> Favorites  your favorites made this whole list (at most 200), in its order; [] none
 PATCH internal/favorites {color?, name?} -> Favorites  your favorites' colour tag (red, orange, yellow, green, blue, purple; "" none) or name (one line, at most 40 characters; "" the page's own)
-GET internal/prefs - -> Prefs  your settings for the page, your login's own (an agent's: the defaults): sidebar nested (groups and folders one in another by their folders; the default) or flat
-PATCH internal/prefs {sidebar?} -> Prefs  change them (sidebar: nested or flat); person only
 POST internal/roles {session | name, agent, machine?, model?, preset?, persona?, avatar?} -> Role  keep a role: from a session as it is now (its card, agent, model, preset; the session is the role's from then on), or as given; no effort or mode: those are each start's; no intro: each of its sessions writes its own; person only
 PATCH internal/roles/{id} {name?, model?, preset?, persona?, avatar?, sort?, session?} -> Role  change a role (its agent stays); session: take its card (persona, face) from that session again, not its model; person only
 DELETE internal/roles/{id} - -> {ok}  take a role away, its memory with it; its sessions stay; person only
@@ -188,6 +188,7 @@ POST internal/github/device/{id} - -> GitHubDeviceState  ask whether GitHub allo
 DELETE internal/github - -> {ok}  unbind your own; person only
 DELETE internal/github/{member} - -> {ok}  unbind another's; person only
 GET internal/github/token?user - -> GitHubToken  the token your git and gh use (ir github alone; 204 none bound)
+GET internal/github/pull/{owner}/{repo}/{number} - -> GitHubPull  a pull request as the caller's own bound account sees it (its card on the page); person only; 204 none bound
 
 # apps (admin)
 GET internal/me - -> Me  the caller: app, login, host, web, trusted
@@ -202,6 +203,9 @@ PUT internal/apps/{id}/trusted {trusted} -> {trusted}  an app (and its logins) t
 PUT internal/apps/ir_web/logins/{login}/class {class, channels?} -> {class, channels, warn?: [{channel, name, agent, nick, mode}]}  a login trusted, or basic entering only these channels (each one of its own); person only
 DELETE internal/apps/{id} - -> {ok}  remove an app, an ir_web login or an invite; person only
 DELETE internal/apps/{id}/logins/{login} - -> {ok}  remove a login; person only
+GET internal/apps/{id}/logins/{login}/avatar - -> image  the face of an app's login (not ir_web's: PUT internal/apps/{id}/profile); 404 none
+PUT internal/apps/{id}/logins/{login}/avatar {avatar} -> {ok}  give it one: a PNG, JPEG or WebP image in base64 (or the image itself as the body), at most 2 MB; person only
+DELETE internal/apps/{id}/logins/{login}/avatar - -> {ok}  take it away; person only
 POST internal/invites {name?, class?, channels?} -> Invite  a one-time ir_web link (10 min): a trusted login, or basic in these channels; an agent gets 202 {need}
 GET internal/needs - -> Needs  waiting for a person; person only  view=pending.id,pending.kind,pending.name
 GET internal/needs/{id}?wait - -> NeedState  how a need went; wait up to 60 s

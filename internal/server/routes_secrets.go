@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/secrets"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -142,8 +143,9 @@ func (s *Server) secretUse(u store.SecretUse) api.SecretUse {
 // listSecrets: names, notes, scopes, who stored them, their uses; never a value. For every
 // terminal, ir too (an agent's: it learns which names there are).
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
-	// Credentials are the host's alone (draft 二「权限」): to list, set, delete and use.
-	if !callerOf(r).Host() {
+	// Credentials are the host's and a trusted person's (docs/api.md "凭据"): to list and set; to
+	// delete, the host's alone.
+	if c := callerOf(r); !c.Host() && !s.panel(c) {
 		forbid(w, errHostSecrets)
 		return
 	}
@@ -172,7 +174,7 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-var errHostSecrets = errors.New("credentials are the host's alone")
+var errHostSecrets = errors.New("credentials are the host's and a trusted person's alone")
 
 func validScope(sc api.SecretScope) bool {
 	return sc == "" || sc == api.ScopeAll || sc == api.ScopeWorkspaces
@@ -219,7 +221,9 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusAccepted, api.Pending{Need: cf})
 		return
 	}
-	if !c.Host() {
+	// A trusted person in person as well as the host: one answering an agent's secret_set already
+	// stores a value (the composer's 存, chat/savesecret.tsx, failed on every web login).
+	if !c.Host() && !s.panel(c) {
 		forbid(w, errHostSecrets)
 		return
 	}
@@ -262,7 +266,33 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	s.reloadSecrets()
 	s.logf("server: %s stored the secret %s", c.Name, name)
+	if req.Value != "" && req.Session != "" {
+		s.hintStored(c, req.Session, sec, req.Value)
+	}
 	s.replySecret(w, name)
+}
+
+// hintStored: a credential stored from session id's composer (chat/savesecret.tsx; kumo,
+// 2026-12-01: 存好了，这个会话的 Agent 能收到简短提示): each agent there, the session's own or the
+// channel's, is told after the next message it is given its name, what shows of the value, its
+// note and how to use it (assemble.SecretStored), never the value. One c does not see: none.
+func (s *Server) hintStored(c caller, id string, sec store.Secret, value string) {
+	ch, _, err := s.seeingChannel(c, id)
+	if err != nil {
+		return
+	}
+	line, err := assemble.SecretStored(sec.Name, secrets.Glimpse(value), sec.Note)
+	if err != nil {
+		s.logf("server: the hint of secret %s: %v", sec.Name, err)
+		return
+	}
+	to := s.ch.Agents(ch)
+	if len(to) == 0 {
+		to = []string{ch}
+	}
+	for _, a := range to {
+		s.m.Hint(a, "secret:"+sec.Name, line)
+	}
 }
 
 func (s *Server) replySecret(w http.ResponseWriter, name string) {

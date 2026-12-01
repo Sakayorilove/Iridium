@@ -57,6 +57,48 @@ func (s *Service) Recall(channel string, seq int64, by string) (Message, error) 
 	return m, nil
 }
 
+// Amend changes the words of message seq of channel, a person's own, once it was said (kumo,
+// 2026-12-01: 编辑): marked Edited, now. Under the lock a giving looks at it under (Given), as a
+// message taken back is: an agent given it before is told of the change the next time
+// (Server.editedFor). It gives the message as it is now.
+func (s *Service) Amend(channel string, seq int64, text string) (Message, error) {
+	m, ok := s.Get(channel, seq)
+	if !ok {
+		return Message{}, ErrNoMessage
+	}
+	if m.Kind != KindUser {
+		return Message{}, ErrNotWords
+	}
+	s.rmu.Lock()
+	m.D.Edited = time.Now().UnixMilli()
+	err := s.st.EditChannelMessage(channel, seq, text)
+	if err == nil {
+		err = s.st.SetChannelMessageData(channel, seq, m.D.encode())
+	}
+	s.rmu.Unlock()
+	if err != nil {
+		return Message{}, err
+	}
+	m.Text = text
+	s.notifyList(m)
+	return m, nil
+}
+
+// Edits are the messages of channel up to seq that were changed (Amend) after at (ms).
+func (s *Service) Edits(channel string, seq, after int64) []Message {
+	ms, err := s.st.EditedChannelMessages(channel, seq)
+	if err != nil {
+		s.logf("channel %s: what was changed: %v", channel, err)
+	}
+	var out []Message
+	for _, m := range ms {
+		if x := read(m); x.D.Edited > after {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // Given runs f with the time (ms) a giving of channel messages to an agent is stamped with, f
 // looking at what was taken back by then (Recalls): one taken back as it is given is either
 // written before, for f to see, or stamped after that time, to be seen the next time; never

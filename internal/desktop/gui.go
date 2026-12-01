@@ -381,7 +381,7 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 		return
 	}
 	logf("message %s from %q", verb, origin)
-	if name := u.nameOf(p); server != "" && name != "control" && name != "ask" && name != homeName {
+	if name := u.nameOf(p); server != "" && name != "control" && name != "ask" && name != approveName && name != homeName {
 		u.mu.Lock()
 		{
 			if u.shows == nil {
@@ -436,6 +436,14 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 	case "status":
 		// What the rail shows of it (web/src/railstatus.ts): running, asks, unread.
 		var l railLamps
+		// What waits on your yes or no there (approve.go), said with them; not from the window
+		// of them itself.
+		var waits struct {
+			Approvals []string `json:"approvals"`
+		}
+		if json.Unmarshal([]byte(arg), &waits) == nil && u.nameOf(p) != approveName {
+			u.approvalsSaid(server, waits.Approvals)
+		}
 		if json.Unmarshal([]byte(arg), &l) == nil {
 			u.mu.Lock()
 			if u.lamps == nil {

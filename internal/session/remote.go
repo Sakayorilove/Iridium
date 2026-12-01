@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
+	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
 // Sessions whose agent runs at an executor (docs/exec.md): its holder is relayed into the hold
@@ -362,4 +365,32 @@ func randomBytes(n int) []byte {
 	b := make([]byte, n)
 	rand.Read(b)
 	return b
+}
+
+// skippedLine: line is the relay's in place of a line of the agent's output held back by an
+// executor before v0.2.90 and left out (remote.SkippedType); n its length.
+func skippedLine(line []byte) (n int64, ok bool) {
+	if !bytes.HasPrefix(line, []byte(`{"type":"`+remote.SkippedType+`"`)) {
+		return 0, false
+	}
+	var v struct {
+		Bytes int64 `json:"bytes"`
+	}
+	if json.Unmarshal(line, &v) != nil {
+		return 0, false
+	}
+	return v.Bytes, true
+}
+
+// skipped: a line of n bytes of the agent's output was left out (skippedLine), not its driver's
+// to read. The record Iridium keeps itself (agy's) says so where the line would have been: a
+// step's result missing with nothing said otherwise; the others' records are their agents' own,
+// the line whole in them.
+func (h *Hosted) skipped(n int64, replay bool) {
+	if !replay {
+		h.logf("a line of %d bytes of its output left out at the executor (one before v0.2.90)", n)
+	}
+	if info, ok := agents.Get(h.meta.Agent); ok && info.OwnRecord {
+		h.record(transcript.Entry{Kind: string(api.BlockKindSystem), Event: string(api.SystemEventSkipped), Text: strconv.FormatInt(n, 10)}, false)
+	}
 }

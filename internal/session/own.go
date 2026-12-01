@@ -303,37 +303,6 @@ func (m *Manager) Detach(ctx context.Context, id string) error {
 	return nil
 }
 
-// splitter is a Discovery that splits a group at its folder (discover.Index).
-type splitter interface {
-	SplitWorkspace(id int64) error
-}
-
-// SplitWorkspace splits group ws at its folder, as discovery does: the sessions in its subfolders
-// go back to discovery, put there by hand no more. Those among them taken out from under their
-// launcher (Detach: put by hand is what keeps them out, ownOf) go in their own folders' groups by
-// hand again, so they never hang under it again.
-func (m *Manager) SplitWorkspace(ctx context.Context, ws int64) error {
-	d, ok := m.o.Discovery.(splitter)
-	if !ok {
-		return store.ErrNoWorkspace
-	}
-	l, err := m.List(ctx)
-	if err != nil {
-		return err
-	}
-	if err := d.SplitWorkspace(ws); err != nil {
-		return err
-	}
-	for _, s := range l {
-		if s.Workspace == ws && s.Own && s.Launcher != "" && !s.Subagent {
-			if err := m.Detach(ctx, s.ID); err != nil {
-				m.o.Logf("session %s: out of %d split: %v", s.ID, ws, err)
-			}
-		}
-	}
-	return nil
-}
-
 // relaunch hangs the hosted sessions launcher old started under nid, which goes on in its place
 // (/clear), so they stay under it.
 func (m *Manager) relaunch(old *Hosted, nid string) {

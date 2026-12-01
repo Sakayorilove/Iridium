@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ func (s *Server) githubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/github/token", s.githubToken)
 	mux.HandleFunc("POST /v1/internal/github/device", s.beginGitHubDevice)
 	mux.HandleFunc("POST /v1/internal/github/device/{id}", s.pollGitHubDevice)
+	mux.HandleFunc("GET /v1/internal/github/pull/{owner}/{repo}/{number}", s.githubPull)
 }
 
 // githubMember is the binding a caller's own is kept under: its login's ID, the host's "local".
@@ -206,4 +209,103 @@ func githubUser(ctx context.Context, tok string) (githubWho, error) {
 		return githubWho{}, errors.New("GitHub gave no account")
 	}
 	return who, nil
+}
+
+// githubOwner is what a user's or an organisation's name may be on GitHub: letters, digits and
+// hyphens, not first; githubRepo, a repository's: letters, digits, ".", "_", "-" (pullName says
+// which of those GitHub does not take). Both go into a GitHub path sent with the viewer's token.
+var (
+	githubOwner = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+	githubRepo  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+)
+
+// pullName: owner/repo names a repository GitHub may have: not "." or ".." (a path's own, which
+// would climb out of /repos/), not ending ".git" (GitHub takes it off).
+func pullName(owner, repo string) bool {
+	return githubOwner.MatchString(owner) && githubRepo.MatchString(repo) && repo != "." && repo != ".." && !strings.HasSuffix(strings.ToLower(repo), ".git")
+}
+
+// githubPull: a pull request named in a channel (owner/repo#n, its address), for its card on the
+// page (kumo, 2026-12-01), read with the caller's own bound account, never another's; none bound:
+// 204 (the page shows the number and the link out).
+func (s *Server) githubPull(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	if !c.person() {
+		forbid(w, errGitHubPanel)
+		return
+	}
+	owner, repo := r.PathValue("owner"), r.PathValue("repo")
+	n, err := strconv.Atoi(r.PathValue("number"))
+	if !pullName(owner, repo) || err != nil || n < 1 {
+		refuse(w, http.StatusUnprocessableEntity, "bad_pull", "owner/repo#number")
+		return
+	}
+	_, tok, ok, err := s.st.GitHubToken(githubMember(c))
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	p, status, err := readPull(ctx, tok, owner, repo, n)
+	if err != nil {
+		refuse(w, status, "github", err.Error())
+		return
+	}
+	reply(w, http.StatusOK, p)
+}
+
+// readPull is pull request n of owner/repo as GitHub gives it to tok; the status to answer with
+// when it does not (404 not there or not seen by that account, 502 GitHub not reached).
+func readPull(ctx context.Context, tok, owner, repo string, n int) (api.GitHubPull, int, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/pulls/%d", githubAPI, owner, repo, n), nil)
+	if err != nil {
+		return api.GitHubPull{}, http.StatusInternalServerError, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return api.GitHubPull{}, http.StatusBadGateway, fmt.Errorf("GitHub not reached: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return api.GitHubPull{}, http.StatusNotFound, errors.New("no such pull request for this GitHub account")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return api.GitHubPull{}, http.StatusBadGateway, fmt.Errorf("GitHub: %s", resp.Status)
+	}
+	var g struct {
+		Title    string               `json:"title"`
+		State    string               `json:"state"`
+		Draft    bool                 `json:"draft"`
+		Merged   bool                 `json:"merged"`
+		HTMLURL  string               `json:"html_url"`
+		User     githubWho            `json:"user"`
+		Head     struct{ Ref string } `json:"head"`
+		Base     struct{ Ref string } `json:"base"`
+		Add      int                  `json:"additions"`
+		Del      int                  `json:"deletions"`
+		Files    int                  `json:"changed_files"`
+		Comments int                  `json:"comments"`
+		Reviews  int                  `json:"review_comments"`
+		Created  time.Time            `json:"created_at"`
+		Updated  time.Time            `json:"updated_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&g); err != nil {
+		return api.GitHubPull{}, http.StatusBadGateway, errors.New("GitHub gave no pull request")
+	}
+	state := g.State
+	switch {
+	case g.Merged:
+		state = "merged"
+	case g.State == "open" && g.Draft:
+		state = "draft"
+	}
+	return api.GitHubPull{Owner: owner, Repo: repo, Number: n, Title: g.Title, State: state, Author: g.User.Login, Avatar: g.User.Avatar, Head: g.Head.Ref, Base: g.Base.Ref,
+		Additions: g.Add, Deletions: g.Del, Files: g.Files, Comments: g.Comments + g.Reviews, Created: g.Created.UnixMilli(), Updated: g.Updated.UnixMilli(), URL: g.HTMLURL}, 0, nil
 }

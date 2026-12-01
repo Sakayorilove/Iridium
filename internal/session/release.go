@@ -40,6 +40,8 @@ type released struct {
 	at     time.Time
 	during bool
 	left   int
+	// reason: the one-step approval's (approval.go), shown with the step it asks; "" once it is.
+	reason string
 }
 
 // setRelLocked starts a release, or ends it (nil), on disk too.

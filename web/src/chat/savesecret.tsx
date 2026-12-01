@@ -15,7 +15,9 @@ const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 /** What shows of a value: its first four characters and its last two. */
 export const glimpse = (v: string) => (v.length > 10 ? `${v.slice(0, 4)}…${v.slice(-2)}` : "…");
 
-export function SaveSecret({ found, saved, skip }: { found: Secretish; saved: (name: string) => void; skip: () => void }) {
+/** session: the session whose composer it is over: its agents are told what was stored (its
+ *  name, the glimpse, how to use it; never the value: routes_secrets.go hintStored). */
+export function SaveSecret({ found, session, saved, skip }: { found: Secretish; session: string; saved: (name: string) => void; skip: () => void }) {
   const qc = useQueryClient();
   const names = useQuery({ queryKey: ["secrets"], queryFn: api.secrets, staleTime: 30_000, select: (s) => s.secrets.map((x) => x.name) }).data ?? [];
   const [name, setName] = useState(found.name);
@@ -25,7 +27,7 @@ export function SaveSecret({ found, saved, skip }: { found: Secretish; saved: (n
     if (!NAME.test(name)) return;
     setBusy(true);
     try {
-      await api.putSecret(name, { value: found.value });
+      await api.putSecret(name, { value: found.value, session });
       void qc.invalidateQueries({ queryKey: ["secrets"] });
       toast(t("secrets.stored", { name }));
       saved(name);

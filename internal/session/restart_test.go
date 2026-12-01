@@ -170,7 +170,9 @@ func TestTurnEndWhileDown(t *testing.T) {
 	first := r.waitState(id, "the context", func(s *api.SessionState) bool { return s.Context != nil && s.Status == api.StatusIdle })
 	waitFor(t, "the usage row", func() bool { u, _ := r.store.UsageSince(0); return len(u) == 1 })
 	time.Sleep(20 * time.Millisecond) // a later context reads later
-	if _, err := r.m.Send(context.Background(), id, "slow WAIT", "网页"); err != nil {
+	// Five seconds: it ends after the daemon is closed, however slow the machine (WAIT's half
+	// second ran out first under load).
+	if _, err := r.m.Send(context.Background(), id, "slow LONGWAIT", "网页"); err != nil {
 		t.Fatal(err)
 	}
 	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
@@ -182,7 +184,7 @@ func TestTurnEndWhileDown(t *testing.T) {
 	})
 	r.start(r.options())
 	r.waitState(id, "the reply", func(s *api.SessionState) bool {
-		return s.Last != nil && s.Last.Text == "ok: slow WAIT" && s.Status == api.StatusIdle
+		return s.Last != nil && s.Last.Text == "ok: slow LONGWAIT" && s.Status == api.StatusIdle
 	})
 	waitFor(t, "the turn's usage", func() bool { u, _ := r.store.UsageSince(0); return len(u) == 2 })
 	r.waitState(id, "the context read again", func(s *api.SessionState) bool { return s.Context != nil && s.Context.At > first.Context.At })
@@ -201,4 +203,29 @@ func TestSeenSavedWhenQuiet(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(dir, fileSeen))
 		return err == nil && json.Unmarshal(b, &seen) == nil && seen.Offset == hold.OutSize(dir)
 	})
+}
+
+// A session not live as the daemon starts again is listed by when it last did something, not by
+// when it was made: its row read "21天" though it worked that day (kumo, 2026-12-01), every
+// session not spoken to since a restart sorted by its creation. Taking it up is not activity.
+func TestListedTimeAfterRestart(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	id, _ := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd, Text: "first"}, "网页")
+	r.waitState(id, "the reply", func(s *api.SessionState) bool { return s.Status == api.StatusIdle && said(s, "ok: first") })
+	if err := r.m.Stop(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "its agent stopped", func(s *api.SessionState) bool { return !s.Live })
+	before := r.row(id)
+	r.m.Close()
+	r.start(r.options())
+	r.waitState(id, "its words read again", func(s *api.SessionState) bool { return s.Last != nil })
+	row := r.row(id)
+	if row.UpdatedAt <= row.CreatedAt || row.UpdatedAt < row.Last.At {
+		t.Fatalf("listed at %d, made at %d, its last words at %d", row.UpdatedAt, row.CreatedAt, row.Last.At)
+	}
+	if row.UpdatedAt > before.UpdatedAt {
+		t.Fatalf("taken up as activity: %d, was %d", row.UpdatedAt, before.UpdatedAt)
+	}
 }

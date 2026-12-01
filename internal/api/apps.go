@@ -95,6 +95,9 @@ type Computer struct {
 	Latency int64 `json:"latency,omitempty"`
 	// Program: what connects it, as its hello says (ir join and its version).
 	Program string `json:"program,omitempty"`
+	// Stale: its executor's release (Program's) when older than this Iridium's, which it follows
+	// as what runs there ends; "" not older, or not one of Iridium's (the dsh plugin).
+	Stale string `json:"stale,omitempty"`
 	// Under: the same computer as app Under's, the first paired there (HostID for one on the host):
 	// listed next to it; "" the first or only one. By the machine its hello said.
 	Under string `json:"under,omitempty"`

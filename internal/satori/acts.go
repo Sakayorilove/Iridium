@@ -25,6 +25,9 @@ type Acts interface {
 	Actor(c Caller, ch string) (User, error)
 	// Recalled: c took back m (as it was) in its channel: the marks, the list.
 	Recalled(c Caller, m channel_.Message)
+	// Amended: c changed its own message m (as it is now) in its channel (message.update): the
+	// agents given it before are told the next time, the list's last words may be it.
+	Amended(c Caller, m channel_.Message)
 	// Reacted: who (Actor's) put emoji on message seq of channel ch: the agents that receive who
 	// are given it.
 	Reacted(c Caller, who User, ch string, seq int64, emoji string)

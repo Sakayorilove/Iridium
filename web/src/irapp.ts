@@ -42,6 +42,9 @@ let state: AppState | null = null;
 const told = new Set<() => void>();
 const bridge = () => (window as unknown as { _wails?: Bridge })._wails;
 
+/** Whether this page is in the desktop app's window (its bridge there). */
+export const inApp = () => !!bridge();
+
 /** Asks the app: verb, and what it is about. A function declaration, not a const: the module's
  *  own first lines ask already (tellTheme), before a const below them would be set, and that threw
  *  on the page's load, leaving it blank (kumo, 2026-11-22). */

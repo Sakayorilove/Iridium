@@ -342,6 +342,43 @@ func (s *Store) EditChannelMessage(channel string, seq int64, text string) error
 	return s.reindex(channel, seq)
 }
 
+// EditedChannelMessages are the messages of channel up to seq whose sender changed their words
+// (channel.Amend: an "edited" in their data), not gone.
+func (s *Store) EditedChannelMessages(channel string, seq int64) ([]ChannelMessage, error) {
+	rows, err := s.db.Query(`SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND seq <= ? AND gone = 0 AND data LIKE '%"edited":%' ORDER BY seq`, channel, seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ChannelMessage
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// EditedChannels are the channels some message was changed in by its sender.
+func (s *Store) EditedChannels() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT channel FROM channel_messages WHERE gone = 0 AND data LIKE '%"edited":%'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var ch string
+		if err := rows.Scan(&ch); err != nil {
+			return nil, err
+		}
+		out[ch] = true
+	}
+	return out, rows.Err()
+}
+
 // SetChannelMessageData changes message seq's data.
 func (s *Store) SetChannelMessageData(channel string, seq int64, data string) error {
 	_, err := s.db.Exec(`UPDATE channel_messages SET data = ? WHERE channel = ? AND seq = ?`, data, channel, seq)

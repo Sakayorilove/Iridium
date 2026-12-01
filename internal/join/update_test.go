@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,5 +168,53 @@ func TestUpdate(t *testing.T) {
 	case q := <-asked:
 		t.Fatalf("asked %q", q)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Fetched and in place, it restarts at once while nothing runs here; else once what runs has
+// ended, whether or not anyone is here to ask (ir-computer with no terminal waited for a yes for
+// two weeks, QGI 2026-12-01); or sooner, as the person asked says.
+func TestRestartWhenIdle(t *testing.T) {
+	was := idleEvery
+	idleEvery = 10 * time.Millisecond
+	defer func() { idleEvery = was }()
+	o := Options{Out: io.Discard, Prog: Program{Name: "ir-computer", Self: "ir-computer", Update: true}}
+	o.Ask = func(context.Context, string) bool { t.Error("asked with nothing running"); return false }
+	restarted := false
+	o.restartWhen(context.Background(), func() int { return 0 }, "v1.0.1", func() { restarted = true })
+	if !restarted {
+		t.Fatal("not restarted with nothing running")
+	}
+
+	// No one to ask: once the last process has ended.
+	o.Ask = func(context.Context, string) bool { return false }
+	var running atomic.Int32
+	running.Store(2)
+	done := make(chan struct{})
+	go func() {
+		o.restartWhen(context.Background(), func() int { return int(running.Load()) }, "v1.0.1", func() { close(done) })
+	}()
+	select {
+	case <-done:
+		t.Fatal("restarted while its agents ran")
+	case <-time.After(100 * time.Millisecond):
+	}
+	running.Store(0)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not restarted once they ended")
+	}
+
+	// Asked, and allowed: at once, what runs ended with it.
+	o.Ask = func(context.Context, string) bool { return true }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := make(chan struct{})
+	go o.restartWhen(ctx, func() int { return 1 }, "v1.0.1", func() { cancel(); close(now) })
+	select {
+	case <-now:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not restarted as allowed")
 	}
 }

@@ -245,6 +245,8 @@ type Data struct {
 	// Work: what the agent did after saying it (or, of a KindWork, before it said anything),
 	// counted live.
 	Work *Work `json:"work,omitempty"`
+	// Edited: when its sender last changed its words once it was said (ms; Amend).
+	Edited int64 `json:"edited,omitempty"`
 }
 
 // Answer is how an ask was answered: By, the member who did (a login's id), Name as it was
@@ -325,7 +327,7 @@ func read(m store.ChannelMessage) Message {
 }
 
 func (d Data) encode() string {
-	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Held && !d.Writing && d.Work == nil {
+	if d.Session == "" && d.Block == "" && d.From == nil && d.To == 0 && len(d.Files) == 0 && !d.Final && !d.Sent && d.Quote == 0 && d.Card == "" && d.Activity == nil && d.Event == nil && d.Script == "" && !d.Held && !d.Writing && d.Work == nil && d.Edited == 0 {
 		return ""
 	}
 	b, _ := json.Marshal(d)

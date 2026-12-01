@@ -3,11 +3,14 @@
 // bar while something is unread (the title's count, unread.ts). Told to the app only, and only as
 // it changes, gathered a moment (a list moving fast says it once). In a browser: nothing.
 import type { Session } from "./api/types.gen";
-import { ask } from "./irapp";
+import { api } from "./api/client";
+import { ask, inApp } from "./irapp";
 import { attention, onUnread } from "./unread";
 import { lampOf } from "./ui";
 
-export type RailStatus = { running: boolean; asks: number; unread: boolean };
+/** approvals: what waits on your yes or no here (api.Approval ids), in the app alone: it pops
+ *  each new one up in the corner (internal/desktop/approve.go). */
+export type RailStatus = { running: boolean; asks: number; unread: boolean; approvals?: string[] };
 
 const BUSY = new Set(["running", "compacting", "starting"]);
 
@@ -26,10 +29,18 @@ export function railStatus(list: Session[], unread: number): RailStatus {
 
 let list: Session[] = [];
 let said = "";
+// The approvals, read again as the sessions waiting change (in the app only).
+let approvals: string[] = [];
+let waiting = "";
+const readApprovals = () =>
+  void api.approvals().then(
+    (a) => ((approvals = a.pending.map((x) => x.id)), soon()),
+    () => {},
+  );
 let timer: ReturnType<typeof setTimeout> | undefined;
 const tell = () => {
   timer = undefined;
-  const now = JSON.stringify(railStatus(list, attention()));
+  const now = JSON.stringify({ ...railStatus(list, attention()), approvals });
   if (now === said) return;
   said = now;
   ask("status", now);
@@ -39,6 +50,13 @@ const soon = () => void (timer ??= setTimeout(tell, 500));
 /** The session list as it is now (app.tsx), for the rail. */
 export function tellRail(now: Session[]) {
   list = now;
+  // Which wait, and since when (a new step in one already waiting moves its time).
+  const w = now.filter((s) => !s.archived && lampOf(s) === "waiting").map((s) => `${s.id}@${s.updatedAt}`).join(" ");
+  if (w !== waiting && inApp()) {
+    waiting = w;
+    if (w) readApprovals();
+    else approvals = [];
+  }
   soon();
 }
 

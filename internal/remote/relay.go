@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/platform"
@@ -156,6 +157,37 @@ type relay struct {
 	quit   chan struct{}
 	fifo   io.ReadCloser
 	outMu  sync.Mutex // out.log appends, one at a time
+
+	// Output held back at the executor (unhold): its out.log's size as it last said it (hold.write's
+	// answer, its hello), in its offsets; when the mirror last grew (or output was asked for);
+	// the offset asked from inside a line held back, and when; whether it was said.
+	exeOut  int64
+	grewAt  time.Time
+	probe   int64
+	probeAt time.Time
+	held    bool
+}
+
+// An executor before v0.2.90 pushes its output a window at a time up to the window's last line
+// end: a line longer than the window (a picture in base64) and all after it were held back till
+// the process ended, a turn's end and its replies too (QGI, 2026-12-01: 77 and 20 minutes, the
+// agent long done). unhold takes the rest past that line.
+// heldAfter: how long the mirror is still while the executor is more than a window ahead before
+// the line is taken as held; probeWait: how long a window asked from inside it may bring nothing
+// before the next is asked. Hub.HoldWait in place of both, and of the relay's tick, in tests.
+const (
+	pushWindow int64 = 1 << 20
+	heldAfter        = 15 * time.Second
+	probeWait        = 3 * time.Second
+	relayTick        = 5 * time.Second
+)
+
+// waits are heldAfter, probeWait and the relay's tick, or Hub.HoldWait each.
+func (r *relay) waits() (after, wait, tick time.Duration) {
+	if w := r.m.hub.HoldWait; w > 0 {
+		return w, w, w
+	}
+	return heldAfter, probeWait, relayTick
 }
 
 func (m *Machine) newRelay(unit, dir string, rm relayMeta) (*relay, error) {
@@ -233,10 +265,14 @@ func (r *relay) pump(in *os.File) {
 // loop sends what is due while the executor is connected: the start, a stop asked meanwhile, and
 // the input lines not sent yet.
 func (r *relay) loop() {
+	_, _, tick := r.waits()
 	for {
 		change := r.m.changed()
 		if c, err := r.m.Conn(); err == nil {
 			if err := r.send(c); err != nil && !errors.Is(err, wire.ErrOffline) && !errors.Is(err, context.Canceled) {
+				r.logf("%v", err)
+			}
+			if err := r.unhold(c); err != nil && !errors.Is(err, wire.ErrOffline) && !errors.Is(err, context.Canceled) {
 				r.logf("%v", err)
 			}
 		}
@@ -245,7 +281,7 @@ func (r *relay) loop() {
 			return
 		case <-r.wake:
 		case <-change:
-		case <-time.After(5 * time.Second):
+		case <-time.After(tick):
 		}
 	}
 }
@@ -286,6 +322,9 @@ func (r *relay) send(c *wire.Conn) error {
 	r.mu.Lock()
 	tail := r.tailed != c
 	r.tailed = c
+	if tail {
+		r.grewAt, r.probe = time.Now(), 0
+	}
 	r.mu.Unlock()
 	if tail {
 		from := size(filepath.Join(r.dir, hold.FileOutLog)) - rm.OutBase
@@ -369,9 +408,13 @@ func (r *relay) sendLines(ctx context.Context, c *wire.Conn) error {
 		_, line, ok := bytes.Cut(rec, []byte{' '})
 		if ok {
 			line = bytes.TrimSuffix(line, []byte{'\n'})
-			if err := c.Call(ctx, "hold.write", wire.WriteParams{Hold: h, Seq: off + 1, Line: string(line)}, nil); err != nil {
+			var took struct {
+				OutSize int64 `json:"outSize"`
+			}
+			if err := c.Call(ctx, "hold.write", wire.WriteParams{Hold: h, Seq: off + 1, Line: string(line)}, &took); err != nil {
 				return err
 			}
+			r.ahead(took.OutSize)
 		}
 		off += int64(len(rec))
 		r.mu.Lock()
@@ -395,6 +438,9 @@ func (r *relay) connected(c *wire.Conn, states map[string]wire.HoldState) {
 	}
 	if ok && st.InSeq > 0 {
 		r.skipPast(st.InSeq - 1)
+	}
+	if ok {
+		r.ahead(st.OutSize)
 	}
 	r.poke()
 }
@@ -425,9 +471,16 @@ func (r *relay) out(e wire.OutEvent) {
 	defer r.outMu.Unlock()
 	r.mu.Lock()
 	base := r.meta.OutBase
+	probe := r.probe
 	r.mu.Unlock()
 	path := filepath.Join(r.dir, hold.FileOutLog)
 	have := size(path)
+	if probe != 0 {
+		if e.Off == probe {
+			r.unheld(e, have, base)
+		}
+		return
+	}
 	at := base + e.Off
 	data := []byte(e.Data)
 	switch {
@@ -451,6 +504,106 @@ func (r *relay) out(e wire.OutEvent) {
 	if _, err := f.Write(data); err != nil {
 		r.logf("out.log: %v", err)
 	}
+	r.mu.Lock()
+	r.grewAt = time.Now()
+	r.mu.Unlock()
+}
+
+// ahead notes what the executor says its out.log has (its offsets).
+func (r *relay) ahead(n int64) {
+	r.mu.Lock()
+	r.exeOut = max(r.exeOut, n)
+	r.mu.Unlock()
+}
+
+// unhold asks, on c, for what an executor holds back past a line longer than its window: while
+// its out.log is more than a window past the mirror's end and the mirror has not grown for
+// heldAfter, from inside that line (its first window has no line end, so a window on is still in
+// it), a window further each probeWait, till one comes (unheld). A newer executor pushes such a
+// line in pieces: it never is a window ahead for long.
+func (r *relay) unhold(c *wire.Conn) error {
+	r.mu.Lock()
+	rm := r.meta
+	tailed, ahead, probe, probeAt, grewAt, held := r.tailed == c, r.exeOut, r.probe, r.probeAt, r.grewAt, r.held
+	r.mu.Unlock()
+	if !tailed || !rm.Started {
+		return nil
+	}
+	end := size(filepath.Join(r.dir, hold.FileOutLog)) - rm.OutBase
+	heldAfter, probeWait, _ := r.waits()
+	var from int64
+	switch {
+	case probe == 0 && ahead-end > pushWindow && time.Since(grewAt) > heldAfter:
+		from = end + pushWindow - 1
+		if !held {
+			r.logf("its output is held at the executor past %d (%d bytes there): a line longer than %d, as an executor before v0.2.90 holds it; taken from past it", end, ahead, pushWindow)
+		}
+	case probe != 0 && time.Since(probeAt) > probeWait:
+		if from = probe + pushWindow - 1; from >= ahead {
+			// No line end found in it: asked from the mirror's end again, as before.
+			r.mu.Lock()
+			r.probe, r.tailed = 0, nil
+			r.mu.Unlock()
+			r.poke()
+			return nil
+		}
+	default:
+		return nil
+	}
+	r.mu.Lock()
+	r.probe, r.probeAt, r.held = from, time.Now(), true
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return c.Call(ctx, "hold.tail", wire.TailParams{Hold: rm.Hold, From: from}, nil)
+}
+
+// SkippedType is the type of the line put in the mirror in place of one held back and left out
+// (unheld): {"type":"iridium_skipped","bytes":N}. The session takes it, not the agent's driver.
+const SkippedType = "iridium_skipped"
+
+// unheld takes e, output asked from inside the line held back (unhold): that line's rest up to
+// its end, the lines after it. The mirror gets a line saying how many bytes were left out in that
+// line's place (the agent's drivers pass over it: an iridium_skipped frame), then the lines after
+// it; its offsets of the executor's are moved by the difference. The window began inside a
+// character: each of its bytes there came as U+FFFD.
+func (r *relay) unheld(e wire.OutEvent, have, base int64) {
+	data := []byte(e.Data)
+	i := bytes.IndexByte(data, '\n')
+	if i < 0 {
+		// Not a holding executor's whole lines: asked from the mirror's end again.
+		r.mu.Lock()
+		r.probe, r.tailed = 0, nil
+		r.mu.Unlock()
+		r.poke()
+		return
+	}
+	lead := 0
+	for lead < utf8.UTFMax-1 && bytes.HasPrefix(data[lead*3:], []byte("\uFFFD")) {
+		lead++
+	}
+	lineEnd := e.Off + int64(i+1-2*lead) // past the line held, at the executor
+	note := fmt.Sprintf(`{"type":%q,"bytes":%d}`+"\n", SkippedType, lineEnd-(have-base))
+	f, err := os.OpenFile(filepath.Join(r.dir, hold.FileOutLog), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		r.logf("out.log: %v", err)
+		return
+	}
+	_, err = f.Write(append([]byte(note), data[i+1:]...))
+	f.Close()
+	if err != nil {
+		r.logf("out.log: %v", err)
+		return
+	}
+	r.mu.Lock()
+	r.meta.OutBase = have + int64(len(note)) - lineEnd
+	r.probe, r.grewAt = 0, time.Now()
+	rm := r.meta
+	r.mu.Unlock()
+	if err := writeJSON(filepath.Join(r.dir, FileRemote), rm); err != nil {
+		r.logf("%v", err)
+	}
+	r.logf("a line of %d bytes held at the executor left out; the output after it taken", lineEnd-(have-base))
 }
 
 // exit: the holder ended, its output all sent before.

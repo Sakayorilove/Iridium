@@ -5,18 +5,21 @@
 // host apps (DSH Desktop) on demand; picking one adopts and opens it. In the sidebar only, under
 // its head, its list in the tree's place; the page beside it stays as it is (the user, 2026-11-06).
 // A press outside the sidebar or Esc closes it. Loaded only once it first opens.
-import { Archive, Search } from "lucide-react";
+// Its rows are the session list's own (sidebar.tsx SessionRow, Row: kumo, 2026-12-01, the old
+// one-line rows gone), the picked one as the list's open one is; its box paper, not grey.
+import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api/client";
 import { useQuery } from "./api/query";
 import type { ExternalSession, Session } from "./api/types.gen";
-import { useMachines, useSaidLine, useTrusted } from "./data";
+import { useMachines, useTrusted } from "./data";
 import { t } from "./i18n";
 import { openChat, recent } from "./route";
 import { useList } from "./store";
 import { errText, toast } from "./toast";
+import { Row, SessionRow } from "./sidebar";
 import { flat, type Tree } from "./tree";
-import { cn, lampOf, LogoLamp, tilde, titleOf } from "./ui";
+import { Logo, MENU_LABEL, tilde, titleOf } from "./ui";
 
 /** The sessions for what was typed: names that start with it, then names or folders that have it,
  *  then those whose last words do; archived last. */
@@ -39,10 +42,12 @@ export function jumpList(all: Session[], order: Session[], typed: string, open: 
   return [...ranked(live), ...ranked(all.filter((s) => s.archived))];
 }
 
-export function Jump({ close, tree, open }: { close: () => void; tree: Tree; open: string | null }) {
+/** onPick: a session chosen for something else than going to it (where picked messages are
+ *  forwarded, chat/channel/pickbar.tsx): those of other apps' not offered; tree: none there, the
+ *  list's own order. */
+export function Jump({ close, tree, open, chatCode, onPick }: { close: () => void; tree?: Tree; open: string | null; chatCode: () => void; onPick?: (s: Session) => void }) {
   const all = useList() ?? [];
   const machines = useMachines();
-  const said = useSaidLine();
   const [typed, setTyped] = useState("");
   const [debounced, setDebounced] = useState("");
   const [pick, setPick] = useState(0);
@@ -64,13 +69,13 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
   const extQ = useQuery({
     queryKey: ["external-sessions", debounced],
     queryFn: ({ signal }) => api.searchExternal(debounced, 30, signal),
-    enabled: debounced.length > 0 && trusted,
+    enabled: debounced.length > 0 && trusted && !onPick,
     staleTime: 15_000,
     meta: { inside: true },
   });
 
   const known = useMemo(() => new Set(all.map((s) => s.id)), [all]);
-  const list = jumpList(all.filter((s) => !tree.unlisted.has(s.id)), flat(tree), typed, open, recent());
+  const list = jumpList(all.filter((s) => !tree?.unlisted.has(s.id)), tree ? flat(tree) : [], typed, open, recent());
   const ext = useMemo(
     () => (debounced ? (extQ.data ?? []).filter((s) => !known.has(s.id)) : []),
     [debounced, extQ.data, known],
@@ -78,7 +83,12 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
   const total = list.length + ext.length;
   const sel = total ? Math.min(pick, total - 1) : -1;
 
-  const go = (id: string) => (close(), id !== open && openChat(id));
+  const go = (id: string) => {
+    const s = onPick && all.find((x) => x.id === id);
+    if (s) return onPick(s);
+    close();
+    if (id !== open) openChat(id);
+  };
   const adopt = async (s: ExternalSession) => {
     if (adopting) return;
     setAdopting(s.id);
@@ -122,7 +132,7 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
 
   return (
     <div ref={root} role="search" onMouseDown={(e) => e.target instanceof HTMLInputElement || e.preventDefault()} className="g-stagger flex min-h-0 flex-1 flex-col text-ink">
-      <label className="mx-2 flex h-8 shrink-0 items-center gap-2 rounded-md bg-fill px-2.5 pointer-coarse:h-10" style={{ "--i": 0 } as CSSProperties}>
+      <label className="g-picked mx-2 flex h-9 shrink-0 items-center gap-2 rounded-md px-2.5 pointer-coarse:h-10" style={{ "--i": 0 } as CSSProperties}>
         <Search size={15} className="shrink-0 text-ink-3" />
         <input
           autoFocus
@@ -150,50 +160,39 @@ export function Jump({ close, tree, open }: { close: () => void; tree: Tree; ope
       </label>
       <div id="jump-list" role="listbox" aria-label={t("nav.sessions")} className="no-bar mt-1.5 min-h-0 flex-1 overflow-y-auto px-2 pb-3" style={{ "--i": 1 } as CSSProperties}>
         {list.map((s, i) => (
-          <button
-            key={s.id}
-            id={`jump-${s.id}`}
-            type="button"
-            role="option"
-            aria-selected={i === sel}
-            tabIndex={-1}
-            onPointerMove={() => i === sel || setPick(i)}
-            onClick={() => go(s.id)}
-            className={cn("flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-left pointer-coarse:h-10", i === sel && "g-picked-in", s.archived && "opacity-55")}
-          >
-            <LogoLamp agent={s.agent} status={lampOf(s)} />
-            <span className="min-w-0 shrink truncate text-base">{titleOf(s)}</span>
-            <span className="min-w-0 flex-1 truncate text-xs text-ink-3">{said(s.last, s) ?? tilde(s.cwd)}</span>
-            {s.archived && <Archive size={13} className="shrink-0 text-ink-4" aria-label={t("nav.archive")} />}
-          </button>
+          // The pointer picks the row it is on, as the keys do: one picked row, not two.
+          <div key={s.id} role="none" onPointerMove={() => i === sel || setPick(i)}>
+            <SessionRow s={s} depth={0} flip={`jump:${s.id}`} option={`jump-${s.id}`} selected={i === sel} onSelect={go} chatCode={chatCode} kidsAt={!!tree?.kids.get(s.id)?.length || !!tree?.runs.get(s.id)?.length} />
+          </div>
         ))}
         {ext.length > 0 && (
           <>
-            <div className="flex items-center justify-between px-2 pt-2.5 pb-1 text-[11px] font-medium text-ink-3">
-              <span>{t("jump.unsynced")}</span>
-              <span className="text-ink-4">DSH Desktop</span>
+            <div role="none" className={MENU_LABEL}>
+              {t("jump.unsynced")} DSH Desktop
             </div>
             {ext.map((s, j) => {
               const i = list.length + j;
               const place = [machineName(s.machine), s.cwd ? tilde(s.cwd) : ""].filter(Boolean).join(" ");
               return (
-                <button
-                  key={`${s.machine ?? ""}:${s.id}`}
-                  id={`jump-ext-${s.id}`}
-                  type="button"
-                  role="option"
-                  aria-selected={i === sel}
-                  tabIndex={-1}
-                  disabled={adopting === s.id}
-                  onPointerMove={() => i === sel || setPick(i)}
-                  onClick={() => void adopt(s)}
-                  className={cn("flex h-[30px] w-full cursor-default items-center gap-2 rounded-md px-2 text-left pointer-coarse:h-10", i === sel && "g-picked-in")}
-                >
-                  <LogoLamp agent={s.agent} status="idle" />
-                  <span className="min-w-0 shrink truncate text-base text-ink-2">{s.title || s.id}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-ink-3">{place}</span>
-                  <span className="shrink-0 text-[11px] text-ink-3">{adopting === s.id ? t("jump.adopting") : t("jump.adopt")}</span>
-                </button>
+                <div key={`${s.machine ?? ""}:${s.id}`} role="none" onPointerMove={() => i === sel || setPick(i)}>
+                  <Row
+                    depth={0}
+                    flip={`jump-ext:${s.id}`}
+                    option={`jump-ext-${s.id}`}
+                    selected={i === sel}
+                    onClick={() => void adopt(s)}
+                    faded={adopting === s.id}
+                    face
+                    icon={
+                      <span className="g-disc grid size-9 place-items-center rounded-full">
+                        <Logo agent={s.agent} size={20} />
+                      </span>
+                    }
+                    label={<span className="truncate">{s.title || s.id}</span>}
+                    end={<span className="text-xs text-ink-3">{adopting === s.id ? t("jump.adopting") : t("jump.adopt")}</span>}
+                    sub={place}
+                  />
+                </div>
               );
             })}
           </>

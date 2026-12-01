@@ -109,6 +109,7 @@ func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
 		return nil
 	}
 	if !on {
+		h.hidProc.Store(0)
 		h.shownMu.Lock()
 		h.show()
 		h.shownMu.Unlock()
@@ -116,9 +117,12 @@ func (m *Manager) SetArchived(ctx context.Context, id string, on bool) error {
 		m.publishList()
 		return nil
 	}
-	live := h.isLive()
+	h.mu.Lock()
+	live, proc := h.live, h.proc
+	h.mu.Unlock()
 	quiet := int64(0)
 	if live {
+		h.hidProc.Store(int64(proc))
 		// It may write as it ends: that is not activity (ended notes the size again).
 		quiet = time.Now().Add(2*m.o.Config.StopGrace.D() + 15*time.Second).UnixMilli()
 	}

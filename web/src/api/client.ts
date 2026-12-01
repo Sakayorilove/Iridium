@@ -61,12 +61,12 @@ import type {
 import type { Device, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Quota, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
-import type { Favorites, FavoritesPatch, MemberCard, Memory, Prefs, PrefsPatch, Profile as Card, ProfilePatch, Self } from "./types.gen";
+import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
-import type { GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, SetGitHub } from "./types.gen";
+import type { Approvals, GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, GitHubPull, SetGitHub } from "./types.gen";
 
 /** A message of a channel's log (Satori's message.list): id its number there. */
-export type ChannelMessage = { id: string; content: string; created_at?: number; user?: { id: string; name?: string; nick?: string; is_bot?: boolean }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; answer?: AskAnswer; asked?: Asked } };
+export type ChannelMessage = { id: string; content: string; created_at?: number; user?: { id: string; name?: string; nick?: string; is_bot?: boolean }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; answer?: AskAnswer; asked?: Asked; edited?: number } };
 /** How an ask was answered (channel.Answer): who, the option's id, what was chosen in words. */
 export type AskAnswer = { by?: string; name?: string; option?: string; label?: string; at: number };
 /** What an ask asked, kept past its close (channel.Asked). */
@@ -333,9 +333,6 @@ export const api = {
   favorites: () => get<Favorites>("/v1/internal/favorites"),
   putFavorites: (channels: string[]) => write<Favorites>("PUT", "/v1/internal/favorites", { channels }),
   patchFavorites: (p: FavoritesPatch) => write<Favorites>("PATCH", "/v1/internal/favorites", p),
-  /** My settings for the page (the sidebar's view), my login's own. */
-  prefs: () => get<Prefs>("/v1/internal/prefs"),
-  patchPrefs: (p: PrefsPatch) => write<Prefs>("PATCH", "/v1/internal/prefs", p),
   /** What a session's agent chose to remember; forget: one of them gone. */
   memory: (session: string) => get<Memory[]>(`/v1/internal/memory?session=${enc(session)}`),
   forget: (session: string, id: number) => write<unknown>("DELETE", `/v1/internal/memory/${id}?session=${enc(session)}`),
@@ -524,6 +521,10 @@ export const api = {
   /** PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not. */
   setTrusted: (id: string, trusted: boolean) => write<AppTrust>("PUT", `/v1/internal/apps/${enc(id)}/trusted`, { trusted } satisfies AppTrust),
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),
+  /** PUT or DELETE /v1/internal/apps/{app}/logins/{login}/avatar: the face of another app's login
+   *  (ir_web's: profile). */
+  loginFace: (app: string, login: string, image: Blob | null) =>
+    image ? write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}/avatar`, image) : write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}/avatar`),
   /** DELETE /v1/internal/apps/{app}/logins/{login}: another app's login asks again as it next speaks. */
   removeLogin: (app: string, login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}`),
   /** PUT /v1/internal/apps/{id}/agents: the agents an app carries turned off there. */
@@ -559,6 +560,15 @@ export const api = {
 
   // --- GitHub (docs/api.md "GitHub"): a login's account; never its token back ---
   github: () => get<GitHubList>("/v1/internal/github"),
+  /** What waits on the one looking's yes or no (api.Approval): the steps its sessions ask. */
+  approvals: () => get<Approvals>("/v1/internal/approvals"),
+  /** A pull request as the one looking's own bound GitHub account sees it; null: none bound. */
+  githubPull: async (owner: string, repo: string, n: number): Promise<GitHubPull | null> => {
+    const r = await request(`/v1/internal/github/pull/${enc(owner)}/${enc(repo)}/${n}`, { cache: "no-store" });
+    if (r.status === 204) return null;
+    if (!r.ok) return fail(r);
+    return (await r.json()) as GitHubPull;
+  },
   bindGitHub: (token: string) => write<GitHubBinding>("PUT", "/v1/internal/github", { token } satisfies SetGitHub),
   /** GitHub's device flow: a code to type at GitHub, then asked again till it is allowed. */
   githubDevice: () => write<GitHubDevice>("POST", "/v1/internal/github/device"),

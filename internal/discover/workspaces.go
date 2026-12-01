@@ -27,9 +27,9 @@ import (
 // executor paired again, a new terminal ID: its sessions came back under it; or put with its
 // caller's across machines, as once was: the user, 2026-11-10). A dsh session in none of DSH
 // Desktop's workspaces there (loose: its 未分组) stays in none, not listed (the user, 2026-11-10).
-// A group is never moved into another, nor its sessions: which group lies in which is the page's,
-// from their folders (kumo, 2026-11-30; it was stored once, a group made later swallowing those
-// already in its folder).
+// A group is never moved into another, nor its sessions (kumo, 2026-11-30; it was stored once, a
+// group made later swallowing those already in its folder); every group is drawn at the top
+// (2026-12-01).
 func (x *Index) classify() {
 	assigned, err := x.o.Store.Assignments()
 	if err != nil {
@@ -144,50 +144,12 @@ func (x *Index) rootsOf(ws []store.Workspace) map[int64]string {
 	return roots
 }
 
-// isFlat: root is the folder of a group split, which holds only its own (SplitWorkspace).
+// isFlat: root is the folder of a group split (by 按子文件夹拆开, gone 2026-12-01), which holds
+// only its own; those split before are kept so.
 func (x *Index) isFlat(root string) bool {
 	x.flatMu.Lock()
 	defer x.flatMu.Unlock()
 	return x.flat[root]
-}
-
-// SplitWorkspace takes a group apart at its folder (the user, 2026-11-09): it keeps only the
-// sessions right in its folder; those in its subfolders are grouped again by their folders, each
-// a group of its own (a subfolder's in its parent's, as ever). It is not made whole again by
-// discovery: a split group holds only its own folder's.
-func (x *Index) SplitWorkspace(id int64) error {
-	x.scanMu.Lock()
-	defer x.scanMu.Unlock()
-	w, err := x.o.Store.Workspace(id)
-	if err != nil {
-		return err
-	}
-	assigned, err := x.o.Store.Assignments()
-	if err != nil {
-		return err
-	}
-	var out []string
-	x.mu.Lock()
-	for sid, a := range assigned {
-		if a.Workspace != id {
-			continue
-		}
-		var p string
-		if e := x.entries[sid]; e != nil {
-			p = remote.GroupPath(e.machine, e.cwd)
-		}
-		if p != "" && p != w.Path {
-			out = append(out, sid)
-		}
-	}
-	x.mu.Unlock()
-	if err := x.o.Store.SplitWorkspace(id, out); err != nil {
-		return err
-	}
-	x.classify()
-	x.Changed(out...)
-	x.Changed()
-	return nil
 }
 
 // remoteTop: root ("<machine>:<path>") is that machine's home or a root of its file system.

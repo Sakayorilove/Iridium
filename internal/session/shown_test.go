@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 )
 
@@ -67,4 +69,34 @@ func TestArchiveHosted(t *testing.T) {
 	if listed().Archived {
 		t.Fatal("restored, still archived")
 	}
+}
+
+// The turn its agent ran as it was archived, told only after (its output read behind its
+// transcript, under load), does not bring it back: the process archiving stopped is not active.
+// A message does, and the next process's turns are activity again.
+func TestArchiveLateTurn(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	ctx := context.Background()
+	id, _ := r.m.Create(ctx, api.NewSession{Cwd: r.cwd, Text: "hello"}, "网页")
+	r.waitState(id, "the reply", func(s *api.SessionState) bool { return said(s, "ok: hello") && s.Status == api.StatusIdle })
+	h, err := r.m.get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.SetArchived(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	h.onEvent(agent.TurnStart{}) // the archived process's turn, told late
+	h.onEvent(agent.StateChange{State: agent.Idle})
+	h.onEvent(agent.TurnEnd{})
+	time.Sleep(100 * time.Millisecond) // shownLater's goroutine
+	s := r.waitState(id, "its agent stopped", func(s *api.SessionState) bool { return !s.Live })
+	if !s.Archived {
+		t.Fatal("brought back by the turn it ran as it was archived")
+	}
+	if _, err := r.m.Send(ctx, id, "again", "网页"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "back with its reply", func(s *api.SessionState) bool { return !s.Archived && said(s, "ok: again") })
 }

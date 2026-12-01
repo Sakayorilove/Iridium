@@ -28,7 +28,6 @@ import { prefetch, settled } from "./prefetch";
 import { prefetchRoles } from "./roles";
 import { quotaQ } from "./quota";
 import { back as stepBack, close, go, onTurn, needTab, openChat, openManage, openUsage, over, quietDialog, route, useRoute, type ManageTab, type Route } from "./route";
-import { Pager, TABS_H } from "./pager";
 import { atLeft, GRIP, PULL, Sheet } from "./sheet";
 import { LinkDot } from "./link";
 import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
@@ -38,7 +37,7 @@ import { follow, opened } from "./stream";
 import { ToastList, toasts } from "./toast";
 import { buildTree, flat, flatTree, FOLD_STEP } from "./tree";
 import { usePlaces } from "./reorder";
-import { useSidebarView } from "./prefs";
+import { SESSION_DROP } from "./chat/refs";
 import { reloadAgain } from "./upgrade";
 import { cn, IrMark, kept, keep, params, PHONE, useMedia, useMinute, DialogPortal, MenuPortal } from "./ui";
 import { watchUnread } from "./unread";
@@ -99,6 +98,8 @@ type SetsPage = "settings" | "cache";
 const setsPageOf = (r: Route): SetsPage => (r.name === "cache" ? r.name : "settings");
 /** The settings' dialog (the phone's 设置 page) is open: a route over the chat, but the usage and
  *  管理, windows of their own. */
+/** The phone sheet's head, px: the row of the sessions' keys, all of it a handle that sizes it. */
+const SHEET_HEAD = 44;
 const inSets = (r: Route) => over(r) && r.name !== "usage" && r.name !== "manage";
 const Jump = part(() => import("./jump").then((m) => m.Jump));
 export const loadChat = ChatPage.load;
@@ -239,14 +240,13 @@ export function App() {
   const minute = useMinute();
   const places = usePlaces();
   // Trusted, or a basic login (docs/api.md "身份"): a basic one's list is its channels, flat
-  // (tree.ts flatTree), not by its view; a trusted one's nested or flat, its login's own (prefs.ts).
+  // (tree.ts flatTree); a trusted one's by its groups and folders.
   const trusted = manages(useMe().data);
   const flatOnly = !trusted;
-  const view = useSidebarView();
   const treeNow = useMemo(() => {
-    const tree = buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places, view);
+    const tree = buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places);
     return flatOnly ? flatTree(tree) : tree;
-  }, [list, ws.data, t("nav.unsorted"), minute, places, view, flatOnly]);
+  }, [list, ws.data, t("nav.unsorted"), minute, places, flatOnly]);
   // The list reorders at most once a beat as sessions work (motion.ts usePaced); what you did
   // yourself (a row dragged, a session made) is drawn at once.
   const tree = usePaced(treeNow, flat(treeNow).map((s) => s.id).join());
@@ -289,17 +289,11 @@ export function App() {
   const [pulled, setPulled] = useState<"me" | "sessions" | null>(null);
   // Drawn as it is first pulled too: dragged up before it had ever been out, it came up empty.
   if (phone && pulled && !seen) setSeen(true);
-  // Just come out too: its page set at once, not slid to as it rises.
-  const wasOut = useRef(sheetIsOut);
-  const turnStill = !sheetIsOut || !wasOut.current;
-  useEffect(() => void (wasOut.current = sheetIsOut));
   const setSheet = (o: boolean) => {
     setPulled(null);
     setSheetOut(o);
     if (inSets(route())) close(under);
   };
-  // One page now (kumo, 2026-11-27: on a phone 管理 is the settings): the sessions.
-  const toPage = () => setSheetOut(true);
   // Put away, the panel is drawn afresh once it is down: its first page, not renaming.
   const [setsRound, setSetsRound] = useState(0);
   useEffect(() => {
@@ -316,6 +310,13 @@ export function App() {
   const now = useRef({ tree, phone });
   now.current = { tree, phone };
   useEffect(() => onTurn(pageTurn(() => flat(now.current.tree).map((s) => s.id), () => !now.current.phone)), []);
+  // A session a finger dragged out of the phone's sheet onto the chat, named in its composer
+  // (chat/channel/page.tsx): the sheet goes down, the composer and the link in it seen.
+  useEffect(() => {
+    const down = (e: Event) => void (e.defaultPrevented && now.current.phone && setSheetOut(false));
+    addEventListener(SESSION_DROP, down);
+    return () => removeEventListener(SESSION_DROP, down);
+  }, []);
 
   // On a computer the sidebar shut (sideshut.ts): the main pane's top bar has [Ir], pressed to open it.
   const [shutOn, setShutOn] = useState(shutKept);
@@ -422,7 +423,7 @@ export function App() {
       searching={jumping}
       search={
         <Suspense>
-          <Jump close={() => setJumping(false)} tree={tree} open={open} />
+          <Jump close={() => setJumping(false)} tree={tree} open={open} chatCode={chatCode} />
         </Suspense>
       }
       onSearch={() => setJumping((j) => !j)}
@@ -553,18 +554,18 @@ export function App() {
           {!phone && sidebar}
           {main}
           {phone && (
-            <Sheet open={sheetIsOut} setOpen={setSheet} size="half" raised={jumping && !setsOut} name="phone" head={GRIP + TABS_H} from={() => true} onPull={(x) => setPulled(atLeft(x) ? "me" : "sessions")} label={setsOut ? t("nav.me") : t("nav.sessions")} onHeight={setSheetH}>
-              <Pager
-                // The tabs' bar is px-3, the list's rows end 4px further right: its "+" in line with
-                // theirs (the user, 2026-11-08).
-                ends={[<span key="s" className="-mr-1 flex"><HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} /></span>]}
-                page={0}
-                still={turnStill}
-                onPage={toPage}
-                tabs={[{ label: t("nav.sessions"), aria: t("nav.sessions") }]}
-              >
-                {[sidebar]}
-              </Pager>
+            <Sheet open={sheetIsOut} setOpen={setSheet} size="half" raised={jumping && !setsOut} name="phone" head={GRIP + SHEET_HEAD} from={() => true} onPull={(x) => setPulled(atLeft(x) ? "me" : "sessions")} label={setsOut ? t("nav.me") : t("nav.sessions")} onHeight={setSheetH}>
+              {/* Its head: the sessions' keys at the right, nothing else; dragged, it sizes the
+                  sheet (kumo, 2026-12-01: the one tab, 会话, gone, and the room it took). The list's
+                  rows end 4px further right: its "+" in line with theirs (the user, 2026-11-08). */}
+              <div className="absolute inset-0 flex flex-col">
+                <div className="flex shrink-0 items-center justify-end px-3 shadow-[0_0.5px_0_var(--edge)]" style={{ height: SHEET_HEAD }}>
+                  <span className="-mr-1 flex">
+                    <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} />
+                  </span>
+                </div>
+                <div className="relative min-h-0 flex-1 overflow-hidden">{sidebar}</div>
+              </div>
             </Sheet>
           )}
         </div>

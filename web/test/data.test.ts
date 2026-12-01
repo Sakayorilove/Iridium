@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, speakAs } from "../src/api/client";
-import type { Block, MessagePage } from "../src/api/types.gen";
+import { MaxWatch, type Block, type MessagePage } from "../src/api/types.gen";
 import { chatOf, KEPT_BLOCKS, Messages, watchTurns } from "../src/chats";
 import { Sha256 } from "../src/chat/sha256";
 import { nextChunk, upload } from "../src/chat/upload";
@@ -106,10 +106,16 @@ describe("a send lost on the way", () => {
 
 describe("the event stream", () => {
   test("names the list, the update, the confirmations and the open session with its context", () => {
-    expect(keysFor(null)).toEqual(["faces", "list", "guilds", "update", "needs", "pairing", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "prefs", "public"]);
-    // A channel's other agents after the open session's own, never past what a stream carries.
-    expect(keysFor("a", ["session:b", "session:a"]).slice(-5)).toEqual(["session:a", "context:a", "session:b", "viewers:a", "reads:a"]);
-    expect(keysFor("a", Array.from({ length: 40 }, (_, i) => `session:m${i}`))).toHaveLength(40);
+    expect(keysFor(null)).toEqual(["faces", "list", "guilds", "update", "needs", "pairing", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "public"]);
+    // A channel's other agents after the open session's own, never past what a stream carries
+    // (the server's api.MaxWatch, 512: 40 here once, a channel of many agents missed states).
+    expect(keysFor("a", ["session:b", "session:a"]).slice(-5)).toEqual(["session:a", "context:a", "viewers:a", "reads:a", "session:b"]);
+    const many = Array.from({ length: 300 }, (_, i) => [`session:m${i}`, `context:m${i}`]).flat();
+    const keys = keysFor("a", many);
+    expect(keys).toHaveLength(MaxWatch);
+    expect(keys).toContain("session:m200");
+    // The open chat's own are never cut for more.
+    expect(keys.slice(18, 22)).toEqual(["session:a", "context:a", "viewers:a", "reads:a"]);
     expect(keysFor("a").slice(-4)).toEqual(["session:a", "context:a", "viewers:a", "reads:a"]);
     expect(streamURL()).toMatch(/^wss?:\/\/.*\/v1\/events$/);
   });

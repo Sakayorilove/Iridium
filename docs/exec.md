@@ -203,7 +203,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
   - Linux 桌面（有 `DISPLAY` 或 `WAYLAND_DISPLAY`）：菜单里加 `iridium.desktop`，图标是压缩包里的 `icon.png`。Windows：开始菜单加 `Iridium.lnk`。
   - 校验对不上就不装。发布的 `SHA256SUMS` 含 macOS 应用的 zip（Mac 那一步补进去）。
 - 经服务器下载（`proxy`）：`<地址>/install/<文件>` 免登录，文件是这个发布的压缩包、macOS 应用、`SHA256SUMS`；第一次有人要时从 GitHub 取、校验后存在 `<state>/install/<版本>/`，旧版本的删掉；不预先取。不是发布版的 302 到 GitHub 的 latest。
-- 连上后跟上版本（用户，2026-11-17）：只当执行端时，握手的回答带这边的版本（`HelloReply.version`），两边是不同的发布版就下载那个版本的压缩包（默认 GitHub；`--proxy` 接入的经这边），按 `SHA256SUMS` 校验，取出 `iridium`，确认它说的版本对，替换正在运行的自己（Windows 先改名为 `.old`；在 `Iridium.app` 里的，换完用 `codesign --force --deep -s -` 把整个应用重新签名），再问“现在重启？”；y 就原样参数重新运行，否则下次运行时生效。同一个进程里还跑着 Iridium 时不这样做：跟着那个 Iridium 自己的更新。
+- 连上后跟上版本（用户，2026-11-17）：只当执行端时，握手的回答带这边的版本（`HelloReply.version`），两边是不同的发布版就下载那个版本的压缩包（默认 GitHub；`--proxy` 接入的经这边），按 `SHA256SUMS` 校验，取出 `iridium`，确认它说的版本对，替换正在运行的自己（Windows 先改名为 `.old`；在 `Iridium.app` 里的，换完用 `codesign --force --deep -s -` 把整个应用重新签名），然后原样参数重新运行：这边没有在跑的进程（agent、命令行；重启会把它们一起结束）就马上；有的话问终端“现在重启？”，y 就马上，否则（或没有终端可问，比如从服务里 `curl … | sh` 起的）等它们都结束再重启（2026-12-01：之前没人答就一直不重启，Kumo-2 的 ir-computer 停在 v0.2.41 两周）。常驻的 `ir start` 发现程序被换了，也等这些进程都结束再重启。执行端是 Iridium 自己的（`iridium`、`ir-app`、`ir-computer`）且发布版比这边旧时，应用管理里电脑那一行和它的页头写“版本过旧 v0.2.41”（`Computer.stale`，这边按握手的 `program` 算）。同一个进程里还跑着 Iridium 时不这样做：跟着那个 Iridium 自己的更新。
 - 那边 agent 用的 `ir` 是它自己（按名字 `ir` 进命令行模式）。
 - 那边 agent 的 `ir` 和主机上 agent 的 `ir` 一样（kumo，2026-11-18；此前按那台电脑的应用算，看不到主机、别的电脑和同频道的会话）：主机的，或这一回合所属登录的。只有一样不同：只在套接字上有的（凭据 `ir run`、读主机本地路径的 `files`）仍没有。
 - 主机上的命令行：`POST /v1/internal/computers/host/shell`，给不在主机上的 agent 用（它自己的工具只够得到它那台电脑）。别的电脑上的会话，提示词的 `Where:` 一行写了这条命令。

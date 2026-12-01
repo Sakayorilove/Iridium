@@ -116,3 +116,34 @@ func inCode(text string, at int) bool {
 	last := strings.LastIndexByte(text[:at], '\n') + 1
 	return strings.Count(text[last:at], "`")%2 == 1
 }
+
+// ForwardCalls is text with each forward written in it (outside code) cut down to the <at>
+// elements in it: whom a forward calls. Words in a forward are someone's from elsewhere, so an
+// "@name" among them calls no one; an <at> element put in it does (kumo, 2026-12-02).
+func ForwardCalls(text string) string {
+	if !strings.Contains(text, "forward") {
+		return text
+	}
+	var b strings.Builder
+	at := 0
+	for at < len(text) {
+		loc := forwardOpen.FindStringIndex(text[at:])
+		if loc == nil {
+			break
+		}
+		from := at + loc[0]
+		end := forwardEnd(text, at+loc[1])
+		if end < 0 || inCode(text, from) {
+			b.WriteString(text[at : at+loc[1]])
+			at += loc[1]
+			continue
+		}
+		b.WriteString(text[at:from])
+		for _, tag := range atTag.FindAllString(text[from:end], -1) {
+			b.WriteString(" " + tag + " ")
+		}
+		at = end
+	}
+	b.WriteString(text[at:])
+	return b.String()
+}

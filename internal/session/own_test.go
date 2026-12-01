@@ -12,7 +12,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/discover"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // groupRig is a rig whose sessions are grouped as discovery groups them (GroupFor), never scanned.
@@ -80,52 +79,6 @@ func TestOwn(t *testing.T) {
 	}
 	if r.row(child).Own {
 		t.Error("its sibling taken out too")
-	}
-}
-
-// splitAll is discovery splitting a group as it does the sessions it found: those of out (in its
-// subfolders) given back to it, put there by hand no more.
-type splitAll struct {
-	*discover.Index
-	st  *store.Store
-	out []string
-}
-
-func (d *splitAll) SplitWorkspace(id int64) error { return d.st.SplitWorkspace(id, d.out) }
-
-// A split of the group one taken out from under its launcher is in gives back to discovery what
-// is in its subfolders, put there by hand no more; that one goes in its folder's group by hand
-// again, still taken out.
-func TestSplitKeepsTakenOut(t *testing.T) {
-	t.Parallel()
-	var d *splitAll
-	r := newRig(t, func(c *config.Config, o *Options) {
-		d = &splitAll{Index: discover.New(discover.Options{ClaudeDir: c.ClaudeHome, CodexHome: t.TempDir(), PiSessions: t.TempDir(), DshHome: t.TempDir(), Store: o.Store, Procs: &procs{}, UID: os.Getuid(), Logf: t.Logf}), st: o.Store}
-		o.Discovery = d
-	})
-	top, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd}, "网页")
-	sub := filepath.Join(r.cwd, "bench")
-	os.MkdirAll(sub, 0o700)
-	out, _ := r.m.Create(bg, api.NewSession{Cwd: sub, Caller: top}, "ir:"+top)
-	hung, _ := r.m.Create(bg, api.NewSession{Cwd: sub, Caller: top}, "ir:"+top)
-	if err := r.m.Detach(bg, out); err != nil {
-		t.Fatal(err)
-	}
-	ws := r.row(out).Workspace
-	if w, _ := r.store.Workspace(ws); w.Path != r.cwd || !r.row(out).Own {
-		t.Fatalf("detached: in %q, own %v", w.Path, r.row(out).Own)
-	}
-	d.out = []string{out, hung}
-	if err := r.m.SplitWorkspace(bg, ws); err != nil {
-		t.Fatal(err)
-	}
-	s := r.row(out)
-	w, _ := r.store.Workspace(s.Workspace)
-	if over, _ := r.store.Overlays(); !s.Own || w.Path != sub || !over[out].Manual {
-		t.Errorf("split: own %v, in %q (manual %v), want %q", s.Own, w.Path, over[out].Manual, sub)
-	}
-	if r.row(hung).Own {
-		t.Error("the one hung taken out by the split")
 	}
 }
 

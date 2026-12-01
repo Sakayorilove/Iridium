@@ -1232,13 +1232,17 @@ func (s *Server) inSharedChannel(id string) bool {
 // channelLast are the last words said in session id's channel, if it is listed with them
 // (listsChannel) and a session's (a bare one's row is made whole by bareChannels), unless its
 // record's (rec) are later: its agent's own may not be read into the channel yet. A session alone
-// in its channel: its record's, unless a held message is newer or the last words were taken back.
+// in its channel: its record's, unless a held message or a person's words are newer, or the last
+// words were taken back.
 func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool) {
 	if _, bare := s.ch.Own(id); bare {
 		return nil, false
 	}
 	if !s.listsChannel(id) {
-		if m, ok := s.ch.Latest(id); ok && m.D.Held && (rec == nil || m.At > rec.At) {
+		// A held message, or a person's words not in its record yet: its agent writes them there
+		// only as it takes them in (Claude: after the call it runs, or once started), and the row
+		// lagged 5–10 s behind the chat (kumo, 2026-12-01).
+		if m, ok := s.ch.Latest(id); ok && (m.D.Held || m.Kind == channel.KindUser) && (rec == nil || m.At > rec.At) {
 			return s.lastSaid(m), true
 		}
 		return s.recordLast(id, rec)
@@ -1257,7 +1261,7 @@ func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool)
 // channelListChanged: message m was added, promoted from KindWork, finalized, revised, or edited
 // in its channel. Refresh the sidebar list when the message can affect the row's preview.
 func (s *Server) channelListChanged(m channel.Message) {
-	if (m.Kind == channel.KindUser || m.Kind == channel.KindSaid) && (s.listsChannel(m.Channel) || m.D.Held) {
+	if (m.Kind == channel.KindUser || m.Kind == channel.KindSaid) && (s.listsChannel(m.Channel) || m.D.Held) || m.Kind == channel.KindUser {
 		s.listSoon()
 	}
 	if m.Kind == channel.KindUser || m.Kind == channel.KindSaid {
@@ -2282,7 +2286,8 @@ func (e *behindError) Error() string { return e.text }
 // woken. limit: someone was to be woken and nobody is, for the limit reached (0: none was).
 func (s *Server) wakes(text string, from deliver.From, l link, list []deliver.Agent) (wake, named []string, texts map[string][]api.Trigger, limit int) {
 	// <at> written in the words calls as "@nick" does (Markdown and Satori's elements mixed).
-	text = satori.AtWords(text, s.ch.Nick)
+	// In a forward only an <at> element calls, its words' "@name" no one (satori.ForwardCalls).
+	text = satori.AtWords(satori.ForwardCalls(text), s.ch.Nick)
 	d := deliver.Route(text, from, list)
 	if !passes(from) || len(d.Wake) == 0 || (l.hop < deliver.MaxHops && l.idle < deliver.MaxIdle) {
 		return d.Wake, d.Named, d.Texts, 0
@@ -2830,7 +2835,9 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	// before it, and never told (TestReactionsAndRecall failed three times in ten of it). Stamped
 	// and looked for as one (channel.Given): one taken back meanwhile is seen now or stamped after.
 	var givenAt int64
-	s.ch.Given(func(at int64) { givenAt, cc.Recalled = at, s.recalledFor(to, ch, me.Seen) })
+	s.ch.Given(func(at int64) {
+		givenAt, cc.Recalled, cc.Edited = at, s.recalledFor(to, ch, me.Seen), s.editedFor(to, ch, me.Seen)
+	})
 	var line int64 // where its record is as it is given this
 	if st, err := s.m.State(to); err == nil {
 		line = st.End
@@ -2850,6 +2857,10 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	}
 	if err != nil {
 		return false, err
+	}
+	// Iridium's lines waiting for it (a credential stored here: session/hints.go), once.
+	if t, ok := s.m.TakeHints(to); ok {
+		in = in.Then(t)
 	}
 	if titles {
 		if t, ok := s.titleNow(ch, to, title); ok {

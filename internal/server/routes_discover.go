@@ -58,9 +58,6 @@ func (s *Server) patchGuild(w http.ResponseWriter, r *http.Request) {
 	if err == nil && req.Position != nil {
 		err = s.Discover.MoveGroup(id, *req.Position)
 	}
-	if err == nil && req.Split {
-		err = s.m.SplitWorkspace(r.Context(), id)
-	}
 	s.discoverDone(w, err)
 }
 

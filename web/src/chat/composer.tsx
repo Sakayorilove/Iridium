@@ -12,7 +12,8 @@
 // granted. Shift+Tab cycles the approval mode; Esc stops the turn. The draft is kept on
 // this device; files pasted, dropped or attached go up in chunks while you type, a picture in its
 // own shape under a veil drawn back as it goes; nothing is sent till all are up.
-import { ArrowUp, Box, Brain, ChartPie, Circle, CircleCheck, Eraser, FileCode2, FileText, FoldVertical, Gauge, LoaderCircle, Paperclip, Reply, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { ArrowUp, Box, Brain, ChartPie, Circle, CircleCheck, Eraser, FileCode2, FileText, FoldVertical, Gauge, LoaderCircle, Paperclip, PencilLine, RotateCw, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { QUOTE_LINE, QuoteLine } from "./said";
 import { useQueries } from "../api/queries";
 import { useQuery } from "../api/query";
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -100,13 +101,14 @@ const setWhole = (id: string, on: boolean) => {
 };
 
 /** Starts att key's upload in chat id with what it is to send now (its original under 原图, else
- *  its smaller copy once made), unless that is what goes already; one going with the other is
- *  stopped, kept to go on with if it is chosen again (upload.ts). */
-function begin(id: string, key: string) {
+ *  its smaller copy once made), unless that is what goes already (again: it failed, and is
+ *  asked for once more); one going with the other is stopped, kept to go on with if it is chosen
+ *  again (upload.ts). */
+function begin(id: string, key: string, again = false) {
   const a = unsent.get(id)?.find((x) => x.key === key);
   if (!a) return;
   const file = whole.has(id) || a.small === null ? a.orig : a.small;
-  if (!file || (a.stop && a.file === file)) return;
+  if (!file || (a.stop && a.file === file && !(again && a.error))) return;
   a.stop?.abort();
   const stop = new AbortController();
   const set = (p: Partial<Att>) => setUnsent(id, (all) => all.map((x) => (x.key === key && x.stop === stop ? { ...x, ...p } : x)));
@@ -120,7 +122,7 @@ function begin(id: string, key: string) {
 /** insert: words at the caret, a space either side; atStart: @name at the words' start, unless
  *  they begin with it (a quote's, as QQ does; kumo, 2026-11-21), the caret at their end; name:
  *  a session (its ID) or a place named, a link where the caret is (a row dropped here, chat.tsx). */
-export type ComposerHandle = { focus: () => void; insert: (text: string) => void; atStart: (name: string) => void; attach: (files: File[]) => void; name: (to: string | NamedPlace) => void; box: () => HTMLTextAreaElement | null };
+export type ComposerHandle = { focus: () => void; insert: (text: string) => void; atStart: (name: string) => void; attach: (files: File[]) => void; name: (to: string | NamedPlace) => void; box: () => HTMLTextAreaElement | null; edit: (words: string) => void };
 
 type Props = {
   s: LiveSession;
@@ -147,9 +149,11 @@ type Props = {
   /** The channel's agents, which @ lists and calls by nick. */
   nicks?: AgentRow[];
   /** The message being answered (Satori's <quote>): shown over the words, sent with them;
-   *  unquote: put it away (Esc, or once sent). */
-  quote?: { n: number; who: string; text: string };
+   *  unquote: put it away (Esc, or once sent). edit: it is one's own being changed (编辑): the
+   *  words go to onEdit as its new words, the draft before them back in the box after. */
+  quote?: { n: number; who: string; text: string; edit?: boolean };
   unquote?: () => void;
+  onEdit?: (n: number, words: string) => Promise<void>;
   /** The channel's people and apps, which @ names beside its agents (peers, the user, 2026-11-13). */
   people?: AgentRow[];
 };
@@ -161,13 +165,15 @@ const everyoneRows = (): AgentRow[] => [
   { session: "", member: "agent:*", agent: "" as Agent, nick: ALL_AGENTS, name: t("channel.atAgents"), status: "idle", on: [] },
 ];
 
-export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, cleared, tools, nicks, quote, unquote, people }, ref) {
+export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, cleared, tools, nicks, quote, unquote, onEdit, people }, ref) {
   const hasSolo = !!solo;
   const multi = (nicks?.length ?? 0) > 1;
   // The quote as last shown: its row keeps its words while it shuts.
   const lastQuote = useRef(quote);
   if (quote) lastQuote.current = quote;
   const shownQuote = quote ?? lastQuote.current;
+  // The draft there was as a message's words came in to be changed: back once they went or not.
+  const beforeEdit = useRef<string | null>(null);
   const [text, setText] = useState(() => kept(draftKey(s.id)) ?? "");
   const atts = useSyncExternalStore(subscribeUnsent, () => unsent.get(s.id) ?? NO_ATTS);
   // The attachment a Backspace in the empty box marked (bsattach.ts): a second takes it; it goes
@@ -336,7 +342,19 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       if (words) insert(words);
     },
     box: () => box.current,
+    edit: (words) => {
+      if (beforeEdit.current === null) beforeEdit.current = textNow.current;
+      type(words);
+      caretAt(words, words.length);
+    },
   }));
+  /** The row over the box put away (Esc, a Backspace in the empty box, a press on it): an edit
+   *  given up, the draft back. */
+  const dropQuote = () => {
+    if (quote?.edit && beforeEdit.current !== null) type(beforeEdit.current);
+    beforeEdit.current = null;
+    unquote?.();
+  };
 
   // The pictures and files row opens and shuts (the user, 2026-11-06): the composer grows to it
   // instead of jumping taller; the last ones stay drawn as it shuts.
@@ -414,9 +432,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const into = (r: AtRow | undefined, el: HTMLTextAreaElement, held: boolean) => !!word && r?.kind === "place" && arrowInto(text, word.from, wordsAt(shownBox, el.selectionStart), wordsAt(shownBox, el.selectionEnd), `&${typedPath(r.p, machines)}`, held);
   const atOpen = sections.length > 0;
   const shown = list.length || opts.length || nickOpts.length;
-  // What looks like a key: store it as a credential and say {{NAME}} instead (savesecret.tsx).
+  // What looks like a key: store it as a credential and say {{NAME}} instead (savesecret.tsx); a
+  // trusted person's, as the server stores one (docs/api.md "凭据").
   const [notSecret, setNotSecret] = useState<ReadonlySet<string>>(new Set());
-  const secretish = shown || atOpen ? null : findSecretish(text, notSecret);
+  const secretish = shown || atOpen || !trusted ? null : findSecretish(text, notSecret);
   const uploading = atts.some((a) => !a.ref && !a.error);
   const empty = !text.trim() && !atts.length;
   // $ and a command line: a trusted person's (docs/api.md "身份").
@@ -452,6 +471,16 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const [snap, setSnap] = useState(false);
   useEffect(() => void (snap && setSnap(false)), [snap]);
   const go = async () => {
+    // One's own message changed: its new words, no new message; the draft before back.
+    if (quote?.edit) {
+      const words = text.trim();
+      if (!words || busy) return;
+      setSnap(true);
+      type(beforeEdit.current ?? "");
+      beforeEdit.current = null;
+      unquote?.();
+      return void onEdit?.(quote.n, words);
+    }
     if (busy || uploading || empty) return;
     if (atts.some((a) => a.error)) return toast(t("err.upload"), { error: true });
     // $ and a command line: run at the channel's machine, not sent to an agent (shell.tsx).
@@ -510,6 +539,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
         <SaveSecret
           key={secretish.value}
           found={secretish}
+          session={s.id}
           skip={() => setNotSecret(new Set([...notSecret, secretish.value]))}
           saved={(n) => {
             const words = `{{${n}}}`;
@@ -523,10 +553,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
           前端设计规范.md): Esc, a Backspace in an empty box, or a press on it put it away. */}
       <div aria-hidden={!quote || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={quote ? "" : undefined}>
         <div className="min-h-0 overflow-hidden">
-          <button type="button" tabIndex={quote ? 0 : -1} aria-label={t("msg.unquote")} onClick={() => unquote?.()} className="flex w-full min-w-0 items-center gap-2 px-3.5 pt-2.5 text-left text-xs text-ink-3 hover:text-ink-2">
-            <Reply size={13} className="shrink-0" />
-            <span className="shrink-0 font-medium text-ink-2">{shownQuote?.who}</span>
-            <span className="min-w-0 flex-1 truncate">{shownQuote?.text}</span>
+          <button type="button" tabIndex={quote ? 0 : -1} aria-label={t(shownQuote?.edit ? "msg.unedit" : "msg.unquote")} onClick={dropQuote} className={cn(QUOTE_LINE, "w-full px-3.5 pt-2.5 hover:text-ink-2")}>
+            {shownQuote?.edit ? <QuoteLine icon={PencilLine} who={t("msg.edit")} words={shownQuote.text} /> : <QuoteLine who={shownQuote?.who} words={shownQuote?.text} />}
           </button>
         </div>
       </div>
@@ -548,10 +576,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
                     </Zoom>
                   ) : (
                     <span className="flex h-14 w-44 items-center gap-2 bg-fill px-2.5">
-                      {CODE.test(a.file.name) ? <FileCode2 size={16} className="shrink-0 text-ink-3" /> : <FileText size={16} className="shrink-0 text-ink-3" />}
+                      {a.error ? <RotateCw size={16} className="shrink-0 text-err" /> : CODE.test(a.file.name) ? <FileCode2 size={16} className="shrink-0 text-ink-3" /> : <FileText size={16} className="shrink-0 text-ink-3" />}
                       <span className="min-w-0">
                         <span className="block truncate text-sm">{a.file.name}</span>
-                        <span className="block truncate text-xs text-ink-3 tabular-nums">{size(a.file.size)}</span>
+                        <span className={cn("block truncate text-xs tabular-nums", a.error ? "text-err" : "text-ink-3")}>{a.error ? t("composer.uploadFailed") : size(a.file.size)}</span>
                       </span>
                     </span>
                   )}
@@ -564,9 +592,19 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
                     </span>
                   )}
                 </span>
+                {/* Failed: the whole of it one key that tries again, its state written on it, a
+                    file's in place of its icon and size, over a picture in its middle (kumo,
+                    2026-12-01: no "!"). */}
                 {a.error && (
-                  <Tip label={a.error}>
-                    <span className="absolute inset-x-0 bottom-0.5 text-center text-[10px] font-medium text-err">!</span>
+                  <Tip label={t("msg.retry")}>
+                    <button type="button" onClick={() => begin(sid, a.key, true)} aria-label={`${t("composer.uploadFailed")} · ${t("msg.retry")}`} className={cn("g-press absolute inset-0 top-1.5 right-1.5 flex flex-col items-center justify-center gap-0.5 rounded-lg text-err", a.url && "bg-paper/70")}>
+                      {a.url && (
+                        <>
+                          <RotateCw size={15} aria-hidden />
+                          <span className="text-[10px] leading-3 font-medium whitespace-nowrap">{t("composer.uploadFailed")}</span>
+                        </>
+                      )}
+                    </button>
                   </Tip>
                 )}
                 <button type="button" aria-label={t("composer.remove")} onClick={() => remove(a.key)} className="glass thick float absolute top-0 right-0 grid size-5 place-items-center rounded-full text-ink-2 hover:text-ink">
@@ -678,7 +716,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
             // → goes into the folder pointed at, only while the list is open on one.
             else if (e.key === "ArrowRight" && word && into(opts[sel], e.currentTarget, e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) enter(opts[sel]!);
             else if ((shown || atOpen) && e.key === "Escape") setShut(text);
-            else if (quote && (e.key === "Escape" || (e.key === "Backspace" && !text && e.currentTarget.selectionStart === 0))) unquote?.();
+            else if (quote && (e.key === "Escape" || (e.key === "Backspace" && !text && e.currentTarget.selectionStart === 0))) dropQuote();
             else if (e.key === "Tab" && e.shiftKey && hasSolo) cycleMode();
             // Enter sends on a computer (Ctrl or ⌘ with it on a phone); in an empty box it does nothing.
             // Esc stops the sole agent's turn, as its stop key does.

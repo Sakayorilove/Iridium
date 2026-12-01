@@ -108,3 +108,14 @@ export function msgWords(m: { text: string }): { words: string; forwards: Fwd[] 
   if (!w) split.set(m, (w = splitForwards(m.text)));
   return w;
 }
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Messages picked to forward elsewhere as one merged forward (Satori's <message forward>, the
+ *  form a channel keeps and the page draws as its card; kumo, 2026-12-01: 多选转发): each a
+ *  <message id> with its <author> and its words; a forward inside one kept inside it. */
+export function forwardContent(msgs: readonly FwdMsg[]): string {
+  const one = (m: FwdMsg): string => `<message id="${esc(m.id)}"><author id="${esc(m.user)}" name="${esc(m.who)}"/>${esc(m.text)}${m.forwards.map(fwd).join("")}</message>`;
+  const fwd = (f: Fwd): string => `<message forward>${f.msgs.map(one).join("")}</message>`;
+  return fwd({ msgs: [...msgs] });
+}

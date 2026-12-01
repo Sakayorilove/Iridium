@@ -22,6 +22,7 @@ const (
 	idTitleNone        = "title.none"         // the same for a session with none yet
 	idTitleNowOf       = "title.now-channel"  // the same, of a channel the agent is in beside its own
 	idTitleNoneOf      = "title.none-channel" // and of one with none yet
+	idSecretStored     = "secret.stored"      // after a message: a credential a person stored from its session's composer, its name and glimpse
 	idLang             = "lang"               // the user's language: {{language}}
 	idLangZh           = "lang.zh"            // a language's name, for lang
 	idLangEn           = "lang.en"
@@ -107,6 +108,7 @@ const (
 	idChannelRuleGuestBare  = "channel.context.rule-guest-bare"   // the same without ir
 	idChannelRuleWork       = "channel.context.rule-work"         // a line before working
 	idChannelRuleMention    = "channel.context.rule-mention"      // @ calls, a name names
+	idChannelRuleRefs       = "channel.context.rule-refs"         // #123 a message here; a PR as owner/repo#123
 	idChannelRuleTight      = "channel.context.rule-tight"        // say little; nothing to say: interrupt
 	idChannelRuleTightBare  = "channel.context.rule-tight-bare"   // the same without ir
 	idChannelProfiles       = "channel.context.profiles"          // heads the cards changed
@@ -119,6 +121,7 @@ const (
 	idChannelReaction    = "channel.reaction"         // a reaction it receives: the message's number, who, the emoji; then the message's words
 	idChannelReactionEnd = "channel.reaction-end"     // after those words
 	idChannelRecalled    = "channel.context.recalled" // the messages it was given that were taken back since
+	idChannelEdited      = "channel.context.edited"   // one it was given whose sender changed it since: its number, then its words
 	idChannelReact       = "channel.context.react"    // how to react to a message, what a reaction it gets looks like
 
 	// Live channel messages overheard by a running agent (channel.go).

@@ -29,3 +29,12 @@ func TestFilesAsWords(t *testing.T) {
 		t.Errorf("a picture alone: %q", s.Text)
 	}
 }
+
+// Iridium's lines after a person's words, the title's and a stored credential's, are not shown as
+// their words.
+func TestWithoutIridiumLines(t *testing.T) {
+	text := "use {{K}} please\n\n[Iridium] Stored as a credential: K (sk-a…9f). Write {{K}} in its place in a command run with `ir run --secret K -- <cmd>`; its value is never shown to you.\n\nSession title: \"keys\""
+	if got := withoutTitleNow(text); got != "use {{K}} please" {
+		t.Fatalf("got %q", got)
+	}
+}

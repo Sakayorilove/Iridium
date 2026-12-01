@@ -104,3 +104,21 @@ func TestComputers(t *testing.T) {
 		l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
 	}
 }
+
+// A computer's executor of an older release than this Iridium's is marked (its row says 版本过旧):
+// Iridium's own executors alone, and only a release against a release.
+func TestStaleExecutor(t *testing.T) {
+	for _, c := range []struct{ program, host, want string }{
+		{"ir-computer v0.2.41", "v0.2.91", "v0.2.41"},
+		{"ir-app v0.2.89", "v0.2.91", "v0.2.89"},
+		{"iridium v0.2.91", "v0.2.91", ""},
+		{"iridium v0.2.92", "v0.2.91", ""},
+		{"ir-computer v0.2.41", "v0.2.91-dev.3", ""},
+		{"dsh-remote-iridium 0.2.89", "v0.2.91", ""},
+		{"iridium-executor", "v0.2.91", ""},
+	} {
+		if got := staleExecutor(c.program, c.host); got != c.want {
+			t.Errorf("%q at %s: %q, want %q", c.program, c.host, got, c.want)
+		}
+	}
+}

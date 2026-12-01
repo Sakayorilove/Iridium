@@ -9,25 +9,24 @@
 // (colors.ts); a group's: rename, its path. The mouse resting
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
-import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, ChevronRight, Copy, Ellipsis, Ungroup, Folder, FolderOpen, ListCollapse, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
+import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, ChevronRight, Copy, Ellipsis, Folder, FolderOpen, ListCollapse, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { api } from "./api/client";
-import type { Agent, Color, Guilds, Need, Session, SidebarView } from "./api/types.gen";
+import type { Agent, Color, Guilds, Need, Session } from "./api/types.gen";
 import { NO_GUILDS, placesOf, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
 import { useMoves } from "./motion";
-import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, nameSuffixes, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
-import { setSidebarView, useSidebarView } from "./prefs";
+import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
 import { manages, useMachines, useMe, useSaidLine, useTrusted, useUpdate } from "./data";
-import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM, MENU_LABEL, MENU_PICK } from "./ui";
+import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
 import { clearFavorites, favoriteAt, inOpenFavorites, isFavorite, placeFavorite, setFavorite, setFavoritesColor, setFavoritesName, useFavorites, useFavoritesColor, useFavoritesName } from "./favorites";
@@ -170,13 +169,6 @@ export function Sidebar(p: Props) {
   const asked = new Set(p.confirms.flatMap((c) => (c.session && listed.has(c.session) ? [hungAt.get(c.session) ?? c.session] : [])));
   for (const [at, ss] of p.tree.hung) if (ss.some((s) => lampOf(s) === "waiting")) asked.add(at);
   const loose = p.confirms.filter((c) => !c.session || !listed.has(c.session));
-  // Nested or flat (prefs.ts; the tree is built so): flat, same-named groups told apart by the
-  // end of their parent folder's path after the name (tree.ts nameSuffixes).
-  const view = useSidebarView();
-  const suffixes = useMemo(
-    () => (view === "flat" ? nameSuffixes(p.tree.workspaces, (path) => (remotePath(path) ? shownPath(path, machines).label : tilde(path))) : new Map<string, string>()),
-    [view, p.tree.workspaces, machines],
-  );
   const last = p.tree.top.at(-1);
   const lastOpen = last ? p.expanded(last.key) && last.rows.length > 0 : loose.length > 0;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
@@ -190,8 +182,8 @@ export function Sidebar(p: Props) {
   const roots = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : []));
   const tops = (w: WsNode) => w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []));
   // The keys of what a group's or a folder's row folds: its folders and the groups drawn under it.
-  const folderKeys = (fs: FolderNode[]): string[] => allFolders(fs).flatMap((f) => [f.key, ...(f.groups ?? []).flatMap(groupKeysOf)]);
-  const groupKeysOf = (w: WsNode): string[] => [w.key, ...folderKeys(tops(w)), ...(w.groups ?? []).flatMap(groupKeysOf)];
+  const folderKeys = (fs: FolderNode[]): string[] => allFolders(fs).map((f) => f.key);
+  const groupKeysOf = (w: WsNode): string[] => [w.key, ...folderKeys(tops(w))];
   const foldShape = (ss: Session[], key: string) => {
     const f = fold(ss, key);
     return `${f.list.map((s) => s.id)}${f.rest ? `+${f.rest}` : f.less ? "-" : ""}`;
@@ -253,7 +245,7 @@ export function Sidebar(p: Props) {
     [cross, mixed],
   );
   const favOpen = p.expanded(FAV);
-  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), view, [...p.tree.up].map(([k, up]) => `${k}<${up.at(-1)}`).join(","), archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -326,8 +318,6 @@ export function Sidebar(p: Props) {
         // A folder in another one: those it is in opened too.
         const fs = foldersHolding(w, path);
         const f = fs.at(-1);
-        // One drawn under another group: that one and its folders opened too.
-        for (const k of tree.up.get(w.key) ?? []) if (!expanded(k)) toggle(k);
         if (!expanded(w.key)) toggle(w.key);
         for (const x of fs) if (!expanded(x.key)) toggle(x.key);
         reveal?.();
@@ -350,7 +340,6 @@ export function Sidebar(p: Props) {
     const { tree, expanded, toggle } = now.current;
     const w = tree.workspaces.find((x) => x.rows.some((r) => (r.kind === "session" ? r.s.id === p.selected : folderSessions(r.f).some((s) => s.id === p.selected))));
     if (!w) return;
-    for (const k of tree.up.get(w.key) ?? []) if (!expanded(k)) toggle(k);
     if (!expanded(w.key)) toggle(w.key);
     const fs = allFolders(w.rows.flatMap((r) => (r.kind === "folder" ? [r.f] : []))).filter((f) => folderSessions(f).some((s) => s.id === p.selected));
     for (const f of fs) if (!expanded(f.key)) toggle(f.key);
@@ -410,12 +399,11 @@ export function Sidebar(p: Props) {
 
   // At a machine no longer paired: no "+" (nowhere to open it).
   const gone = (path: string) => !!machineOf(path) && !machines.some((m) => m.id === machineOf(path));
-  // A group's row and what is in it. inside: drawn under another group (nested view), a step in at
-  // that depth, as a folder there is, dragged among those beside it there (lane); none: at the top.
-  const groupBody = (w: WsNode, inside?: { depth: number; lane: string }) => {
+  // A group's row and what is in it: every group at the top (kumo, 2026-12-01: none in another).
+  const groupBody = (w: WsNode) => {
     const open = p.expanded(w.key);
-    // Its rows a step in from its own: at the top, under its folder at the far left.
-    const base = inside ? Math.min(inside.depth + 1, MAX_IN) : 0;
+    // Its rows under its folder at the far left.
+    const base = 0;
     // A folder of the group and its sessions; pinned ones above the sessions at the root.
     const firstRoot = roots(w)[0];
     // A folder of the group and its sessions, the folders in it under them, a step in each (none
@@ -441,9 +429,7 @@ export function Sidebar(p: Props) {
             lane={lane}
             place={placeFolderAt}
             pin={pinFolderOn}
-            // Not in the flat view: a subfolder made would be a row of its own elsewhere (kumo,
-            // 2026-11-30); the "+"'s folder picker makes one there.
-            newSub={gone(f.path) || view === "flat" ? undefined : () => setPlusOpen(f.key)}
+            newSub={gone(f.path) ? undefined : () => setPlusOpen(f.key)}
             // As a workspace's: not its count, the "+" that opens a session in the folder
             // (the user, 2026-11-06).
             plus={!gone(f.path) && p.wsPlus(
@@ -460,7 +446,6 @@ export function Sidebar(p: Props) {
               {f.children.flatMap((c) => (c.pinned ? [folderEl(c, f.key, level + 1)] : []))}
               {folded(f.sessions, f.key, at + 1, (s) => row(s, at + 1, !!w.machine, undefined, f.key, first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined))}
               {f.children.flatMap((c) => (c.pinned ? [] : [folderEl(c, f.key, level + 1)]))}
-              {f.groups?.map((g) => nested(g, Math.min(level + 1, MAX_IN), f.key))}
             </>
           )}
         </div>
@@ -475,18 +460,13 @@ export function Sidebar(p: Props) {
           remote={!!w.machine}
           id={w.id}
           name={w.name}
-          suffix={suffixes.get(w.key)}
-          depth={inside?.depth}
-          lane={inside?.lane ?? ""}
-          view={view}
           sessions={w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)))}
           hung={hungOf(w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f))))}
           root={w.root}
-          folders={w.rows.some((r) => r.kind === "folder")}
           open={open}
           onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
           foldBack={foldBackOf(wKeys)}
-          newSub={w.id !== 0 && !gone(w.root) && view !== "flat" ? () => setPlusOpen(w.key) : undefined}
+          newSub={w.id !== 0 && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
           wkey={w.key}
           place={placeGroup}
           // Not its count: the "+" that opens a session here, at the row's end (the user,
@@ -512,16 +492,9 @@ export function Sidebar(p: Props) {
         {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
         {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, w.key, firstRoot && dropMark({ kind: "s", id: firstRoot.id, lane: w.key })))}
         {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
-        {open && w.groups?.map((g) => nested(g, base, w.key))}
       </>
     );
   };
-  // A group drawn under another's (nested view): at depth, dragged among those beside it in lane.
-  const nested = (w: WsNode, depth: number, lane: string): ReactNode => (
-    <div key={w.key} role="group">
-      {groupBody(w, { depth, lane })}
-    </div>
-  );
   const group = (w: WsNode, i: number, ws: WsNode[]) => {
     // A gap after what is open above; folded groups one under another stay close (the user,
     // 2026-11-08).
@@ -829,19 +802,22 @@ type RowProps = {
   onChevron?: () => void;
   /** A session's row (the user, 2026-11-13): its icon a face as tall as its two lines. */
   face?: boolean;
+  /** Its id as one of a list to pick from (the search's, jump.tsx), not a row of the tree. */
+  option?: string;
 };
 
-function Row({ depth, flip, chevron, expanded, icon, label, end, selected, onClick, aria, extra, faded, sub, reveal, head, dim, onChevron, face }: RowProps) {
+export function Row({ depth, flip, chevron, expanded, icon, label, end, selected, onClick, aria, extra, faded, sub, reveal, head, dim, onChevron, face, option }: RowProps) {
   const two = sub !== undefined;
   const top = reveal || head;
   return (
     <div
       data-flip={flip}
-      role="treeitem"
+      id={option}
+      role={option ? "option" : "treeitem"}
       aria-selected={selected}
-      aria-expanded={chevron ? chevron === "open" : expanded}
+      aria-expanded={option ? undefined : chevron ? chevron === "open" : expanded}
       aria-label={aria}
-      tabIndex={0}
+      tabIndex={option ? -1 : 0}
       onClick={onClick}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -907,13 +883,13 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
   );
 }
 
-/** A group's row; its menu (right click, long-press): its sessions archived, as a folder's (the
- *  user, 2026-11-08: a group is a folder now), rename, its path copied, open or folded, and the
- *  sidebar's view (显示方式: 平铺, 层级; kumo, 2026-11-30). 未归类 itself (id 0): its sessions
- *  archived. suffix: after its name, in grey, what tells it from another of its name (flat view).
- *  depth: drawn under another group, a step in there as a folder is (nested view); lane: the rows
- *  it is dragged among ("" those at the top). */
-function WsRow({ flip, id, name, suffix, depth, lane, view, root, sessions, hung, machine, remote, folders, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; suffix?: string; depth?: number; lane: string; view: SidebarView; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; folders?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+/** A group's row, at the top; its menu (right click, long-press): its sessions archived, as a
+ *  folder's (the user, 2026-11-08: a group is a folder now), rename, its path copied, open or
+ *  folded. No 显示方式 and no 按子文件夹拆开 (kumo, 2026-12-01): groups are one level, the
+ *  folders in one drawn in it. 未归类 itself (id 0): its sessions archived. */
+function WsRow({ flip, id, name, root, sessions, hung, machine, remote, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+  // Dragged among all the groups' rows.
+  const lane = "";
   const machines = useMachines();
   const me = useMe().data;
   const real = id !== 0 && manages(me);
@@ -944,30 +920,10 @@ function WsRow({ flip, id, name, suffix, depth, lane, view, root, sessions, hung
       ? [
           { icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) },
           { icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(root, machines).real).then(() => toast(t("toast.copied")), failed) },
-          // Taken apart at its folder, its subfolders groups of their own (the user, 2026-11-09).
-          ...(folders ? [{ icon: <Ungroup size={15} />, label: t("menu.split"), run: () => void api.patchGuild(id, { split: true }).then(() => toast(t("toast.split", { ws: name })), failed) }] : []),
         ]
       : []),
   ];
-  // The sidebar's view, mine (prefs.ts): one picked of two, no word after either, nothing said
-  // as it changes (kumo, 2026-11-30).
-  const viewPick = (
-    <Menu.Group style={{ "--i": items.length } as CSSProperties} className={cn("flex flex-col", items.length > 0 && "mt-1.5 border-t border-edge pt-1.5")}>
-      <Menu.GroupLabel className={MENU_LABEL}>{t("menu.view")}</Menu.GroupLabel>
-      <Menu.RadioGroup value={view} onValueChange={(v) => setSidebarView(v as SidebarView)} className="flex flex-col">
-        {(["flat", "nested"] as const).map((v) => (
-          <Menu.RadioItem key={v} value={v} closeOnClick className={MENU_PICK}>
-            <span className="flex-1">{t(v === "flat" ? "menu.viewFlat" : "menu.viewNested")}</span>
-            <Menu.RadioItemIndicator className="text-ink">
-              <Check size={14} />
-            </Menu.RadioItemIndicator>
-          </Menu.RadioItem>
-        ))}
-      </Menu.RadioGroup>
-    </Menu.Group>
-  );
-  // Dragged among the groups' rows beside it (all at the top; those under the same group, nested),
-  // by its key (tree.ts WsNode.key).
+  // Dragged among the groups' rows, by its key (tree.ts WsNode.key).
   const dim = useDragged("ws", wkey);
   const dragging = movable
     ? {
@@ -988,13 +944,12 @@ function WsRow({ flip, id, name, suffix, depth, lane, view, root, sessions, hung
   return (
     <>
       <Row
-        depth={depth ?? 0}
+        depth={0}
         flip={flip}
         // No chevron, on a phone either (the user, 2026-11-08): its sessions shown under it, or not.
         expanded={open}
-        // At the top: its folder at the far left, its name a size up; under another group, a step
-        // in as a folder there is.
-        reveal={depth === undefined}
+        // Its folder at the far left, its name a size up.
+        reveal
         icon={<WsMark open={open} remote={!!remote} color={color} />}
         onClick={() => !renaming && onToggle()}
         label={
@@ -1003,7 +958,6 @@ function WsRow({ flip, id, name, suffix, depth, lane, view, root, sessions, hung
           ) : (
             <span className="flex min-w-0 items-center">
               <span className="truncate font-medium">{name}</span>
-              {suffix && <span className="ml-1.5 min-w-0 shrink-0 truncate text-sm text-ink-3">{suffix}</span>}
               {/* At another machine: its Bot's face after the name, its link said at the head. */}
               {machine && (
                 <Tip label={machine.name} side="bottom">
@@ -1024,7 +978,7 @@ function WsRow({ flip, id, name, suffix, depth, lane, view, root, sessions, hung
           <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
             {/* No 删除 (the user, 2026-11-08): a group is the folder its sessions are in; it goes
                 once none is shown. */}
-            <MenuItems items={items} foot={viewPick} tags={tags} />
+            <MenuItems items={items} tags={tags} />
           </Menu.Positioner>
         </MenuPortal>
       </Menu.Root>
@@ -1369,7 +1323,7 @@ function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavS
 
 /** Drawn again only as its props change, not with every draw of the list: a page of the phone's
  *  sheet turned drew every row, its menu and its tip, again (the user, 2026-11-08). */
-const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder }: { s: Session; where?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void }) {
+export const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder, option }: { s: Session; where?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void; option?: string }) {
   useLang();
   const machines = useMachines();
   const unread = useUnread(s.id);
@@ -1540,6 +1494,7 @@ const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, o
         sub={at ? <><span className="text-err">{t(at.everyone ? "row.atAll" : "row.atMe")}</span>{line ? ` ${line}` : ""}</> : line}
         face
         dim={dim}
+        option={option}
         extra={{ ...lp, ...hover, ...drag, onClickCapture: lp.onClickCapture }}
       />
       {menuEver && <SessionMenu s={s} at={menuAt} close={() => setMenuAt(null)} rename={() => setRenaming(true)} />}

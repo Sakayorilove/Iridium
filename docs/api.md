@@ -23,7 +23,9 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `POST /v1/internal/sessions/{id}/interrupt` | → `{ok}` | 停掉当前回合（Esc），agent 留着。队列暂停 |
 | `POST /v1/internal/sessions/{id}/tasks/{task}/stop` | → `{ok}` | 停掉一个后台任务（`tasks[].stop` 为真的才行，Claude 的 `stop_task`），回合和别的任务照常 |
 | `POST /v1/internal/sessions/{id}/stop` | → `{ok}` | 停掉 agent 进程（关 stdin，写完记录自己退出）。会话还在，下一条消息再拉起。队列暂停 |
-| `POST /v1/internal/sessions/{id}/manual` | `ManualAsk{reason, steps?}` → `ManualState` | Claude 的 auto 模式拦下它要的一步时，请人临时切换至手动审批（见“临时切换至 manual”）；只有会话自己的 agent（`self`）能问，别人 403 |
+| `POST /v1/internal/sessions/{id}/approval` | `ApprovalAsk{reason}` → `ApprovalState` | Claude 的 auto 模式拦下它要的一步时，一条命令：进程立刻切到 manual，只为下一步（见“一步审批”）；只有会话自己的 agent 能问，别人 403 |
+| `GET /v1/internal/approvals` | — → `Approvals` | 等这个人批的（`Approval`：`kind` `step` 是会话要跑的一步或旧的切换请求，`ask` 是它的卡；以后别的种类也进这里）；只给人 |
+| `POST /v1/internal/sessions/{id}/manual` | `ManualAsk{reason, steps?}` → `ManualState` | 已弃用，保留一个版本（2026-12-01，换成上面的 `approval`）：请人临时切换至手动审批（见“临时切换至 manual”）；只有会话自己的 agent（`self`）能问，别人 403 |
 | `GET /v1/internal/sessions/{id}/manual?wait=` | — → `ManualState` | 最近一次的结果：`pending`、`approved`、`refused`、`expired`；`wait` 最多等 60 秒 |
 | `GET /v1/internal/agents` | → `AgentInfo[]` | 能开的 agent：审批模式（`modes`、`defaultMode`、`modeSwitch`：now / next turn / restart）、有没有上下文分项、有没有额度窗口、能不能开 ultracode（`ultracode`）、程序装没装（`missing`：PATH 上找不到；这时 `channel.create` 立刻 400，不等 agent 自更新那 30 秒，网页把它画淡，点了只提示未安装） |
 | `GET /v1/internal/settings` | → `Settings` | 设置的配置项：空闲回收（设置页不放，只改配置文件或经接口）、隐藏的额度条、各 agent 新会话的审批模式。管理权 |
@@ -112,7 +114,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, position?, split?}` → `{ok}` | 文件夹组：`name` 改名；`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）；`split` 按子文件夹拆开：组只留它文件夹里直接的会话，子文件夹里的按各自文件夹重新归组（子文件夹的子文件夹仍进它的组），以后也不再收子文件夹（`flat`），从拉起者下面拖出来的仍按手动放进自己目录的组。只有面板和本机 |
+| `PATCH /v1/internal/guilds/{id}` | `GuildPatch{name?, position?}` → `{ok}` | 文件夹组：`name` 改名；`position` 移到第几个（0 最前，和 `guilds` 的顺序一致；拖动或菜单上移下移）。以前的 `split`（按子文件夹拆开）去掉了（kumo，2026-12-01），拆开过的组照旧（`flat`）。只有面板和本机 |
 | `GET /v1/internal/folders?path=` | → `Folders` | 选择器：只列文件夹，不列隐藏的，按名字排；`path` 为空或 `~` 是家目录。`parent` 为空表示到顶了 |
 | `POST /v1/internal/folders` | `NewFolder` → `{path}` | 在 `path` 里新建文件夹 `name`（不能以 `.` 开头、不能带 `/`）。已有回 409 |
 | `GET /v1/internal/computers/{id}/dsh/workspaces` | → `DshWorkspace[]` | 那台机器上 dsh 的工作区（DSH Desktop 侧边栏那份，按它的顺序，文件夹已不在的不列），读不懂时用它会话所在的文件夹代替，最近的在前；路径用 `/`。`sessions` 是其中列出的会话数（不算子代理、这边归档的、不同步的）。新会话选文件夹时列在最上面，见 `docs/exec.md`“远端 DSH” |
@@ -224,7 +226,8 @@ agent 用 `ir sh <机器>[:目录] [--cwd 目录] [--timeout 2m] -- 命令`（`P
   - `attached`：挂在会话页面上的元素（2026-11-11），每段 `{place, from, content}`：`content` 按语言（`""` 不分语言），`from` 是 `ir`（Claude 的 UltraCode）、`m:<机器>`（执行端的插件，如 OMD 的 Ultra）或 `a:<应用>`。`place` 现在网页只画 `effort`：第一个按钮是强度滑条右边的键，其余的在键按下时排在滑条下面一行。按钮按下：`POST /v1/internal/button {id: "att:<会话>:<from>:<按钮 id>"}`。见 `docs/exec.md`“挂元素”。
   - 面板里选了模型就收起；强度滑条和挂在 `effort` 的键（UltraCode 等）在面板底下，调了不收。
 - 本会话一直允许：`answer` 带 `always: true`（或卡片选 `always`）。记下工具和 `Ask.pattern`（Claude 自己建议的规则，例如 `ls *`；没有时 shell 命令取第一个词加 ` *`，别的工具不带模式＝这个工具全部）。之后这个会话里匹配的审批自动允许，不通知、不出卡片。
-- 临时切换至 manual（kumo，2026-11-25）：Claude 的 auto 模式分类器拦下的一步不经 Iridium，直接回给模型（结果开头是 `Permission for this action was denied by the Claude Code auto mode classifier`），在页面上就是一步失败的调用（红色），没有单独的卡。Claude 真要这一步时，自己用 `ir api POST internal/sessions/<自己的 ID>/manual reason=… --wait` 请人切换（系统提示里只给 Claude 这一句）：会话多一个 `kind: "manual"` 的 ask，像别的 ask 一样作为频道的一条消息、在输入框位置出卡片（同意 / 拒绝），并像 @ 一样叫那个频道里最近说话的人（没有就叫主机）。只有人能答，agent 答一律 403。`steps` 1–3，默认 3（kumo，2026-11-26：按步数，不按分钟）：手动模式最多持续到人答完这么多步审批（同意、拒绝都算一步；规则自动放行的不算）。等回答最长 10 分钟（Claude 的 Bash 最长等 10 分钟）；没人答、回合先结束或进程退出，就撤回，算拒绝（`expired`）。同意：运行中的进程切到 `manual`（不写进会话设置，进程重启就回到原模式），到这个回合结束或步数答完（先到为准）切回原模式；期间手动换了模式就不切回。切换记在 hold 目录的 `release.json`（含结束时间）：守护进程重启接管仍在 manual 的同一进程时接着算，新进程就删掉。拒绝：什么都不变。`--wait` 等到结果，输出一行（同意退出码 0，否则 1）。回合结束的 Bot 回复仍带“auto 拦了 N 步”。
+- 一步审批（kumo，2026-12-01，取代下一条）：Claude 真要 auto 模式拦下的一步时，跑一条 `ir api POST internal/sessions/<自己的 ID>/approval reason=…`，进程立刻切到 `manual`（不先问人：manual 只会多问，不会多放），然后马上重跑那一步：这一步就是要人批的那一项，卡片上带它给的理由（`Ask.description`，卡片标题下、键的上方）。批了就跑，拒了就不跑；答了（不管哪种），或回合先结束，都切回原来的模式（同下面的 `release.json`，步数 1）。已在 manual 的再问 400；那一步还没问到时再问只换理由。系统提示里只给这一条（`host.manual`）。等人批的东西（这一步、旧的切换请求）都在 `GET internal/approvals` 里，桌面应用按它在角落弹窗（`docs/app.md`“审批”）。
+- 临时切换至 manual（kumo，2026-11-25；2026-12-01 起弃用，保留一个版本给之前被告知的 agent）：Claude 的 auto 模式分类器拦下的一步不经 Iridium，直接回给模型（结果开头是 `Permission for this action was denied by the Claude Code auto mode classifier`），在页面上就是一步失败的调用（红色），没有单独的卡。Claude 真要这一步时，自己用 `ir api POST internal/sessions/<自己的 ID>/manual reason=… --wait` 请人切换（系统提示里只给 Claude 这一句）：会话多一个 `kind: "manual"` 的 ask，像别的 ask 一样作为频道的一条消息、在输入框位置出卡片（同意 / 拒绝），并像 @ 一样叫那个频道里最近说话的人（没有就叫主机）。只有人能答，agent 答一律 403。`steps` 1–3，默认 3（kumo，2026-11-26：按步数，不按分钟）：手动模式最多持续到人答完这么多步审批（同意、拒绝都算一步；规则自动放行的不算）。等回答最长 10 分钟（Claude 的 Bash 最长等 10 分钟）；没人答、回合先结束或进程退出，就撤回，算拒绝（`expired`）。同意：运行中的进程切到 `manual`（不写进会话设置，进程重启就回到原模式），到这个回合结束或步数答完（先到为准）切回原模式；期间手动换了模式就不切回。切换记在 hold 目录的 `release.json`（含结束时间）：守护进程重启接管仍在 manual 的同一进程时接着算，新进程就删掉。拒绝：什么都不变。`--wait` 等到结果，输出一行（同意退出码 0，否则 1）。回合结束的 Bot 回复仍带“auto 拦了 N 步”。
 - 匹配：`*` 是任意一段字；`前缀:*` 同 `前缀*`。shell 命令里有 `;`、`&&`、`||`、`|`、`` ` ``、`$(`、换行的，一律不按模式放行。
 
 ## 设置
@@ -312,6 +315,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 | `PUT /v1/internal/apps/{id}/agents` | `AppAgents` → `AppAgents` | `{off: [...]}`：它带的 agent 里关掉哪些，其余开（新报的默认开）。关掉的不能在那里启动（新建、接管、重启都拒，403），网页新会话里不列；在跑的不停。能批的人。`ir apps agents <应用> [agent=on\|off …]` |
 | `DELETE /v1/internal/apps/{id}` | → `{ok}` | 删应用（连同 TOKEN、连接）或网页的登录、未用的邀请。只有人（主机、网页登录），agent 不行 |
 | `DELETE /v1/internal/apps/{id}/logins/{login}` | → `{ok}` | 删一个登录；别的应用的登录下次说话重新申请 |
+| `GET/PUT/DELETE /v1/internal/apps/{id}/logins/{login}/avatar` | 图片（或 JSON `{avatar}` base64）→ `{ok}` | 别的应用的登录的头像（ir_web 的登录走 `PUT apps/{id}/profile`）：信任的人换、删；谁都能看。`Login.avatar` 指向它 |
 | `PUT /v1/internal/apps/{id}/trusted` | `AppTrust` → `AppTrust` | 应用（连同它的登录）信任与否，能批的人改；电脑不行 |
 | `GET /v1/internal/apps/ir_web/logins/{login}/passkeys` | → `Passkeys` | 那个登录的 Passkey（`name`、`device`、`auto`、`current`、建和最近用的时间）和没用掉的加设备链接。那个登录自己，或信任的人；agent 不行。下面几条同 |
 | `POST /v1/internal/apps/ir_web/logins/{login}/passkeys` | → `Invite` | 加设备的一次性链接（10 分钟，带二维码），先要公网地址 |
@@ -339,7 +343,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 没有权限范围和 agent 名单（kumo，2026-11-30）。只分信任和基本：
 
 - 主机信任。网页的登录是信任或基本（`Login.class`）：2026-11-30 前的都是信任的；邀请时定（`NewInvite{name, class, channels}`，不说是信任的；邀请里没写的是基本、没有频道）。信任的人本人随时改：`PUT /v1/internal/apps/ir_web/logins/{login}/class {class, channels}`，回 `{class, channels, warn}`。给的频道要是自己的频道（不是 agent 的会话，不是私聊；会话列表里这样的行带 `grantable`，私聊带 `dm`）；最后一个信任的登录不能把自己改成基本；`warn` 列出给的频道里不经确认运行的 agent：`[{channel, name, agent, nick, mode}]`，`mode` 是 agent 自己的模式 id（auto、dontAsk、bypassPermissions、danger-full-access），怎么称呼由网页定。agent 要的邀请，批的人在卡上定（默认基本，给它被叫起的那个频道）。
-- 基本的（还有不信任的应用、基本登录发起的回合里的 agent）：只看见给它的频道（不信任的应用：人里写了它的），不直接看 agent 的会话和记录（频道里 agent 的头像可以：`GET channels/<它的会话>/avatar`），没有文件夹组，只看见和它同在一个频道的成员；在那里说话、点名和叫起已在频道里的 agent，传文件，答自己发起的回合的提问。不能：建频道或会话、加减 agent 或 Bot、改成员和频道、邀请、开私聊（已在的照旧）、脚本、命令行、浏览文件、用电脑、改会话的模式和强度等、答工具审批、手动审批和计划（批计划就是让它动手，由频道里信任的人批）。它发起的回合里 agent 新开的会话只能进它所在的那个频道；用凭据每次都要信任的人本人允许（没有“本会话”）；GitHub 只用自己绑的（没绑照旧用机器的登录），不能指定别人的。未读（`unread`）和点名标记（`ats`）只有它现在进的频道的；全部已读只动这些频道；页面设置（`prefs`）是它自己的。
+- 基本的（还有不信任的应用、基本登录发起的回合里的 agent）：只看见给它的频道（不信任的应用：人里写了它的），不直接看 agent 的会话和记录（频道里 agent 的头像可以：`GET channels/<它的会话>/avatar`），没有文件夹组，只看见和它同在一个频道的成员；在那里说话、点名和叫起已在频道里的 agent，传文件，答自己发起的回合的提问。不能：建频道或会话、加减 agent 或 Bot、改成员和频道、邀请、开私聊（已在的照旧）、脚本、命令行、浏览文件、用电脑、改会话的模式和强度等、答工具审批、手动审批和计划（批计划就是让它动手，由频道里信任的人批）。它发起的回合里 agent 新开的会话只能进它所在的那个频道；用凭据每次都要信任的人本人允许（没有“本会话”）；GitHub 只用自己绑的（没绑照旧用机器的登录），不能指定别人的。未读（`unread`）和点名标记（`ats`）只有它现在进的频道的；全部已读只动这些频道。
 - 成员和进入一致：基本登录进哪些频道只看 `login_channels`。给它一个频道（类别接口、邀请），频道的成员没把它算进去（全体成员、网页的全部登录）就把它本人加进成员；拿走一个频道，就把它本人从成员里去掉（去掉后没人了留主机，不变成全体）。反过来，信任的人本人在成员里点名一个基本登录，它就进这个频道；去掉就出去。只算点它本人，全体成员、网页的全部登录不算。改成信任的，频道清空，成员里的名字不动。
 - 有基本登录的频道里，agent 在别处的提问和报错不在这里说，只在叫起它的频道说。
 - 回合是谁的，看开始它的那条消息：消息交给 agent 前记下是谁的（人；agent 用 ir 发的，算它所在回合的），回合按 agent 说开始它的那条算。回合进行中又进来的消息（包括回合开始前交给它的）只会让回合变得更不受信任，不会更受信任：一信任一不信任，按不信任的那个；两个不同的不信任的，按没有频道的基本登录。agent 自己开始的回合（后台任务结束、它设的唤醒；订阅事件、脚本的话这类不是谁的消息也算）：在有基本登录的频道里按没有频道的基本登录算，不管最后谁说过话；别处照旧，按最后给它消息的人。回合结束就不再算谁的。
@@ -373,9 +377,9 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/secrets` | → `Secrets` | 名字、说明、范围、谁存的、用量和最近 50 次使用。从不带值。主机和网页登录 |
-| `PUT /v1/internal/secrets/{name}` | `SetSecret` → `SecretInfo` | 存或换（值、说明、范围、`always`）。不带值：已有的只改说明和范围。主机和网页登录；agent 调的回 202 `Pending`（需要卡片带密码框，值由点“存”的那一处交上来，见下） |
-| `DELETE /v1/internal/secrets/{name}` | → `{ok}` | 要管理权；agent 调的也行 |
+| `GET /v1/internal/secrets` | → `Secrets` | 名字、说明、范围、谁存的、用量和最近 50 次使用。从不带值。主机和信任的网页登录 |
+| `PUT /v1/internal/secrets/{name}` | `SetSecret` → `SecretInfo` | 存或换（值、说明、范围、`always`）。不带值：已有的只改说明和范围。主机和信任的网页登录（输入框认出的密钥点“存”也走这里）；agent 调的回 202 `Pending`（需要卡片带密码框，值由点“存”的那一处交上来，见下） |
+| `DELETE /v1/internal/secrets/{name}` | → `{ok}` | 主机本人 |
 | `POST /v1/internal/secrets/use` | `UseSecrets` → `SecretValues` | 只给 `ir run`，只走 unix socket：会话、名字、命令开头。查范围；要确认时回 202 `Pending`，`ir run` 等到同意后带 `confirm`（确认的 ID）再取，一个确认只能用一次。值只交给 `ir` 进程，它不打印 |
 
 - 需要里的 `secret_set`（`Need.note`、`replace`；允许时 `NeedAnswer.value` 带值，服务端存好，谁存的记点“存”的面板；回答和 `ConfirmState` 不带值）、`secret_use`（`Need.secrets`、`command`；允许 / 本会话一直允许（`NeedAnswer.forSession`）/ 拒绝，记在内存里，会话的进程停了就忘；有 `always` 的凭据不给“本会话一直允许”）。
@@ -398,6 +402,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 | `GET /v1/internal/github` | `GitHubList`：绑定（不含令牌）、`mine`（调用者的登录）、`turn`（代理这一轮用谁的） |
 | `PUT /v1/internal/github` | `SetGitHub` → `GitHubBinding`：绑自己的；面板或本机，代理不行 |
 | `POST /v1/internal/github/device` | → `GitHubDevice`：开始设备码绑定（自己的）；面板或本机 |
+| `GET /v1/internal/github/pull/{owner}/{repo}/{number}` | → `GitHubPull`：频道里点到的 PR 的卡片，用看的人自己绑的账号读（不用别人的）；没绑 204；只给人 |
 | `POST /v1/internal/github/device/{id}` | → `GitHubDeviceState`：`waiting`、`done`（带绑定）、`expired`、`denied`；早于间隔不去问 GitHub |
 | `DELETE /v1/internal/github[/{member}]` | 解绑，默认自己的；面板或本机。别人的只有信任的人 |
 | `GET /v1/internal/github/token?user=` | `GitHubToken`：只给代理的 `ir`（有会话）或本机 `ir`；没绑 204。`user` 指别人的，只在信任者的回合里给，否则 403 |

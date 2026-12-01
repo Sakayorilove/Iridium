@@ -280,10 +280,12 @@ type LogData struct {
 	Answer *channel.Answer `json:"answer,omitempty"`
 	// Asked: an ask's message, what it asked (channel.Asked), kept once it is over.
 	Asked *channel.Asked `json:"asked,omitempty"`
+	// Edited: when its sender last changed its words (ms; channel.Data.Edited): a page marks it.
+	Edited int64 `json:"edited,omitempty"`
 }
 
 func logData(m channel.Message) LogData {
-	d := LogData{Writing: m.D.Writing, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked}
+	d := LogData{Writing: m.D.Writing, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited}
 	switch m.Kind {
 	case channel.KindUser:
 		if !strings.HasPrefix(m.Ref, "b:") {

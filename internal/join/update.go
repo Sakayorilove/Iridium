@@ -29,8 +29,8 @@ import (
 // (2026-11-23): told a newer version in the hello's answer, it fetches that release from GitHub, or with Proxy through the
 // Iridium (<origin>/install/, 2026-11-22), its progress shown, checks it against the release's
 // SHA256SUMS, puts it where it runs from (where the install script put it; inside Iridium.app on
-// macOS, the bundle signed again), and asks the person at its terminal to restart now (ending
-// what it runs) or with the next run. iridium takes the binary out of its release archive;
+// macOS, the bundle signed again), and restarts into it: at once when nothing runs here, else
+// once what runs has ended, or sooner as the person at its terminal says (restartWhen). iridium takes the binary out of its release archive;
 // ir-computer (cmd/ir-computer, to be removed) fetches its own bare binary from GitHub.
 
 // releases is where the releases are (tests change it).
@@ -72,18 +72,47 @@ func (o *Options) newer(ctx context.Context, ex *executor.Executor, r wire.Hello
 			offered.Unlock()
 			return
 		}
-		q := o.selfName() + " " + r.Version + " 已下载，现在重启"
-		if n := ex.Busy(); n > 0 {
-			q += fmt.Sprintf("（结束这里正在运行的 %d 个进程）", n)
+		o.restartWhen(ctx, ex.Busy, r.Version, restart)
+	}()
+}
+
+// idleEvery: how often one fetched looks whether what runs here has ended (a var for tests).
+var idleEvery = 30 * time.Second
+
+// restartWhen restarts into v, fetched and in place (restart): at once while nothing runs here
+// (busy: the agents and command lines it started, which a restart ends, their pipes with it);
+// else the person here asked whether to end them now, and in any case once the last has ended.
+// One with no one to ask waited for a yes none could give: ir-computer started with no terminal
+// (curl … | sh from a service) stayed at v0.2.41 two weeks, holding back output its newer self
+// would have pushed (QGI, 2026-12-01).
+func (o *Options) restartWhen(ctx context.Context, busy func() int, v string, restart func()) {
+	name := o.selfName() + " " + v
+	n := busy()
+	if n == 0 {
+		restart()
+		return
+	}
+	if ask := o.ask(); ask != nil {
+		go func() {
+			if ask(ctx, fmt.Sprintf("%s 已下载，现在重启（结束这里正在运行的 %d 个进程）", name, busy())) {
+				restart()
+			}
+		}()
+	}
+	o.say("%s 已下载，等待 %d 个进程结束", name, n)
+	t := time.NewTicker(idleEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
-		if ask := o.ask(); ask != nil && ask(ctx, q) {
+		if busy() == 0 {
 			restart()
 			return
 		}
-		if ctx.Err() == nil {
-			o.say("下次运行时生效")
-		}
-	}()
+	}
 }
 
 // selfName is the program that updates itself: ir-computer (cmd/ir-computer, to be removed with

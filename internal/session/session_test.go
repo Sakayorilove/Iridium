@@ -260,6 +260,28 @@ func TestIdleReap(t *testing.T) {
 	}
 }
 
+// A message given to an agent idle past its idle reap is activity: the reaper's next look does
+// not stop it before it begins the turn (it did, the message lost with it; TestIdleReap under
+// load, the first words given and reaped 200 ms after the start).
+func TestGivenNotReaped(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *config.Config, o *Options) {
+		c.IdleReap = config.Duration(300 * time.Millisecond)
+		o.ReapEvery = time.Hour // looked at by hand: reapOnce
+	})
+	id, _ := r.m.Create(context.Background(), api.NewSession{Cwd: r.cwd, Text: "hi"}, "网页")
+	r.waitState(id, "the reply", func(s *api.SessionState) bool { return said(s, "ok: hi") && s.Status == api.StatusIdle })
+	time.Sleep(400 * time.Millisecond) // past its idle reap
+	if _, err := r.m.Send(context.Background(), id, "again HOLD", "网页"); err != nil {
+		t.Fatal(err)
+	}
+	r.m.reapOnce() // a look as it was given, before its turn begins
+	r.waitState(id, "the turn it was given", func(s *api.SessionState) bool { return s.Status == api.StatusRunning || !s.Live })
+	if s, _ := r.m.State(id); !s.Live {
+		t.Fatal("stopped as it was given a message")
+	}
+}
+
 // A new daemon takes up a holder the last one started: its state comes back from out.log, the
 // turns it saw are not counted twice, and it goes on taking messages.
 func TestDaemonRestart(t *testing.T) {

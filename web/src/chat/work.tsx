@@ -21,6 +21,10 @@ import { bgLaunch, diffSum, foldLine, kindOf, runCmds, type Step } from "./fold"
 import { StopKey } from "./live";
 import { Pictures } from "./pictures";
 import { DiffStat, KindIcon, lasted, ROW, StepCard, StepLine, tok, took, tookOf, wholeAhead } from "./said";
+
+/** A step's card, the popover of a tool call (and what else opens one as it does: a pull
+ *  request named, pull.tsx). */
+export const STEP_POP = "flex w-[min(620px,calc(100vw-16px))] flex-col overflow-hidden";
 import { allStepsOf, readSteps, spanBlocks, spanSub, stepsOf } from "./spans";
 
 export { allStepsOf, readSteps, stepsOf };
@@ -469,7 +473,7 @@ function StepList({ reveal, session, steps, only, rows, open, card, setCard, was
           (kumo, 2026-11-25). */}
       {(ever || !!card) && (
         <Popover.Root key={card?.key} open={!!card?.open && !!chosen} onOpenChange={(o) => !o && card && setCard({ ...card, open: false })}>
-          <PopSurface anchor={card?.over ? overIt(card.over) : card?.el && aside(card.el)} side={card?.over ? "top" : "bottom"} still sideOffset={4} style={card?.over ? { maxHeight: card.over.room } : undefined} className={cn("flex w-[min(620px,calc(100vw-16px))] flex-col overflow-hidden", card?.over ? "bg-(--glass-thick-solid)!" : "max-h-[min(72dvh,620px,var(--available-height))]")}>
+          <PopSurface anchor={card?.over ? overIt(card.over) : card?.el && aside(card.el)} side={card?.over ? "top" : "bottom"} still sideOffset={4} style={card?.over ? { maxHeight: card.over.room } : undefined} className={cn(STEP_POP, card?.over ? "bg-(--glass-thick-solid)!" : "max-h-[min(72dvh,620px,var(--available-height))]")}>
             {chosen && card && (
               <>
                 {among.length > 1 && (

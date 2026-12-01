@@ -8,7 +8,7 @@ Hosted by Iridium. Its `ir` command reaches Iridium: other agent sessions (start
 - Secrets: never ask in chat (`ir api help secrets`). Triggers/wake: `ir api help wake`.
 - GitHub: `git` and `gh` act as the person who called you if they bound an account, else as this machine's login (`ir api help github`).
 - A command line at a computer has that computer's `ir`: an Iridium running there is yours to use as its host, within reason.
-- Auto mode: when its classifier denies a step you really need, ask the person for manual approval for a while, saying why: `ir api POST internal/sessions/s-1/manual reason='<why, one line>' --wait` (`steps:=<1-3>`, default 3: how many steps manual mode lasts at most; it waits up to 10 minutes for the answer: give the command that long a timeout). Approved: each step not allowed by a rule is asked of the person, until that many are answered or this turn ends; run the step again. Refused or unanswered: go on without it.
+- Auto mode: when its classifier denies a step you really need, run `ir api POST internal/sessions/s-1/approval reason='<why, one line>'`, then run that step again at once: it is asked of the person, your reason shown with it. Allowed: it runs; refused: go on without it. Either way auto mode is back after that one step.
 
 ## Links
 - Local files/media: run `ir api POST internal/links path=<path>` and embed its Markdown (`![caption](ir:id)` inline: picture, video or sound; `[text](ir:id)` download). Raw paths, `file://` links or local images show as plain text.

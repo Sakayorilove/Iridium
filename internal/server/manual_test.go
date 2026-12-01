@@ -85,3 +85,55 @@ func TestManualAsk(t *testing.T) {
 		l.want(200, "web", "GET", "/v1/internal/sessions/"+id, nil, &st)
 	}
 }
+
+// One step asked (POST internal/sessions/<its id>/approval; kumo, 2026-12-01): only its own agent
+// asks; manual mode at once, no ask for that; its next step is the approval a person sees, with
+// the reason, in GET internal/approvals (an agent sees none); refused, auto mode again.
+func TestApprovalStep(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	id := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "hi", Mode: "auto"})
+	l.waitReply("web", id, "ok: hi")
+
+	l.want(403, "web", "POST", "/v1/internal/sessions/"+id+"/approval", api.ApprovalAsk{Reason: "x"}, nil)
+	l.want(403, "agent", "POST", "/v1/internal/sessions/"+id+"/approval", api.ApprovalAsk{Reason: "x"}, nil)
+	l.want(400, "agent-in:"+id, "POST", "/v1/internal/sessions/"+id+"/approval", api.ApprovalAsk{Reason: " "}, nil)
+	var as api.ApprovalState
+	l.want(200, "agent-in:"+id, "POST", "/v1/internal/sessions/"+id+"/approval", api.ApprovalAsk{Reason: "npx is needed"}, &as)
+	if as.State != "manual" || as.Prev != "auto" {
+		t.Fatalf("asked: %+v", as)
+	}
+	var st api.SessionState
+	l.want(200, "web", "GET", "/v1/internal/sessions/"+id, nil, &st)
+	if st.Mode != "manual" || len(st.Asks) != 0 {
+		t.Fatalf("manual at once, nothing asked: %s %+v", st.Mode, st.Asks)
+	}
+
+	l.send("web", id, api.Send{Text: "please ASK"})
+	var ap api.Approvals
+	for end := time.Now().Add(10 * time.Second); len(ap.Pending) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no approval listed")
+		}
+		l.want(200, "web", "GET", "/v1/internal/approvals", nil, &ap)
+	}
+	a := ap.Pending[0]
+	if a.Kind != "step" || a.Session != id || a.Ask == nil || a.Ask.Kind != "permission" || a.Ask.Description != "npx is needed" || a.Ask.Card == nil || a.ID != "step:"+id+":"+a.Ask.RequestID {
+		t.Fatalf("the approval: %+v %+v", a, a.Ask)
+	}
+	l.want(403, "agent-in:"+id, "GET", "/v1/internal/approvals", nil, nil)
+
+	if code := l.answer("web", api.CardAnswer{Card: a.Ask.Card.ID, Option: session.OptionDeny}); code != 200 {
+		t.Fatalf("refused: %d", code)
+	}
+	for end := time.Now().Add(10 * time.Second); st.Mode != "auto" || len(st.Asks) != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not auto again: %s %+v", st.Mode, st.Asks)
+		}
+		l.want(200, "web", "GET", "/v1/internal/sessions/"+id, nil, &st)
+	}
+	l.want(200, "web", "GET", "/v1/internal/approvals", nil, &ap)
+	if len(ap.Pending) != 0 {
+		t.Fatalf("still listed: %+v", ap.Pending)
+	}
+}

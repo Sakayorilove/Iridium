@@ -8,6 +8,7 @@ import (
 	"image/color"
 	pngpkg "image/png"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -103,5 +104,50 @@ func TestFacesKeptForGood(t *testing.T) {
 	}
 	if got := string(l.s.streamFilter(caller{Identity: localIdentity})(facesKey, l.s.hub.Get(facesKey))); got == "{}" {
 		t.Errorf("the host sees no faces")
+	}
+}
+
+// Another app's login has a face of its own (kumo, 2026-12-01: none could be given): a trusted
+// person gives it and takes it away, the list points at it, it goes with the login.
+func TestAppLoginFace(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	app := l.newApp("qq")
+	if ok, err := l.s.st.AddApprovedLogin(app.App.ID, "u1", "U1", time.Now()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	var b bytes.Buffer
+	_ = pngpkg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 8, 8)))
+	face := map[string]string{"avatar": base64.StdEncoding.EncodeToString(b.Bytes())}
+	path := "/v1/internal/apps/qq/logins/u1/avatar"
+	login := func() api.Login {
+		var as api.Apps
+		l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
+		for _, x := range as.Logins {
+			if x.App == app.App.ID && x.ID == "u1" {
+				return x
+			}
+		}
+		t.Fatalf("not listed: %+v", as.Logins)
+		return api.Login{}
+	}
+	l.want(404, "socket", "GET", path, nil, nil)
+	l.want(403, "agent", "PUT", path, face, nil)
+	l.want(422, "socket", "PUT", "/v1/internal/apps/qq/logins/nobody/avatar", face, nil)
+	l.want(200, "socket", "PUT", path, face, nil)
+	if a := login().Avatar; a == "" {
+		t.Fatal("no face listed")
+	} else {
+		l.want(200, "socket", "GET", a, nil, nil)
+	}
+	l.want(200, "socket", "DELETE", path, nil, nil)
+	if a := login().Avatar; a != "" {
+		t.Fatalf("still listed: %s", a)
+	}
+	// Removed (as the page does, by "<app>/<login>"): its face with it.
+	l.want(200, "socket", "PUT", path, face, nil)
+	l.want(200, "socket", "DELETE", "/v1/internal/apps/"+url.PathEscape("qq/u1"), nil, nil)
+	if _, _, ok, _ := l.s.st.Avatar(loginAvatarKey(app.App.ID, "u1")); ok {
+		t.Fatal("its face outlived it")
 	}
 }

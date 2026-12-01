@@ -13,7 +13,7 @@ import { LOCAL_ME, useApps, useMe } from "../data";
 import { t } from "../i18n";
 import { useList } from "../store";
 import { errText, toast } from "../toast";
-import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal, MENU_ITEM, MENU_KEY } from "../ui";
+import { Avatar, cn, own, PopSurface, useLongPress, MenuPortal, MENU_ITEM, MENU_KEY, MENU_LABEL } from "../ui";
 import { Face } from "./channel/face";
 import { acts } from "./copyable";
 import { EMOJI, recentEmoji, ROW, usedEmoji } from "./emoji";
@@ -111,7 +111,8 @@ export function RecallItem({ act }: { act: Act }) {
 }
 
 /** The reactions under a message: none, nothing (the place they take slides open as the first
- *  comes, shut as the last goes, docs/前端设计规范.md "出现、消失都要动画"). */
+ *  comes, shut as the last goes, docs/前端设计规范.md "出现、消失都要动画"). Under the words or the
+ *  bubble, not riding its edge: a key has no ground of its own to ride it with. */
 export function Reactions({ act }: { act: Act }) {
   const { seq, id } = useTarget(act);
   const list = useReactions(act.channel, seq);
@@ -128,17 +129,12 @@ export function Reactions({ act }: { act: Act }) {
     return () => cancelAnimationFrame(f);
   }, [list.length > 0]);
   if (!shown.length) return null;
-  // Under a bubble (a person's: side given), riding its lower edge (kumo, 2026-11-26): up over it
-  // by 6px (its padding is 8, the words clear), a ring of the page's colour about each; a little
-  // in from its corner, many in a row and onto more as they need. An agent's words have no edge
-  // to ride: close under them.
-  const ride = !!act.side;
   return (
-    <div className={cn("g-reveal relative", ride && "-mt-2")} data-open={open && list.length ? "" : undefined}>
+    <div className="g-reveal relative" data-open={open && list.length ? "" : undefined}>
       <div className="min-h-0 overflow-hidden">
-        <div className={cn("flex flex-wrap gap-1", ride ? "py-0.5" : "pt-1", act.side === "left" && "pl-[46px]", act.side === "right" && "justify-end pr-[46px]")}>
+        <div className={cn("flex flex-wrap gap-1 pt-1", act.side === "left" && "pl-[46px]", act.side === "right" && "justify-end pr-[46px]")}>
           {shown.map((r) => (
-            <Chip key={r.emoji} r={r} on={r.users.some(mine)} ring={ride} press={act.may && id ? () => toggle(act, id, r.emoji, r.users.some(mine)) : undefined} />
+            <Chip key={r.emoji} r={r} on={r.users.some(mine)} press={act.may && id ? () => toggle(act, id, r.emoji, r.users.some(mine)) : undefined} />
           ))}
         </div>
       </div>
@@ -146,9 +142,11 @@ export function Reactions({ act }: { act: Act }) {
   );
 }
 
-/** One emoji under a message: pressed, yours on or off; its count (a long press, a right click
- *  on it) shows who put it on. */
-function Chip({ r, on, ring, press }: { r: ReactionSum; on: boolean; ring?: boolean; press?: () => void }) {
+/** One emoji under a message, a menu's item (MENU_ITEM) as the menu's own keys are, yours picked
+ *  as there (kumo, 2026-12-01: the menu's row, the reactions and who put them on were three looks;
+ *  no grey ground, docs/前端设计规范.md "不变灰"): pressed, yours on or off; its count (a long
+ *  press, a right click on it) shows who put it on, a menu's label and rows. */
+function Chip({ r, on, press }: { r: ReactionSum; on: boolean; press?: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const lp = useLongPress(() => setOpen(true));
@@ -165,21 +163,21 @@ function Chip({ r, on, ring, press }: { r: ReactionSum; on: boolean; ring?: bool
           e.preventDefault();
           setOpen(true);
         }}
-        className={cn("g-fade inline-flex h-6 items-center rounded-full text-xs select-none [-webkit-touch-callout:none] pointer-coarse:h-7", on ? "g-picked text-ink" : "bg-fill text-ink-3", ring && "ring-2 ring-paper")}
+        className={cn(MENU_ITEM, "g-fade w-fit [-webkit-touch-callout:none]", on ? "g-picked text-ink" : "text-ink-3 hover:g-picked")}
       >
-        <button type="button" disabled={!press} onClick={press} aria-label={r.emoji} aria-pressed={on} className="g-press grid h-full place-items-center pr-1 pl-2 text-sm leading-none">
+        <button type="button" disabled={!press} onClick={press} aria-label={r.emoji} aria-pressed={on} className="g-press h-full leading-none">
           {r.emoji}
         </button>
-        <button type="button" onClick={() => setOpen(true)} aria-label={`${r.emoji} ${r.count}`} className="h-full pr-2 pl-0.5 tabular-nums">
+        <button type="button" onClick={() => setOpen(true)} aria-label={`${r.emoji} ${r.count}`} className="h-full tabular-nums">
           {r.count}
         </button>
       </span>
-      <PopSurface anchor={box.current} still align="start" className="no-bar max-h-[min(360px,var(--available-height))] min-w-44 overflow-y-auto p-1.5">
-        <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3">
+      <PopSurface anchor={box.current} still align="start" className="no-bar max-h-[min(360px,var(--available-height))] min-w-44 overflow-y-auto p-1">
+        <div className={MENU_LABEL}>
           {r.emoji} {r.count}
         </div>
         {r.users.map((u) => (
-          <div key={u.id} className="flex h-8 items-center gap-2.5 px-2.5 text-base pointer-coarse:h-9">
+          <div key={u.id} className={MENU_ITEM}>
             <ReactorFace u={u} />
             <span className="min-w-0 flex-1 truncate">{u.name || u.id}</span>
           </div>

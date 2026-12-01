@@ -35,6 +35,9 @@ type Hub struct {
 	Self string
 	// NameOf is an app's name now, by its ID, for Find; nil: the name it connected with.
 	NameOf func(id string) string
+	// HoldWait: tests only, in place of the waits of a relay taking output an older executor
+	// holds back (relay.go unhold) and of its tick; 0: theirs.
+	HoldWait time.Duration
 
 	mu        sync.Mutex
 	machines  map[string]*Machine

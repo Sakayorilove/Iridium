@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import type { FileRef } from "../src/api/types.gen";
-import { Markdown } from "../src/chat/markdown";
+import { cellMin, Markdown } from "../src/chat/markdown";
 import { LOCAL_ME } from "../src/data";
 import { onOpenPlace, type Place } from "../src/places";
 
@@ -56,4 +56,14 @@ test("Markdown folder links open their literal paths", () => {
     stop();
     client.clear();
   }
+});
+
+describe("a table's cells", () => {
+  test("as wide as their words up to a least width, so a column is never one letter a line", () => {
+    expect(cellMin("1")).toBe("calc(0.75em + 20px)");
+    expect(cellMin("进行中")).toBe("calc(3.00em + 20px)");
+    expect(cellMin("手机上把会话拖进当前会话，生成同样的内联链接")).toBe("calc(9.00em + 20px)");
+    const html = renderToStaticMarkup(<Markdown text={"| a | 状态 |\n|---|---|\n| 1 | 进行中 |"} />);
+    expect(html).toContain("min-width:calc(3.00em + 20px)");
+  });
 });

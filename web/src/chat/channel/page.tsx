@@ -8,9 +8,9 @@
 // When the channel has a single agent, /commands, /model, /mode, /clear, Shift+Tab and Esc work
 // directly on that agent.
 import { flushSync } from "react-dom";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { api, ApiError } from "../../api/client";
+import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
 import { firstScreen, fresh, freshState, isWhole, stateAhead, type Sent } from "../../chats";
 import { LOCAL_ME, useApps, useMe, useTrusted, useWhoList, useWorkspaces } from "../../data";
@@ -21,19 +21,19 @@ import { PULL } from "../../sheet";
 import { getCarried, onCarried, setCarried, useCarried, useConfirms, useList, useListRow, useSession } from "../../store";
 import { also, carries, events, opened, type SatoriEvent } from "../../stream";
 import { errText, toast } from "../../toast";
-import { agentName, cn, lampOf, PopSurface, ServerFace } from "../../ui";
+import { agentName, cn, lampOf, PopSurface, ServerFace, titleOf } from "../../ui";
 import { useSecret } from "../../secrets";
 import { AskLine, Asks } from "../asks";
 import { placeDropped } from "../at";
 import { Composer, type ComposerHandle } from "../composer";
-import { Copyable } from "../copyable";
+import { Copyable, Picking, type Pick } from "../copyable";
 import { Crash } from "../crash";
 import { ContextRing, ModeKey, ModelKey, modelView, QuotaBars, useMode } from "../meters";
-import { fromSatori, PLACE_DRAG, SESSION_DRAG, sourceOf, withDevice, yours, type Source } from "../refs";
+import { fromSatori, PLACE_DRAG, SESSION_DRAG, SESSION_DROP, sourceOf, withDevice, yours, type Source } from "../refs";
 import { shownAs } from "../files";
 import { Gallery } from "../gallery";
 import { shotsOf, type Said } from "../gallery-lib";
-import { Assistant, Attached, clock, Compaction, Letter, Line, markDay, MsgRow, Pending, Run, RunLine, When, YouBubble } from "../said";
+import { Assistant, Attached, clock, Compaction, EditedMark, Letter, Line, markDay, MsgRow, Pending, QUOTE_LINE, QuoteLine, Run, RunLine, When, YouBubble } from "../said";
 import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
@@ -45,13 +45,14 @@ import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows
 import { lendActs } from "./menu";
 import { onOf } from "./scripts";
 import { useRecvLabel } from "./recv";
-import { betweenAgents, linesOf, longWords, oldRead } from "./folds";
+import { betweenAgents, linesOf, oldRead } from "./folds";
 import { Foldable } from "../longwords";
 import { foldsOnce, useReadTo } from "../foldstate";
 import { around, goTo, seqEl } from "./jump";
 import { LazyRows } from "./lazyrows";
 import { Forwards, quoteText } from "../forwardcard";
-import { msgWords, withForwards } from "../forward";
+import { forwardContent, msgWords, withForwards } from "../forward";
+import { PickBar } from "./pickbar";
 import { mayAct, useMembers } from "./gate";
 import { NotJoined } from "./key";
 import { Face as ChannelFace, MemberFace } from "./face";
@@ -287,10 +288,25 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
       const p = placeDropped(e.dataTransfer.getData(PLACE_DRAG));
       return p && composer.current?.name(p);
     }
-    if (!session(e)) return;
-    const to = list?.find((x) => x.id === e.dataTransfer.getData(SESSION_DRAG));
-    if (to && to.id !== id) composer.current?.name(to.id);
+    if (session(e)) named(e.dataTransfer.getData(SESSION_DRAG));
   };
+  // A session dropped here, by a mouse (drop) or a finger (reorder.ts touchDrag, SESSION_DROP):
+  // named in the composer, the same link either way; whether it was.
+  const named = (sid: string) => {
+    const to = list?.find((x) => x.id === sid);
+    if (!to || to.id === id) return false;
+    composer.current?.name(to.id);
+    return true;
+  };
+  const namedNow = useRef(named);
+  namedNow.current = named;
+  // Its pane takes it as it is drawn (it is not, till the session is known).
+  const pane = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const take = (e: Event) => void (namedNow.current((e as CustomEvent<string>).detail) && e.preventDefault());
+    el.addEventListener(SESSION_DROP, take);
+    return () => el.removeEventListener(SESSION_DROP, take);
+  }, []);
 
   // Who said a person's words, and whether it is the one looking: only those are on the right
   // (the user, 2026-11-13); another login, an app, a Bot or another session's ir on the left, under its own face.
@@ -316,13 +332,60 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // The message being answered (<quote>), over the composer till it is sent; its author named
   // at the composer's start, as QQ does (kumo, 2026-11-21): the @, not the quote, calls.
   const [quote, setQuote] = useState<Msg | null>(null);
+  // The quote's row says the message is being changed (编辑): its words in the composer, sent as
+  // its new words (message.update), not as a new message.
+  const [editing, setEditing] = useState(false);
   const nameOf = (m: Msg) => (m.author.kind === "agent" ? m.author.nick || m.author.name : m.author.kind === "person" ? who(m.author).who.name : m.author.kind === "script" ? m.author.name : "Iridium");
   const quoting = (m: Msg) => {
     setQuote(m);
+    setEditing(false);
     const p = m.author.kind === "person" ? who(m.author) : undefined;
     const at = quoteAt(m, !!p && (p.mine || (p.who.kind === "letter" && !p.who.channel)));
     if (at) composer.current?.atStart(at);
     else composer.current?.focus();
+  };
+  // One's own message changed (kumo, 2026-12-01): its words into the composer, over it the row
+  // that says which; sent, they are its words for everyone, marked edited (docs/channels.md "编辑").
+  const editingMsg = (m: Msg) => {
+    setQuote(m);
+    setEditing(true);
+    composer.current?.edit(msgWords(m).words);
+  };
+  const edited = async (n: number, words: string) => {
+    try {
+      await sat("message.update", { channel_id: id, message_id: String(n), _data: { text: words } });
+    } catch (e) {
+      toast(t("err.action"), { error: true, description: errText(e) });
+    }
+  };
+  // Messages picked to forward (copyable.tsx Picking; kumo, 2026-12-01: 多选转发): null, not
+  // picking; the bar in the composer's place till they go or it is given up.
+  const [picked, setPicked] = useState<ReadonlySet<number> | null>(null);
+  const pickValue = useMemo<Pick>(
+    () => ({
+      on: picked !== null,
+      has: (n) => !!picked?.has(n),
+      toggle: (n) => setPicked((p) => (p ? (p.has(n) ? new Set([...p].filter((x) => x !== n)) : new Set([...p, n])) : p)),
+      start: (n) => setPicked(new Set([n])),
+    }),
+    [picked],
+  );
+  const userOf = (m: Msg) => (m.author.kind === "agent" ? `agent:${m.author.session}` : m.author.kind === "person" ? m.author.id : m.author.kind === "script" ? `script:${m.author.name}` : "iridium");
+  const forward = async (to: Session) => {
+    const ms = log.msgs.filter((m) => picked?.has(m.n));
+    const content = forwardContent(
+      ms.map((m) => {
+        const w = msgWords(m);
+        return { id: String(m.n), who: nameOf(m), user: userOf(m), text: [w.words, ...m.files.map((f) => `[${f.name}]`)].filter(Boolean).join("\n"), forwards: w.forwards };
+      }),
+    );
+    try {
+      await sat("message.create", { channel_id: to.id, content });
+      setPicked(null);
+      toast(t("msg.forwarded", { name: titleOf(to) }));
+    } catch (e) {
+      toast(t("err.action"), { error: true, description: errText(e) });
+    }
   };
   const quoted = (n: number) => {
     const m = log.msgs.find((x) => x.n === n);
@@ -426,14 +489,15 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // What the rows call, the latest of it behind functions that stay the same, and the agents and
   // their strips as what they say: a group is drawn again for its own change alone, not for each
   // piece of another's draft (GroupView; a long channel streamed at a few frames a second).
-  const latest = useRef({ who, call, quoting, quoted, bars, fold, old, jump, pending });
-  latest.current = { who, call, quoting, quoted, bars, fold, old, jump, pending };
+  const latest = useRef({ who, call, quoting, editingMsg, quoted, bars, fold, old, jump, pending });
+  latest.current = { who, call, quoting, editingMsg, quoted, bars, fold, old, jump, pending };
   const fx = useMemo(() => {
     const l = () => latest.current;
     return {
       who: ((a) => l().who(a)) as Who,
       call: (nick: string) => l().call(nick),
       quoting: (m: Msg) => l().quoting(m),
+      editing: (m: Msg) => l().editingMsg(m),
       quoted: (n: number) => l().quoted(n),
       bars: (session: string) => l().bars(session),
       fold: (m: Msg) => l().fold(m),
@@ -462,9 +526,10 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   }
   return (
     <Nicks.Provider value={nicks}>
+     <Picking.Provider value={pickValue}>
      <SeqRefs.Provider value={seqs}>
      <Gallery shots={() => shotsOf(log.msgs.flatMap((m) => saidOf(m, id)), (session, f) => api.fileURL(session, f.ref, false, f.mtime), shownAs)}>
-      <div className="relative h-full" onDragOver={(e) => files(e) || session(e) || place(e)} onDrop={drop}>
+      <div ref={pane} className="relative h-full" onDragOver={(e) => files(e) || session(e) || place(e)} onDrop={drop}>
         {/* Nothing said yet: the pane's splash is told so (splash/splash.tsx). */}
         <ChannelSplash id={id} show={!hold && !sent.length && (log.loaded ? !log.msgs.length : justMade(id))} last={agents.at(-1)} agents={agents.length} />
         <Stick key={hold ? "hold" : "whole"} scroller={scroller} tail={grew} older={() => log.older()} draw={changed} place={entry.place} keep={id} openAt={openAt} late={log.late} onFollow={setAtEnd} bottom={stackH} quiet={asking} style={{ paddingTop: padTop, paddingBottom: stackH + 20 }}>
@@ -474,7 +539,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 {(g) => (
                  <>
                   {g.mark !== undefined && <TimeMark at={g.mark} />}
-                  <GroupView g={g} channel={id} agents={rowAgents} who={fx.who} record={record} call={fx.call} may={may} quote={may ? fx.quoting : undefined} quoted={fx.quoted} bars={fx.bars} barsSig={barsSig} fold={fx.fold} old={fx.old} olds={olds} jump={fx.jump} wrote={log.wrote} born={log.born} hidden={hidden} pending={fx.pending} />
+                  <GroupView g={g} channel={id} agents={rowAgents} who={fx.who} record={record} call={fx.call} may={may} quote={may ? fx.quoting : undefined} edit={may ? fx.editing : undefined} quoted={fx.quoted} bars={fx.bars} barsSig={barsSig} fold={fx.fold} old={fx.old} olds={olds} jump={fx.jump} wrote={log.wrote} born={log.born} hidden={hidden} pending={fx.pending} />
                   {/* In the gap under it, over nothing: coming late, it moves nothing (docs/前端设计规范.md). */}
                   {SHOW_READS && marks.has(g.key) && <ReadMarks readers={marks.get(g.key)!} agents={agents} />}
                  </>
@@ -504,6 +569,8 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
             <AskQueue agents={agents} states={agents.map((a) => stateAt(a.session))} asks={asks} cwd={s.cwd} off={!may} />
             {!may ? (
               <NotJoined />
+            ) : picked ? (
+              <PickBar n={picked.size} channel={id} chatCode={() => {}} forward={forward} done={() => setPicked(null)} />
             ) : (
               <ChannelComposer
                 composer={composer}
@@ -511,8 +578,9 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 solo={soloState}
                 agents={agents}
                 people={peopleRows}
-                quote={quote ? { n: quote.n, who: nameOf(quote), text: quoteText(quote) } : undefined}
-                unquote={() => setQuote(null)}
+                quote={quote ? { n: quote.n, who: nameOf(quote), text: plain(quoteText(quote)), ...(editing ? { edit: true } : {}) } : undefined}
+                unquote={() => (setQuote(null), setEditing(false))}
+                onEdit={edited}
                 onSent={onSent}
                 onSentDone={sentDone}
                 modelOpen={modelOpen}
@@ -526,13 +594,14 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
       </div>
      </Gallery>
      </SeqRefs.Provider>
+     </Picking.Provider>
     </Nicks.Provider>
   );
 }
 
 /** The channel's composer, wired to the sole agent's /mode, /model, /usage, Shift+Tab and Esc when
  *  the channel has exactly one agent. */
-function ChannelComposer({ composer, s, solo: sole, agents, people, quote, unquote, onSent, onSentDone, modelOpen, setModelOpen, modeOpen, setModeOpen }: { composer: React.RefObject<ComposerHandle | null>; s: LiveSession; solo?: LiveSession; agents: AgentRow[]; people: AgentRow[]; quote?: { n: number; who: string; text: string }; unquote: () => void; onSent: (x: Sent) => void; onSentDone: (x: Sent) => void; modelOpen: boolean; setModelOpen: (o: boolean) => void; modeOpen: boolean; setModeOpen: (o: boolean) => void }) {
+function ChannelComposer({ composer, s, solo: sole, agents, people, quote, unquote, onEdit, onSent, onSentDone, modelOpen, setModelOpen, modeOpen, setModeOpen }: { composer: React.RefObject<ComposerHandle | null>; s: LiveSession; solo?: LiveSession; agents: AgentRow[]; people: AgentRow[]; quote?: { n: number; who: string; text: string; edit?: boolean }; unquote: () => void; onEdit: (n: number, words: string) => Promise<void>; onSent: (x: Sent) => void; onSentDone: (x: Sent) => void; modelOpen: boolean; setModelOpen: (o: boolean) => void; modeOpen: boolean; setModeOpen: (o: boolean) => void }) {
   // The sole agent's own commands, keys and model, mode and effort are a trusted person's (docs/
   // api.md "身份"): a basic login's composer speaks in the channel, as with several agents.
   const solo = useTrusted() ? sole : undefined;
@@ -547,6 +616,7 @@ function ChannelComposer({ composer, s, solo: sole, agents, people, quote, unquo
       people={people}
       quote={quote}
       unquote={unquote}
+      onEdit={onEdit}
       onSent={onSent}
       onSentDone={onSentDone}
       cycleMode={solo ? mode.cycle : () => {}}
@@ -721,7 +791,7 @@ function blockFor(m: Msg, agents: AgentRow[]): Block {
  *  agents). wrote: the messages this page saw written, drawn so to their end and never folded of
  *  themselves. hidden: those whose count of what was done before them is the line of the one
  *  before (rows.ts doneBefore). */
-type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; bars: (session: string) => ReactNode; barsSig?: string; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; pending?: (x: Sent, bare: boolean) => ReactNode };
+type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; bars: (session: string) => ReactNode; barsSig?: string; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; pending?: (x: Sent, bare: boolean) => ReactNode };
 
 /** Whether a group draws the same: its rows the same messages (the log keeps a message not changed
  *  the same object), the sets it reads saying the same of its messages, the rest the same values.
@@ -748,7 +818,7 @@ function sameGroup(a: GroupProps, b: GroupProps): boolean {
  *  same ones, under the same head and time. */
 const sameRow = (a: Group<Sent>, b: Group<Sent>) => a.key === b.key && a.author === b.author && a.bare === b.bare && a.mark === b.mark && a.lines.length === b.lines.length && a.lines.every((x, i) => x.key === b.lines[i]!.key && x.m === b.lines[i]!.m && x.sent === b.lines[i]!.sent);
 
-export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, quoted, bars, fold, old, jump, wrote, born, hidden, pending }: GroupProps) {
+export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, pending }: GroupProps) {
   const a = g.author;
   // Its own row of the list alone: not drawn again as any other session changes.
   const listed = useListRow(a?.kind === "agent" ? a.session : undefined);
@@ -757,7 +827,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   if (!a || a.kind === "person")
     return (
       <Run className="flex flex-col gap-1.5">
-        {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} quoted={quoted} old={old} jump={jump} /> : l.sent ? <div key={l.key}>{pending?.(l.sent, i > 0 || !!g.bare)}</div> : null))}
+        {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} edit={edit} quoted={quoted} old={old} jump={jump} /> : l.sent ? <div key={l.key}>{pending?.(l.sent, i > 0 || !!g.bare)}</div> : null))}
       </Run>
     );
   if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} agents={agents} quote={quote} quoted={quoted} old={old} jump={jump} />;
@@ -819,7 +889,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
                 </div>
               )}
               {said && m.kind !== "error" && m.kind !== "ask" && (
-                <Foldable scope={channel} id={`m${m.n}`} auto={!seen && (((fold?.(m) ?? false) && longWords(w.words)) || (old?.(m) ?? false))} lines={linesOf(w.words)}>
+                <Foldable scope={channel} id={`m${m.n}`} auto={!seen && ((fold?.(m) ?? false) || (old?.(m) ?? false))} lines={linesOf(w.words)}>
                   {(wrap) => (
                     <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
                       {wrap(
@@ -843,7 +913,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
 
 /** A person's message: a bubble, or a letter (another session's ir, a plugin, a peer); bare: under
  *  the head of the one before it from the same sender. */
-function PersonLine({ m, a, bare, channel, who, call, may, quote, quoted, old, jump }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
+function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
   const by = who(a);
   const w = msgWords(m);
   const body = [...m.files.map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} />] : [])];
@@ -852,7 +922,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, quoted, old, j
     <div data-seq={m.n}>
       <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
         {(wrap) => (
-          <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may, side: by.mine ? "right" : "left" }}>
+          <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} edit={edit && by.mine && w.words.trim() ? () => edit(m) : undefined} act={{ channel, seq: m.n, may, side: by.mine ? "right" : "left" }}>
             {by.who.kind === "letter" ? (
               <Letter
                 src={by.who}
@@ -861,7 +931,12 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, quoted, old, j
                 n={m.n}
                 onJump={openChat}
                 bare={bare}
-                words={wrap(<NickWords text={w.words} n={m.n} />)}
+                words={wrap(
+                  <>
+                    <NickWords text={w.words} n={m.n} />
+                    {m.edited && <EditedMark />}
+                  </>,
+                )}
                 quote={over}
                 menu={by.who.channel ? (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} /> : undefined}
                 card={by.who.channel ? <PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={false} call={may ? call : undefined} /> : undefined}
@@ -876,7 +951,12 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, quoted, old, j
                 time={m.time}
                 n={m.n}
                 bare={bare}
-                words={wrap(<NickWords text={w.words} n={m.n} />)}
+                words={wrap(
+                  <>
+                    <NickWords text={w.words} n={m.n} />
+                    {m.edited && <EditedMark />}
+                  </>,
+                )}
                 quote={over}
                 menu={by.mine ? undefined : (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} />}
                 card={<PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={!by.mine} call={may && !by.mine ? call : undefined} />}
@@ -933,30 +1013,16 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
 
 /** The message one answers, over the words that answer it and touching them, as chat apps put
  *  it: in a person's bubble at its top, over an agent's words (kumo, 2026-11-26: a grey block
- *  under them, in a run of several, was not told from the next one's). One line, a bar on its
- *  left, who said it and its words; the number alone when the page has not got it; taken back,
+ *  under them, in a run of several, was not told from the next one's). One line, as the composer
+ *  shows it (said.tsx QuoteLine), who said it and its words; the number alone when the page has not got it; taken back,
  *  the number and so (docs/channels.md "撤回"). Pressed, the message itself (jump). */
 /** Words for a line of their own: Markdown's marks (bold, code, heads, lists, quotes) dropped, one line. */
 const plain = (text: string) => text.replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
 
 function Quoted({ n, q, channel, jump }: { n: number; q?: { who: string; text: string }; channel: string; jump?: (n: number) => void }) {
   const gone = useRecalled(channel, n);
-  const words = gone ? (
-    t("channel.quoteGone", { n })
-  ) : q ? (
-    <>
-      <span className="font-medium text-ink-2">{q.who}</span> {plain(q.text)}
-    </>
-  ) : (
-    `#${n}`
-  );
-  const body = (
-    <>
-      <span aria-hidden className="w-0.5 shrink-0 rounded-full bg-ink-4" />
-      <span className="min-w-0 truncate">{words}</span>
-    </>
-  );
-  const cls = "flex max-w-[min(560px,100%)] min-w-0 items-stretch gap-1.5 text-left text-xs leading-[18px] text-ink-3";
+  const body = gone ? <QuoteLine words={t("channel.quoteGone", { n })} /> : q ? <QuoteLine who={q.who} words={plain(q.text)} /> : <QuoteLine words={`#${n}`} />;
+  const cls = cn(QUOTE_LINE, "max-w-[min(560px,100%)]");
   if (!jump || gone) return <div className={cls}>{body}</div>;
   return (
     <button type="button" onClick={() => jump(n)} className={cn(cls, "g-press cursor-pointer hover:text-ink-2")}>

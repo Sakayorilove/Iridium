@@ -15,6 +15,7 @@ import { Linked, LinkFiles } from "./files";
 import { Code } from "./hl";
 import { NamedLink } from "./mention";
 import { nickOfURL, seqOfURL } from "./channel/lib";
+import { PullLink, pullOfURL } from "./pull";
 import { NickLink, SeqLink } from "./channel/nick";
 import { draftWords, fromSatori, refOf } from "./refs";
 import { useTyped } from "./typed";
@@ -78,12 +79,26 @@ function markdownRef(url: string, label: string) {
   return refOf(url, label);
 }
 
+/** A table cell's least width, em of its type (kumo, 2026-12-01: on a phone a column squeezed to
+ *  one letter a line): as wide as its words, a CJK letter 1em and another 0.75em (a wide fallback face too), up to CELL_MIN,
+ *  so a short cell is never broken and a long one wraps no narrower; the table scrolls across
+ *  where they do not fit. Its padding (styles.css) added. */
+const CELL_MIN = 9;
+const CJK = /[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/;
+export function cellMin(text: string): string {
+  let w = 0;
+  for (const c of text) if ((w += CJK.test(c) ? 1 : 0.75) >= CELL_MIN) break;
+  return `calc(${Math.min(w, CELL_MIN).toFixed(2)}em + 20px)`;
+}
+
 export const MARKDOWN: Partial<StreamdownProps> = {
   plugins: { cjk },
   controls: false,
   components: {
     // Streamdown's own pre marks the code inside as a block (data-block): that one is ours.
     code: (p) => ("data-block" in p ? <CodeBlock {...p} /> : <defaultComponents.code {...p} />),
+    th: (p) => <defaultComponents.th {...p} style={{ ...p.style, minWidth: cellMin(textOf(p.children)) }} />,
+    td: (p) => <defaultComponents.td {...p} style={{ ...p.style, minWidth: cellMin(textOf(p.children)) }} />,
     img: (p) => (linkID(p.src) ? <Linked id={linkID(p.src)!} label={p.alt ?? ""} inline={false} /> : <defaultComponents.img {...p} />),
     a: (p) => {
       if (linkID(p.href)) return <Linked id={linkID(p.href)!} label={textOf(p.children)} inline />;
@@ -93,6 +108,9 @@ export const MARKDOWN: Partial<StreamdownProps> = {
       // A message of the channel by its number (lib.ts linkNicks: refSpans).
       const seq = seqOfURL(p.href);
       if (seq) return <SeqLink n={seq} />;
+      // A GitHub pull request (pull.tsx): its card; a bare address drawn by its name.
+      const pr = pullOfURL(p.href);
+      if (pr) return <PullLink p={pr} label={textOf(p.children) === p.href ? undefined : p.children} />;
       const r = typeof p.href === "string" ? markdownRef(p.href, textOf(p.children)) : undefined;
       return r ? <NamedLink m={r} /> : <defaultComponents.a {...p} />;
     },

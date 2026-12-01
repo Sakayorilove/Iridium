@@ -4,7 +4,7 @@
 // the sheet away, as picking a session does. The chat bar's Ir or ⋯ menu brings it out, the Ir
 // pressed again puts it away; Esc does too. No swipe brings it or puts it away (kumo, 2026-11-25).
 // With no chat open it stays out, the whole window. While searching it stands taller, for the
-// keyboard. Its head, the tabs' row (no grip drawn, kumo 2026-11-25), dragged up or down sizes it at
+// keyboard. Its head, the row of its keys (no grip drawn, kumo 2026-11-25), dragged up or down sizes it at
 // once, no hold first, from LOW up to the chat's top bar, what it holds scrolling, with no bar; it
 // stays so on this device. Let go near its first height, it goes back to that.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";

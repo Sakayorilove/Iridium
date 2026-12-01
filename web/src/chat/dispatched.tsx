@@ -10,7 +10,7 @@ import { api } from "../api/client";
 import type { Block, Session } from "../api/types.gen";
 import { t } from "../i18n";
 import { cn, tokens as tokensText } from "../ui";
-import { FOLD_AT, linesOf } from "./channel/folds";
+import { linesOf } from "./channel/folds";
 import { Copyable } from "./copyable";
 import { backAt, firstWords, handBack, launchOf, messageOf, reportsOf, toldOf, tookText, type Start, type Told } from "./dispatch";
 import type { Tool } from "./fold";
@@ -117,6 +117,8 @@ export function HandBack({ at, start, name, session, took, used, time, failed, t
   const read = useReport(sub.session, n.total, n.fromLast, !!text);
   const r = read.report;
   const said = useWhole(text || r?.text || "", text ? more : r?.length && sub.session ? { session: sub.session.id, at: r.at, length: r.length, read: (whole) => (r.tool ? messageOf(whole) : whole) } : undefined);
+  // Its words draw long (LongWords measures them): folded, its line opens them whole.
+  const [long, setLong] = useState(false);
   const row = useWhenRow();
   return (
     <div {...row} className={cn(row.className, "flex min-w-0 items-start gap-2.5")}>
@@ -130,11 +132,11 @@ export function HandBack({ at, start, name, session, took, used, time, failed, t
         </SubHead>
         {said.text ? (
           <Copyable copy={said.text}>
-            <LongWords fold lines={linesOf(said.text)} onOpen={said.load}>
+            <LongWords fold lines={linesOf(said.text)} onOpen={said.load} onLong={setLong}>
               <Markdown text={said.text} className="w-full" />
             </LongWords>
             {/* Folded, its line opens it whole: no key of its own beside it. */}
-            {linesOf(said.text) > FOLD_AT ? said.failed : said.key}
+            {long ? said.failed : said.key}
           </Copyable>
         ) : (
           // Its words come after the head: their folded height kept, so they push nothing.

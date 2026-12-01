@@ -17,6 +17,7 @@ type actsFake struct {
 	*fake
 	mu       sync.Mutex
 	recalled []int64
+	amended  []int64
 	reacted  []string
 }
 
@@ -37,6 +38,12 @@ func (f *actsFake) Recalled(_ Caller, m channel.Message) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recalled = append(f.recalled, m.Seq)
+}
+
+func (f *actsFake) Amended(_ Caller, m channel.Message) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.amended = append(f.amended, m.Seq)
 }
 
 func (f *actsFake) Reacted(_ Caller, who User, ch string, seq int64, emoji string) {

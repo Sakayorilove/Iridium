@@ -121,6 +121,7 @@ type Server struct {
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
+	edits   recalls // the channels a message was changed in by its sender (reactions.go editedFor)
 	halts   halts   // why each session's last turn failed, as its agent told it (halts.go)
 	// channelsSeq: the state "channels", up by one at each change of a channel's members.
 	channelsSeq atomic.Int64
@@ -151,9 +152,6 @@ type Server struct {
 	// favoritesSeq: the state "favorites", up by one when anyone's favorites change; each page
 	// asks again for its own (favorites.go).
 	favoritesSeq atomic.Int64
-	// prefsSeq: the state "prefs", up by one when anyone's settings for the page change; each
-	// page asks again for its own (prefs.go).
-	prefsSeq atomic.Int64
 	// stopList stops giving Satori the session list (its channel events).
 	stopList func()
 
@@ -303,6 +301,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.appRoutes(mux)
 	s.secretRoutes(mux)
 	s.githubRoutes(mux)
+	s.approvalRoutes(mux)
 	s.updateRoutes(mux)
 	s.settingsRoutes(mux)
 	s.sessionRoutes(mux)
@@ -311,7 +310,6 @@ func (s *Server) Handler(local bool) http.Handler {
 	mux.HandleFunc("GET /v1/internal/exec", s.execConnect)
 	s.pairRoutes(mux)
 	s.serverFaceRoutes(mux)
-	s.prefsRoutes(mux)
 	s.machineRoutes(mux)
 	s.discoverRoutes(mux)
 	s.fileRoutes(mux, local)
@@ -748,7 +746,7 @@ func stopperName(s *Server, session string, c ...caller) string {
 	return ""
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|prefs|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs and pairing are a person's on ir_web or at the
@@ -767,15 +765,11 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 	return carried, ignored
 }
 
-// MaxWatch is how many states one stream carries: the page's own, and a channel's agents'
-// (their sessions and contexts; a channel's agents are not limited, this only bounds a stream).
-const MaxWatch = 512
-
-// watchStates sends c the states keys name (at most MaxWatch) and the drafts,
+// watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
 // through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.
 func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
-	if len(keys) > MaxWatch {
-		keys = keys[:MaxWatch]
+	if len(keys) > api.MaxWatch {
+		keys = keys[:api.MaxWatch]
 	}
 	carried, ignored := s.stateKeys(c, keys)
 	for _, e := range ignored {

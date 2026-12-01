@@ -18,9 +18,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hold"
 )
 
-// titleLine is the session's or a channel's title put after a message now and then
-// (assemble.TitleNow): not its words.
-var titleLine = regexp.MustCompile(`\n\n(?:Session|Channel \S+) title: `)
+// titleLine is the first of Iridium's lines after a message's words: the session's or a channel's
+// title put after it now and then (assemble.TitleNow), or a credential stored
+// (assemble.SecretStored). Not its words.
+var titleLine = regexp.MustCompile(`\n\n(?:Session|Channel \S+) title: |\n\n\[Iridium\] Stored as a credential: `)
 
 // TinyPNG is a 2×1 black PNG (base64), the picture a PICTURE turn's Read gives; TinyHandle names
 // it in an agent's own store.
@@ -63,10 +64,14 @@ func Main() (code int, ok bool) {
 //   - QUESTION asks two questions (AskUserQuestion: a color, one of Red or Blue; sizes, any of S,
 //     M, L) and answers "ok: answers <question>=<answer>; ...", by question.
 //   - WAIT runs for half a second (an interrupt ends it at once); messages that come meanwhile
-//     join it, each answered "ok: <text>" in the same turn. HOLD is WAIT until the first message
-//     joins it (ten seconds at most), however slow the machine. One that comes meanwhile ending in
-//     LATER waits in the agent instead, as Claude's queue does while a call runs: once the turn
-//     ends (an interrupt too), it runs as the next turn, LATER taken off.
+//     join it, each answered "ok: <text>" in the same turn. LONGWAIT is WAIT for five seconds.
+//     HOLD is WAIT until the first message joins it (ten seconds at most), however slow the
+//     machine. One that comes meanwhile ending in LATER waits in the agent instead, as Claude's
+//     queue does while a call runs: once the turn ends (an interrupt too), it runs as the next
+//     turn, LATER taken off.
+//   - DEAF runs till its process ends and answers no interrupt, as a turn whose output stopped
+//     coming (an old executor holding back a line of over 1 MiB): its init tells the interrupt
+//     receipt, so an interrupt waits for an answer that never comes.
 //   - crash begins the turn, then exits 3.
 //   - STREAM writes a turn as a real one comes: words, two calls and a long answer, piece by piece.
 //     FASTSTREAM writes the same pieces without the pauses between the letters (for tests); a
@@ -249,6 +254,7 @@ func Claude() int {
 	asked := 0
 	var waiting map[string]any        // a WAIT turn
 	holding := false                  // a HOLD turn: it ends once a message joins it
+	deaf := false                     // a DEAF turn: no interrupt answered
 	steerFor := 50 * time.Millisecond // how long a held turn goes on once a message joined it
 	var steered []map[string]any
 	var later []map[string]any // LATER messages waiting for the turn's end
@@ -398,6 +404,9 @@ func Claude() int {
 				answer(id, map[string]any{})
 				report(tid)
 			case "interrupt":
+				if deaf {
+					break
+				}
 				answer(id, map[string]any{"still_queued": []any{}})
 				if waiting != nil {
 					timer = nil
@@ -515,6 +524,14 @@ func Claude() int {
 			case strings.HasSuffix(text, "ASK"):
 				pending, asked = f, 1
 				ask("ask-1", "ls")
+				continue
+			case strings.HasSuffix(text, "DEAF"):
+				say(map[string]any{"type": "system", "subtype": "init", "session_id": session, "model": resolved(), "capabilities": []string{"interrupt_receipt_v1"}})
+				deaf = true
+				continue
+			case strings.HasSuffix(text, "LONGWAIT"):
+				waiting = f
+				timer = time.After(5 * time.Second)
 				continue
 			case strings.HasSuffix(text, "WAIT"):
 				waiting = f

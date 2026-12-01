@@ -273,3 +273,58 @@ func TestManualSteps(t *testing.T) {
 		}
 	}
 }
+
+// One step asked (approval.go): manual mode at once, no ask for it; the next step asked carries
+// the reason; answered either way, auto mode again; only Claude, a reason, not manual already.
+func TestApprovalOneStep(t *testing.T) {
+	t.Parallel()
+	for _, allow := range []bool{true, false} {
+		r := newRig(t, nil)
+		id, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "hi", Mode: "auto"}, "网页")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.waitState(id, "its turn", func(s *api.SessionState) bool { return s.Status == api.StatusIdle && s.Last != nil })
+		st, err := r.m.AskApproval(bg, id, "  npx is needed\n to build ")
+		if err != nil || st.State != "manual" || st.Prev != "auto" {
+			t.Fatalf("asked: %+v %v", st, err)
+		}
+		s := r.waitState(id, "manual", func(s *api.SessionState) bool { return s.Mode == releaseMode })
+		if len(s.Asks) != 0 {
+			t.Fatalf("an ask for the switch: %+v", s.Asks)
+		}
+		if again, err := r.m.AskApproval(bg, id, "still npx"); err != nil || again.State != "manual" {
+			t.Fatalf("asked again before its step: %+v %v", again, err)
+		}
+		if _, _, err := r.m.SendWith(bg, id, "please ASK", "网页", true); err != nil {
+			t.Fatal(err)
+		}
+		s = r.waitState(id, "the step", func(s *api.SessionState) bool { return len(s.Asks) == 1 })
+		if a := s.Asks[0]; a.Kind != "permission" || a.Description != "still npx" {
+			t.Fatalf("the step: %+v", a)
+		}
+		if err := r.m.Answer(bg, id, api.Answer{RequestID: s.Asks[0].RequestID, Kind: "permission", Allow: allow}); err != nil {
+			t.Fatal(err)
+		}
+		r.waitState(id, "auto again", func(s *api.SessionState) bool { return s.Mode == "auto" && len(s.Asks) == 0 })
+		if _, err := os.Stat(filepath.Join(r.m.holdRoot(), id, fileRelease)); !os.IsNotExist(err) {
+			t.Errorf("allow %v: over, still on disk: %v", allow, err)
+		}
+	}
+	r := newRig(t, nil)
+	id, err := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "hi", Mode: "manual"}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "its turn", func(s *api.SessionState) bool { return s.Status == api.StatusIdle && s.Last != nil })
+	for _, reason := range []string{" ", "x"} {
+		if _, err := r.m.AskApproval(bg, id, reason); !errors.Is(err, ErrBadRequest) {
+			t.Errorf("%q in manual mode: %v", reason, err)
+		}
+	}
+	if cid, err := r.m.Create(bg, api.NewSession{Agent: api.AgentCodex, Cwd: r.cwd}, "网页"); err == nil {
+		if _, err := r.m.AskApproval(bg, cid, "x"); !errors.Is(err, ErrBadRequest) {
+			t.Errorf("codex: %v", err)
+		}
+	}
+}

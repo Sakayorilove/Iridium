@@ -33,7 +33,7 @@ func said(s *api.SessionState, text string) bool { return s.Last != nil && s.Las
 func TestQueue(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one WAIT"}, "网页")
+	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one HOLD"}, "网页")
 	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
 	a, queued, err := r.m.SendWith(bg, id, "two", "网页", false)
 	if err != nil || !queued {
@@ -54,7 +54,8 @@ func TestQueue(t *testing.T) {
 	if err := r.m.DeleteQueued(id, c); err != store.ErrNoInput {
 		t.Errorf("deleted twice: %v", err)
 	}
-	// Steered, "two" joins the WAIT turn; the edited "three" waits for its end.
+	// Steered, "two" joins the HOLD turn and ends it; the edited "three" waits for its end. HOLD,
+	// not WAIT: WAIT's half second ran out under load before "two" was steered.
 	if err := r.m.Steer(bg, id, a); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestQueue(t *testing.T) {
 	for _, b := range r.messages(id) {
 		texts = append(texts, b.Text)
 	}
-	if got := strings.Join(texts, "|"); got != "one WAIT|two|ok: one WAIT|ok: two|three, edited|ok: three, edited" {
+	if got := strings.Join(texts, "|"); got != "one HOLD|two|ok: one HOLD|ok: two|three, edited|ok: three, edited" {
 		t.Errorf("blocks: %s", got)
 	}
 	if strings.Contains(r.inLog(id), "gone") {
@@ -83,7 +84,7 @@ func TestQueue(t *testing.T) {
 	// "five" is the fifth message: the session's title goes after it (titleNow); the user's block
 	// is the words alone.
 	r.waitState(id, "the joined reply", func(s *api.SessionState) bool { return said(s, "ok: five") })
-	if !strings.Contains(r.inLog(id), `five\n\nSession title: \"one WAIT\"`) {
+	if !strings.Contains(r.inLog(id), `five\n\nSession title: \"one HOLD\"`) {
 		t.Errorf("no title after five: %s", r.inLog(id))
 	}
 	if b := r.messages(id); !slices.ContainsFunc(b, func(b api.Block) bool { return b.Text == "five" }) {
@@ -99,7 +100,7 @@ func TestQueue(t *testing.T) {
 func TestQueuePaused(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one WAIT"}, "网页")
+	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one HOLD"}, "网页")
 	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
 	r.m.SendWith(bg, id, "two", "网页", false)
 	if err := r.m.Interrupt(bg, id); err != nil {
@@ -159,12 +160,45 @@ func TestInterruptThenNextTurn(t *testing.T) {
 	}
 }
 
+// An interrupt whose answer does not come in time (its receipt held back with the agent's output,
+// as an executor before v0.2.90 held a line of over 1 MiB) is taken, not failed: the turn still
+// at work after interruptWait, its process is stopped, and the session is idle (WindowsSov8,
+// 2026-12-01: every press timed out, and nothing stopped it). Not parallel: it shortens
+// interruptWait.
+func TestInterruptUnanswered(t *testing.T) {
+	was := interruptWait
+	interruptWait = 200 * time.Millisecond
+	defer func() { interruptWait = was }()
+	var stopped atomic.Bool
+	r := newRig(t, func(_ *config.Config, o *Options) {
+		logf := o.Logf
+		o.Logf = func(f string, a ...any) {
+			if strings.Contains(fmt.Sprintf(f, a...), "still in its turn") {
+				stopped.Store(true)
+			}
+			logf(f, a...)
+		}
+	})
+	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one DEAF"}, "网页")
+	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
+	time.Sleep(100 * time.Millisecond) // its init, with the receipt, read
+	ctx, cancel := context.WithTimeout(bg, 300*time.Millisecond)
+	defer cancel()
+	if err := r.m.Interrupt(ctx, id); err != nil {
+		t.Fatalf("an interrupt not answered in time: %v", err)
+	}
+	r.waitState(id, "the turn ended by its process stopped", func(s *api.SessionState) bool { return s.Status != api.StatusRunning })
+	if !stopped.Load() {
+		t.Error("not stopped as an interrupted turn still at work")
+	}
+}
+
 // Idle with paused messages, the next message releases them first, in their order: nothing
 // continues a paused queue but going on (kumo, 2026-11-19).
 func TestPausedGoFirst(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one WAIT"}, "网页")
+	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one HOLD"}, "网页")
 	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
 	r.m.SendWith(bg, id, "two", "网页", false)
 	r.m.SendWith(bg, id, "three", "网页", false)
@@ -198,6 +232,30 @@ func TestPausedGoFirst(t *testing.T) {
 	if two, three, four := strings.Index(in, "two"), strings.Index(in, "three"), strings.Index(in, "four"); two < 0 || two > three || three > four {
 		t.Errorf("written to the agent out of order: %d %d %d", two, three, four)
 	}
+}
+
+// A release asked while the agent was idle (its Hello, a turn's end: run after the event, in a
+// goroutine) that comes once a turn has begun leaves the queue to that turn's end: under load the
+// Hello's came after the first turn had begun and put what was queued into it.
+func TestLateReleaseWaits(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	id, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd, Text: "one HOLD"}, "网页")
+	r.waitState(id, "the turn", func(s *api.SessionState) bool { return s.Status == api.StatusRunning })
+	if _, queued, err := r.m.SendWith(bg, id, "two", "网页", false); err != nil || !queued {
+		t.Fatalf("queued %v: %v", queued, err)
+	}
+	h, err := r.m.get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.release(bg, false) // as the Hello's, late
+	if s, _ := r.m.State(id); len(s.Queue) != 1 {
+		t.Fatalf("released into the running turn: %+v", s.Queue)
+	}
+	// Steered in, "three" ends the HOLD turn; "two" goes as the next.
+	r.m.SendWith(bg, id, "three", "网页", true)
+	r.waitState(id, "the queued one's turn", func(s *api.SessionState) bool { return said(s, "ok: two") && s.Status == api.StatusIdle })
 }
 
 func TestSettings(t *testing.T) {

@@ -4,6 +4,7 @@ package remote_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -380,4 +381,43 @@ func TestRelayLongLine(t *testing.T) {
 	if got := readOut(dir); got != long+"\nafter\n" {
 		t.Fatalf("the mirror: %d bytes, want %d", len(got), len(long)+7)
 	}
+}
+
+// An executor before v0.2.90 holds back a line longer than its window and all after it till the
+// process ends (QGI, 2026-12-01: a Claude's Read of a picture, its turn's end and replies held 77
+// minutes). The relay sees the executor ahead and the mirror still, and takes what follows that
+// line from past it: the line left out (a line says how much), the rest whole, later output too.
+func TestRelayHeldLine(t *testing.T) {
+	r := newRigWith(t, "go", func(h *remote.Hub) { h.HoldWait = 300 * time.Millisecond }, func(o *executor.Options) { o.HoldLongLines = true })
+	long := strings.Repeat("图a", 600_000) // 2.4 MB, the windows asked from inside it beginning inside a character
+	src := filepath.Join(r.state, "long.txt")
+	if err := os.WriteFile(src, []byte(`{"type":"user","big":"`+long+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(r.root, "uh")
+	script := `echo ready; while read l; do if [ "$l" = big ]; then cat ` + src + `; fi; echo "got $l"; done`
+	if err := hold.Prepare(dir, hold.Spec{Argv: []string{"/bin/sh", "-c", script}, Env: os.Environ(), Cwd: r.state}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.machine().Launcher().Start(context.Background(), platform.Unit{Name: "uh"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "ready", func() bool { return strings.Contains(readOut(dir), "ready\n") })
+	in := hold.NewInput(dir)
+	for _, l := range []string{"big", "done"} {
+		if err := in.WriteLine([]byte(l)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(200 * time.Millisecond) // the second's answer says the executor's out.log past the line
+	}
+	waitFor(t, "the lines after the one held", func() bool { return strings.HasSuffix(readOut(dir), "got done\n") })
+	want := "ready\n" + fmt.Sprintf(`{"type":"iridium_skipped","bytes":%d}`, len(long)+len(`{"type":"user","big":""}`)+1) + "\ngot big\ngot done\n"
+	if got := readOut(dir); got != want {
+		t.Fatalf("the mirror: %.300q, want %q", got, want)
+	}
+	// What comes later comes as ever, at its place.
+	if err := in.WriteLine([]byte("later")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "later", func() bool { return strings.HasSuffix(readOut(dir), "got done\ngot later\n") })
 }

@@ -44,7 +44,7 @@ describe("Jump external Desktop session search", () => {
     await act(async () =>
       root.render(
         <QueryClientProvider client={queryClient}>
-          <Jump close={close} tree={tree} open={null} />
+          <Jump close={close} tree={tree} open={null} chatCode={() => {}} />
         </QueryClientProvider>,
       ),
     );
@@ -64,7 +64,7 @@ describe("Jump external Desktop session search", () => {
 
     expect(searchSpy).toHaveBeenCalledWith("rewrite", 30, expect.anything());
     // Known session is deduplicated; only the unsynced external session shows in the unsynced section.
-    const extBtn = host.querySelector<HTMLButtonElement>("#jump-ext-s-ext");
+    const extBtn = host.querySelector<HTMLElement>("#jump-ext-s-ext");
     expect(extBtn).toBeTruthy();
     expect(host.querySelector("#jump-ext-s-known")).toBeNull();
     expect(extBtn!.textContent).toContain("Windows rewrite debug");

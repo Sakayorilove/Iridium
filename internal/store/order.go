@@ -113,7 +113,8 @@ func (s *Store) FolderPins() ([]string, error) {
 
 // SplitWorkspace marks workspace id split (flat: it holds only the sessions right in its folder)
 // and takes the sessions of ids out of it, to none, as discovery had them, so it groups them again
-// by their folders.
+// by their folders. Nothing splits a group now (按子文件夹拆开 went, kumo, 2026-12-01); those split
+// before stay so: this is for the tests of them.
 func (s *Store) SplitWorkspace(id int64, ids []string) error {
 	return s.Tx(func(tx *sql.Tx) error {
 		r, err := tx.Exec(`UPDATE workspaces SET flat = 1 WHERE id = ?`, id)

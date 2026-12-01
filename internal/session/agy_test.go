@@ -132,3 +132,26 @@ func TestAgyJoinedMidMessage(t *testing.T) {
 		t.Fatalf("notices %q", seq)
 	}
 }
+
+// A line of agy's output an older executor held back and the relay left out (remote.SkippedType)
+// is said in the record Iridium keeps where it would have been: the step's result missing with
+// nothing said otherwise. Its driver never sees the line.
+func TestAgySkippedLine(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, nil)
+	id, err := r.m.Create(context.Background(), api.NewSession{Agent: api.AgentAgy, Cwd: r.cwd, Text: "hello"}, "网页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(id, "the reply", func(s *api.SessionState) bool { return s.Status == api.StatusIdle && s.Last != nil && s.Last.Text == "ok" })
+	f, err := os.OpenFile(filepath.Join(r.cfg.StatePath(), "hold", id, hold.FileOutLog), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"type":"iridium_skipped","bytes":1243197}` + "\n")
+	f.Close()
+	waitFor(t, "the line said left out", func() bool {
+		b := r.messages(id)
+		return slices.ContainsFunc(b, func(b api.Block) bool { return b.Kind == api.BlockKindSystem && b.Event == api.SystemEventSkipped && b.Text == "1243197" })
+	})
+}

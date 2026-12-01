@@ -81,9 +81,31 @@ type Channel struct {
 	// Recalled: the numbers of messages it was given that were taken back since it was last
 	// given something here (docs/channels.md "撤回").
 	Recalled []int64
+	// Edited: the messages it was given whose sender changed their words since it was last
+	// given something here, as they read now (told as a message taken back is, kumo 2026-12-01).
+	Edited []Edited
 	// Session: the agent's own session, which the commands it is told name it by, and the
 	// channel's when ID is none (ir takes no "self", kumo 2026-11-27).
 	Session string
+}
+
+// EditedWords: how much of a changed message's words it is told, in characters; the rest it
+// reads with message.get.
+const EditedWords = 400
+
+// cutWords is s, at most max characters of it on one line, "…" where it was cut.
+func cutWords(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return s
+}
+
+// Edited is a message changed by its sender: its number and its words now.
+type Edited struct {
+	Seq  int64
+	Text string
 }
 
 // channel is the channel's id as ir takes it: its own session's for its own.
@@ -178,7 +200,7 @@ func staticPieces(c Channel) []piece {
 	default:
 		ps = append(ps, text(idChannelRuleGuestBare))
 	}
-	ps = append(ps, text(idChannelRuleWork), text(idChannelRuleMention))
+	ps = append(ps, text(idChannelRuleWork), text(idChannelRuleMention), text(idChannelRuleRefs))
 	if c.Pull {
 		ps = append(ps, text(idChannelRuleTight, "session", c.Session), text(idChannelPull, "channel", self), text(idChannelReact, "channel", self))
 	} else {
@@ -366,6 +388,9 @@ func contextPieces(c Channel) []piece {
 			seqs = append(seqs, "#"+n(r))
 		}
 		news = append(news, text(idChannelRecalled, "seqs", strings.Join(seqs, ", ")))
+	}
+	for _, e := range c.Edited {
+		news = append(news, text(idChannelEdited, "seq", n(e.Seq)), words(cutWords(e.Text, EditedWords)), text(idNL))
 	}
 	news = append(news, unseenPieces(c, self)...)
 	work := false

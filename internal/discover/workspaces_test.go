@@ -153,6 +153,15 @@ func TestGroupForAcrossMachines(t *testing.T) {
 	if got := x.GroupFor("/srv/other"); got == localGroup || got == 0 {
 		t.Errorf("here, elsewhere: %d", got)
 	}
+	// A new folder inside a group's makes no group of its own: the group holding it takes it
+	// (kumo, 2026-12-01: groups are one level, the folders in one drawn in it).
+	before, _ := st.Workspaces()
+	if got := x.GroupFor("/home/u/ir/new/deep"); got != localGroup {
+		t.Errorf("a new folder in a group's: %d, want %d", got, localGroup)
+	}
+	if after, _ := st.Workspaces(); len(after) != len(before) {
+		t.Errorf("a group made inside another's: %d groups, were %d", len(after), len(before))
+	}
 }
 
 // nestRig is an index of a store of its own, and a way to show it sessions at machine m (oldest
@@ -283,10 +292,11 @@ func TestNoNestKept(t *testing.T) {
 	}
 }
 
-// A group split at its folder keeps only the sessions right in it; those in its subfolders are
-// grouped again by their folders, a subfolder's in its parent's, and the split group swallows them
-// no more. One of this machine's you put in a group there stays where you put it; a session in
-// that group's folder goes in it, the deepest.
+// A group split at its folder (按子文件夹拆开, gone 2026-12-01; those split before are kept so)
+// keeps only the sessions right in it; those in its subfolders are grouped again by their
+// folders, a subfolder's in its parent's, and the split group swallows them no more. One of this
+// machine's you put in a group there stays where you put it; a session in that group's folder
+// goes in it, the deepest.
 func TestSplitAndFollow(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "iridium.db"))
 	if err != nil {
@@ -327,12 +337,15 @@ func TestSplitAndFollow(t *testing.T) {
 		t.Errorf("coord: %+v, want left in %d", a["coord"], otc)
 	}
 
-	if err := x.SplitWorkspace(code); err != nil {
+	// Split as it was (the store's flag, the sessions in its subfolders given back to discovery).
+	ws, _ := st.Workspaces()
+	x.rootsOf(ws)
+	if err := st.SplitWorkspace(code, []string{"bench", "hy4"}); err != nil {
 		t.Fatal(err)
 	}
 	x.classify()
 	a, _ = st.Assignments()
-	ws, _ := st.Workspaces()
+	ws, _ = st.Workspaces()
 	path := map[int64]string{}
 	for _, w := range ws {
 		path[w.ID] = w.Path

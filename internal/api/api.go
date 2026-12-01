@@ -380,6 +380,9 @@ const (
 	SystemEventInterrupted  SystemEvent = "interrupted" // you stopped the turn
 	SystemEventUnreadable   SystemEvent = "unreadable"  // a line that is not a JSON object
 	SystemEventIridium      SystemEvent = "iridium"     // Iridium's own line, such as a recovery prompt
+	// SystemEventSkipped: a line of the agent's output left out, too long for an executor before
+	// v0.2.90 (internal/remote relay.go unheld); Text its length in bytes.
+	SystemEventSkipped SystemEvent = "skipped"
 	// SystemEventTask: a background task told the session it ended (Claude's task-notification:
 	// a workflow, a background agent); Text is its summary, with how many agents and how long.
 	SystemEventTask SystemEvent = "task"
@@ -527,6 +530,19 @@ type ManualAsk struct {
 	Steps  int    `json:"steps,omitempty"`
 }
 
+// ApprovalAsk is POST internal/sessions/{id}/approval: Claude, a step its auto mode denied, is
+// put in manual mode for that step alone, Reason shown with it to the person asked.
+type ApprovalAsk struct {
+	Reason string `json:"reason"`
+}
+
+// ApprovalState answers it: State "manual" (the next step not allowed by a rule is asked of a
+// person; answered, or the turn over, the mode is Prev again).
+type ApprovalState struct {
+	State string `json:"state"`
+	Prev  string `json:"prev,omitempty"`
+}
+
 // ManualState is how a ManualAsk stands: pending (Until: when the wait ends, ms); approved (manual
 // mode till the turn ends, or Steps steps are answered); refused; expired (no answer in time, or the turn ended
 // first). The ask is an Ask of kind "manual", RequestID its id.
@@ -566,6 +582,11 @@ func (e Error) Text() string {
 	}
 	return e.Code
 }
+
+// MaxWatch is how many states one event stream carries at most: the page's own, the open
+// channel's agents' (their sessions and contexts; a channel's agents are not limited, this only
+// bounds a stream). Those past it are not carried.
+const MaxWatch = 512
 
 // StateEvent is the event stream's "state" event: a carried state, whole. Value is null for one
 // that does not exist (a session gone).

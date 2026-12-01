@@ -1,6 +1,9 @@
 package assemble
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // What Iridium gives agents, each as an Injection. An error is a fragment missing or its slots
 // not matching: a broken build, which the tests catch.
@@ -58,6 +61,18 @@ func TitleNowOf(title, ch string) (Injection, error) {
 		return build(KindMessage, text(idTitleNoneOf, "channel", ch))
 	}
 	return build(KindMessage, text(idTitleNowOf, "title", title, "channel", ch))
+}
+
+// SecretStored is the line put after the next message a session's agent is given, once, when a
+// person stored a credential from that session's composer (its draft then says {{NAME}} in the
+// value's place; kumo, 2026-12-01): its name, what shows of its value (glimpse: its first four
+// characters and last two, as the page shows it, never the value), its note if it has one, and
+// how to use it.
+func SecretStored(name, glimpse, note string) (Injection, error) {
+	if note = strings.Join(strings.Fields(note), " "); note != "" {
+		note = " — " + note // one line: the page takes it off the words by its line (transcript)
+	}
+	return build(KindMessage, text(idSecretStored, "name", name, "glimpse", glimpse, "note", note, "placeholder", "{{"+name+"}}"))
 }
 
 // Then is in with more after it, as one: in's kind.

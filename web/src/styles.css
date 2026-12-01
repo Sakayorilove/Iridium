@@ -620,6 +620,7 @@ body {
   border-collapse: collapse;
   font-size: 13px;
 }
+/* Its padding is in markdown.tsx cellMin too: a cell's least width. */
 .prose-ir :is(th, td) {
   padding: 5px 10px;
   text-align: left;

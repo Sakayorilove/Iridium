@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
+	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
@@ -179,6 +180,7 @@ func (s *Server) computers() map[string]*api.Computer {
 			}
 		}
 		m.SeenAt = r.At
+		m.Stale = staleExecutor(m.Program, version.Version)
 		off, _ := s.st.AgentsOff(r.Terminal)
 		for i := range m.Agents {
 			m.Agents[i].Off = slices.Contains(off, m.Agents[i].Agent)
@@ -203,6 +205,22 @@ func (s *Server) computers() map[string]*api.Computer {
 		out[r.Terminal] = &m
 	}
 	return out
+}
+
+// staleExecutor is the release of program (a hello's: "<name> <version>") when it is one of
+// Iridium's executors (iridium, ir-app, ir-computer) of an older release than host (this one's);
+// "" else.
+// One older than v0.2.90 holds back a line of over 1 MiB of an agent's output (relay.go unhold);
+// one older than v0.2.91 with no terminal never restarts into its update (QGI, 2026-12-01).
+func staleExecutor(program, host string) string {
+	name, v, ok := strings.Cut(program, " ")
+	if !ok || (name != "iridium" && name != "ir-app" && name != "ir-computer") {
+		return ""
+	}
+	if !version.IsRelease(host) || !version.IsRelease(v) || !update.Newer(host, v) {
+		return ""
+	}
+	return v
 }
 
 // pairedBefore: app a paired before app b (by the ID, paired alike).

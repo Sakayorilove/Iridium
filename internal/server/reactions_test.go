@@ -69,3 +69,58 @@ func TestReactionsAndRecall(t *testing.T) {
 		t.Errorf("told %d times that #%d is gone, want once", told, sr.Seq)
 	}
 }
+
+// A person changes their own message once it was said (message.update; kumo 2026-12-01: 编辑):
+// for everyone, marked edited; not another's; the agent given it before is told how it reads now
+// with what it is next given, once.
+func TestEditOwnMessage(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	// Two agents: what is said is given with the channel's context (as TestReactionsAndRecall).
+	var ms api.ChannelMembers
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude, Nick: "guest"}, &ms)
+	_, sr := l.send("web", ch, api.Send{Text: "meet at 3"})
+	l.waitSaid("web", ch, "@claude ", fmt.Sprintf("ok: #%d: meet at 3", sr.Seq))
+
+	id := fmt.Sprint(sr.Seq)
+	l.wantSat(200, "web", "message.update", map[string]any{"channel_id": ch, "message_id": id, "_data": map[string]any{"text": "meet at 4"}}, nil)
+	var m struct {
+		Content string `json:"content"`
+		Data    struct {
+			Edited int64 `json:"edited"`
+		} `json:"_data"`
+	}
+	l.wantSat(200, "web", "message.get", map[string]any{"channel_id": ch, "message_id": id}, &m)
+	if !strings.Contains(m.Content, "meet at 4") || m.Data.Edited == 0 {
+		t.Fatalf("not changed: %+v", m)
+	}
+	// Not another's: an agent's ir is no person, and the message is not its.
+	l.wantSat(422, "agent-in:"+ch, "message.update", map[string]any{"channel_id": ch, "message_id": id, "_data": map[string]any{"text": "meet at 5"}}, nil)
+
+	_, next := l.send("web", ch, api.Send{Text: "and now"})
+	l.waitSaid("web", ch, "@claude ", fmt.Sprintf("ok: #%d: and now", next.Seq))
+	told := 0
+	rows, err := l.s.st.Injections(ch, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range rows {
+		var rec assemble.Record
+		if json.Unmarshal([]byte(in.Record), &rec) != nil {
+			continue
+		}
+		for _, p := range rec.Parts {
+			if strings.HasSuffix(p.Source, "channel.context.edited") && p.Values["seq"] == id {
+				told++
+				if !strings.Contains(rec.Text, "#"+id+" now reads: meet at 4\n") {
+					t.Errorf("told without its words now: %s", rec.Text)
+				}
+			}
+		}
+	}
+	if told != 1 {
+		t.Errorf("told %d times that #%s changed, want once", told, id)
+	}
+}

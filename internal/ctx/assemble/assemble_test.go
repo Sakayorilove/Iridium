@@ -89,7 +89,7 @@ func TestSystemManual(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Contains(in.String(), "internal/sessions/s-1/manual"); got != c.told {
+		if got := strings.Contains(in.String(), "internal/sessions/s-1/approval"); got != c.told {
 			t.Errorf("%+v: told %v", c.w, got)
 		}
 	}
@@ -232,4 +232,20 @@ func TestTypicalGolden(t *testing.T) {
 		Agents: []ChannelAgent{{Nick: "Claude-1234", Agent: "claude", Model: "opus"}, {Nick: "Codex-5678", Agent: "codex", Model: "gpt-5", Effort: "low", Recv: "every message"}},
 		Plan:   p}, 3, "@Claude-1234 why does the build fail?", "in-3")
 	golden(t, "typical.channel", in, err)
+}
+
+// A credential stored from a session's composer: its name and glimpse, its note, how to use it;
+// one line after the message, never the value (it is not given).
+func TestSecretStored(t *testing.T) {
+	in, err := SecretStored("OPENAI_KEY", "sk-a…9f", "OpenAI, for the evals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\n\n[Iridium] Stored as a credential: OPENAI_KEY (sk-a…9f) — OpenAI, for the evals. Write {{OPENAI_KEY}} in its place in a command run with `ir run --secret OPENAI_KEY -- <cmd>`; its value is never shown to you."
+	if got := in.String(); got != want {
+		t.Fatalf("got %q", got)
+	}
+	if in, err = SecretStored("K", "…", ""); err != nil || !strings.Contains(in.String(), "K (…). Write {{K}}") {
+		t.Fatalf("no note: %q %v", in.String(), err)
+	}
 }

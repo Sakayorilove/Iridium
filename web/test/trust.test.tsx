@@ -223,14 +223,12 @@ describe("a basic login's page: what it may not do is not there", () => {
     expect(rows.some((r) => r.includes("Alpha"))).toBe(true);
     expect(el.querySelector('[data-flip^="w:"]')).toBeNull();
   });
-  test("basic: its channels flat whatever the groups' nesting (a group in another's folder too)", () => {
+  test("basic: its channels flat whatever the groups (a group in another's folder too)", () => {
     const list = [{ ...LIST[0]!, workspace: 1 }, { ...LIST[1]!, cwd: "/w/sub", workspace: 2 }];
     const ws = [{ id: 1, name: "proj", path: "/w" }, { id: 2, name: "sub", path: "/w/sub" }];
-    for (const view of ["nested", "flat"] as const) {
-      const tree = flatTree(buildTree(list, ws, "未归类", 0, undefined, undefined, view));
-      expect(tree.top.length).toBe(1);
-      expect(flat(tree).map((s) => s.id).sort()).toEqual(["c1", "c2"]);
-    }
+    const tree = flatTree(buildTree(list, ws, "未归类", 0));
+    expect(tree.top.length).toBe(1);
+    expect(flat(tree).map((s) => s.id).sort()).toEqual(["c1", "c2"]);
   });
   test("basic: 标为已读 on its channel's row where something is unread", () => {
     const w = watchUnread(() => ({ chat: "", visible: true, focused: true }));

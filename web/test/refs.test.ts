@@ -1,6 +1,7 @@
 // "#n" in a channel's words, a key to message n (lib.ts refSpans).
 import { describe, expect, test } from "vitest";
-import { linkNicks, nickParts, refSpans, seqOfURL } from "../src/chat/channel/lib";
+import { linkNicks, nickParts, prSpans, refSpans, seqOfURL } from "../src/chat/channel/lib";
+import { pullOfURL } from "../src/chat/pull";
 
 const seqs = (text: string, end = 500) => refSpans(text, end).map((s) => s.seq);
 
@@ -27,10 +28,9 @@ describe("refSpans", () => {
     expect(seqs("v1.#2 #1.5")).toEqual([]);
     expect(seqs("#0 #012")).toEqual([]);
   });
-  test("not a PR's or an issue's, nor those run on from it", () => {
-    expect(seqs("PR #75 和 pr #76、#77，然后 #78")).toEqual([78]);
-    expect(seqs("Issue #3 / issues #4 / pull #5 / PR#6")).toEqual([]);
-    expect(seqs("PR #76 已合，看 #77")).toEqual([77]);
+  test("a bare #n is a message's, after PR too; a PR's is owner/repo#n (kumo, 2026-12-01)", () => {
+    expect(seqs("PR #75 和 #76")).toEqual([75, 76]);
+    expect(seqs("kumoSleeping/Iridium#77 PR#6")).toEqual([]);
   });
   test("only those the channel has", () => {
     expect(seqs("#1 #500 #501", 500)).toEqual([1, 500]);
@@ -48,5 +48,14 @@ describe("in the words", () => {
     expect(md).toBe("[@a](ir:member/a) 见 [#3](ir:seq/3)，`#4`");
     expect(seqOfURL("ir:seq/3")).toBe(3);
     expect(seqOfURL("ir:seq/x")).toBeUndefined();
+  });
+  test("a pull request named owner/repo#n: a link to its address; not in code, an address or a word", () => {
+    expect(linkNicks("合了 kumoSleeping/Iridium#123，见 #3", [], 10)).toBe("合了 [kumoSleeping/Iridium#123](https://github.com/kumoSleeping/Iridium/pull/123)，见 [#3](ir:seq/3)");
+    expect(prSpans("`a/b#1` https://x.y/a/b#2 x.a/b#3 [a/b#4](u) a/b#5x")).toEqual([]);
+    expect(pullOfURL("https://github.com/kumoSleeping/Iridium/pull/123/files")).toEqual({ owner: "kumoSleeping", repo: "Iridium", n: 123 });
+    expect(pullOfURL("https://github.com/kumoSleeping/Iridium/issues/123")).toBeUndefined();
+    expect(pullOfURL("https://github.com/kumoSleeping/../pull/1")).toBeUndefined();
+    expect(pullOfURL("https://github.com/-x/y/pull/1")).toBeUndefined();
+    expect(prSpans("a/..#1 a/b.git#2")).toEqual([]);
   });
 });

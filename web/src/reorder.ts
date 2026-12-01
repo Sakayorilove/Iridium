@@ -9,6 +9,7 @@
 // (kumo, 2026-11-26: no 上移/下移 in a group's menu).
 import { useSyncExternalStore } from "react";
 import type { Session } from "./api/types.gen";
+import { SESSION_DROP } from "./chat/refs";
 import { NO_GUILDS, placesOf, useGuilds, type Places } from "./guilds";
 import { folderKey, type Folder } from "./tree";
 
@@ -195,7 +196,8 @@ export function touchDrag(d: Dragged, row: HTMLElement, from: { x: number; y: nu
     const how = t?.pick();
     setOver(t && how ? t.aim(how, el.getBoundingClientRect(), y) : null);
   };
-  const stop = list ? edgeScroll(list, () => ({ x, y }), hit) : () => {};
+  // Out of the list and over what is above it (the chat over the phone's sheet), it does not scroll.
+  const stop = list ? edgeScroll(list, () => (y < list.getBoundingClientRect().top - BAND ? null : { x, y }), hit) : () => {};
   const move = (e: PointerEvent) => {
     if (e.pointerId !== pointerId) return;
     x = e.clientX;
@@ -217,6 +219,9 @@ export function touchDrag(d: Dragged, row: HTMLElement, from: { x: number; y: nu
     const how = e.type === "pointerup" ? t?.pick() : null;
     endDrag();
     if (o && t && how) t.land(how, d, o.edge);
+    // A session let go elsewhere (onto the chat, kumo, 2026-12-01): told to what is under the
+    // finger, as a mouse's drop of it is (SESSION_DRAG), named in that chat's composer.
+    else if (d.kind === "s" && e.type === "pointerup") document.elementFromPoint(x, y)?.dispatchEvent(new CustomEvent(SESSION_DROP, { bubbles: true, cancelable: true, detail: d.id }));
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", end);

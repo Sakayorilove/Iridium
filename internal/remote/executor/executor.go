@@ -67,8 +67,12 @@ type Options struct {
 	// fs.write.part, as one from before it (tests).
 	NoRun       bool
 	NoWritePart bool
-	Env         []string // nil: os.Environ(); the hello gives it without secrets (helloEnv)
-	Program     string   // what the hello says it is; "": iridium-executor
+	// HoldLongLines: a line of its output longer than the push's window is held back till the
+	// process ends, as an executor before v0.2.90 did (tests: the Iridium takes the rest itself,
+	// relay.go unhold).
+	HoldLongLines bool
+	Env           []string // nil: os.Environ(); the hello gives it without secrets (helloEnv)
+	Program       string   // what the hello says it is; "": iridium-executor
 	// IR: an ir program (this binary) for the agents started with their session's own TOKEN: linked
 	// as <State>/bin/ir, first on their PATH (docs/exec.md "远端的 ir"). "": none.
 	IR string
@@ -766,7 +770,7 @@ func (h *holder) push(c *wire.Conn, n int) {
 			data = buf[:n]
 			if i := strings.LastIndexByte(string(data), '\n'); i >= 0 {
 				data = data[:i+1]
-			} else if n == len(buf) {
+			} else if n == len(buf) && !h.e.o.HoldLongLines {
 				// One line longer than the window (a picture in base64): pushed in pieces, each
 				// ending at a whole character (the data goes as a string). Held back, it was never
 				// pushed and the turn never ended here (otae-c, 2026-11-28).

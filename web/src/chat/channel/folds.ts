@@ -1,11 +1,13 @@
 // Folding rules for channel messages (kumo, 2026-11-15, 2026-11-21): long words between agents
 // fold (给人的话不折), and long words read before the latest ROUNDS rounds fold of themselves.
-// Pure for tests; foldstate.ts keeps what was decided.
+// Which may fold is decided here, pure for tests; whether they are long is by the lines they draw
+// (longwords.tsx); foldstate.ts keeps what was decided.
 import type { Msg } from "./lib";
 
-/** How long words are, in lines, and whether they fold: more than FOLD_AT lines; folded, the
- *  first FOLD_SHOW show. */
-export const FOLD_AT = 6;
+/** Words fold when they draw more than FOLD_AT lines (kumo, 2026-12-01: 6 lines of text folded
+ *  two sentences); folded, the first FOLD_SHOW show. linesOf: the lines of their text, taken for
+ *  the lines drawn where nothing is laid out. */
+export const FOLD_AT = 8;
 export const FOLD_SHOW = 3;
 export const linesOf = (text: string) => text.replace(/\s+$/, "").split("\n").length;
 
@@ -58,11 +60,8 @@ export function recentFrom(starts: readonly boolean[], rounds = ROUNDS): number 
   return 0;
 }
 
-/** Whether a message is long enough to fold of itself. */
-export const longWords = (text: string) => linesOf(text) > FOLD_AT;
-
-/** The numbers of msgs (the log in order) that fold of themselves, read up to read. The last
- *  answer kept: a page draws again many times a second while an agent writes. */
+/** The numbers of msgs (the log in order) that fold of themselves when long, read up to read.
+ *  The last answer kept: a page draws again many times a second while an agent writes. */
 let last: { msgs: readonly Msg[]; read: number; rounds: number; out: Set<number> } | undefined;
 export function oldRead(msgs: readonly Msg[], read: number, rounds = ROUNDS): Set<number> {
   if (last && last.msgs === msgs && last.read === read && last.rounds === rounds) return last.out;
@@ -76,7 +75,7 @@ function oldOf(msgs: readonly Msg[], read: number, rounds: number): Set<number> 
   const out = new Set<number>();
   for (let i = 0; i < from; i++) {
     const m = msgs[i]!;
-    if (m.n <= read && longWords(m.text)) out.add(m.n);
+    if (m.n <= read) out.add(m.n);
   }
   return out;
 }

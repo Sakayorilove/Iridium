@@ -51,3 +51,25 @@ type GitHubDeviceState struct {
 	State   string         `json:"state"`
 	Binding *GitHubBinding `json:"binding,omitempty"`
 }
+
+// GitHubPull is GET /v1/internal/github/pull/{owner}/{repo}/{number}: a pull request as the
+// caller's own bound account sees it (a PR named in a channel, its card on the page). State
+// "open", "draft", "merged" or "closed"; Created, Updated in ms; none bound: 204.
+type GitHubPull struct {
+	Owner     string `json:"owner"`
+	Repo      string `json:"repo"`
+	Number    int    `json:"number"`
+	Title     string `json:"title"`
+	State     string `json:"state"`
+	Author    string `json:"author,omitempty"`
+	Avatar    string `json:"avatar,omitempty"`
+	Head      string `json:"head,omitempty"`
+	Base      string `json:"base,omitempty"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Files     int    `json:"files"`
+	Comments  int    `json:"comments"`
+	Created   int64  `json:"created"`
+	Updated   int64  `json:"updated"`
+	URL       string `json:"url"`
+}

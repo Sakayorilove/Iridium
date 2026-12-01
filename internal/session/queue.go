@@ -181,6 +181,11 @@ func (h *Hosted) write(ctx context.Context, in store.Input, images []agent.Image
 	if err != nil {
 		return err
 	}
+	if hintsAfter(in.Text) {
+		if t, ok := h.m.TakeHints(h.id); ok {
+			line = line.Then(t)
+		}
+	}
 	if t, ok := h.titleNow(in.Text); ok {
 		line = line.Then(t)
 	}
@@ -252,6 +257,10 @@ func (h *Hosted) writeLine(ctx context.Context, in store.Input, line assemble.In
 	}
 	h.mu.Lock()
 	h.lastFrom, h.lastVia = in.Terminal, viaOf(in.Tag)
+	// Given is activity to the idle reaper (not to the list's time): an agent idle nearly its
+	// idle reap that was given a message was stopped before it began the turn, the message lost
+	// with it (TestIdleReap under load: reaped 200 ms after it started, the first words given).
+	h.lastActive = time.Now()
 	text := line.String()
 	h.compact = text == "/compact" || text == "/压缩" || strings.HasPrefix(text, "/compact ")
 	ready := h.ready
@@ -294,6 +303,13 @@ func (h *Hosted) release(ctx context.Context, all bool) {
 
 func (h *Hosted) releaseLocked(ctx context.Context, all bool) {
 	h.mu.Lock()
+	// The queue goes as a turn of its own: a release asked while the agent was idle (its Hello, a
+	// turn's end) that runs once a turn has begun meanwhile waits for that turn's end, else what
+	// waited would join it.
+	if !all && h.live && h.turn != agent.Idle {
+		h.mu.Unlock()
+		return
+	}
 	var due []api.Queued
 	for _, q := range h.queue {
 		if all || !q.Paused {

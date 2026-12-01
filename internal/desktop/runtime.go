@@ -58,7 +58,8 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 	j.Record.save(nil)
 	var seen time.Time
 	exeTime := modTime(self)
-	held := false // replaced by one macOS has not let open: said once
+	held := false    // replaced by one macOS has not let open: said once
+	waiting := false // replaced while processes run here: said once
 	for {
 		if p, err := configPath(); err == nil {
 			if t := modTime(p); !t.Equal(seen) || seen.IsZero() {
@@ -73,11 +74,18 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 				}
 			}
 		}
-		// Replaced by an update: the new one takes over (the joins start again under it). One
-		// macOS has not let open yet waits till the app is opened once: run now, it would only
-		// bring up Gatekeeper's warning and end, and launchd would run it again and again.
+		// Replaced by an update: the new one takes over (the joins start again under it), once
+		// the agents and command lines its joins started have ended (a restart ends them, a turn
+		// at work cut with them; 2026-12-01). One macOS has not let open yet waits till the app is
+		// opened once: run now, it would only bring up Gatekeeper's warning and end, and launchd
+		// would run it again and again.
 		if t := modTime(self); !t.Equal(exeTime) && time.Since(t) > 3*time.Second {
-			if unopened(self) {
+			if n := j.Busy(); n > 0 {
+				if !waiting {
+					logf("runtime: %s replaced: starting it again once its %d processes have ended", self, n)
+					waiting = true
+				}
+			} else if unopened(self) {
 				if !held {
 					logf("runtime: %s replaced by one macOS has not let open yet: this one goes on till the app is opened", self)
 					held = true
@@ -87,7 +95,7 @@ func Runtime(ctx context.Context, o RuntimeOptions) int {
 				srv.stop()
 				j.Stop()
 				reexec(self)
-				exeTime, held = t, false
+				exeTime, held, waiting = t, false, false
 			}
 		}
 		j.mu.Lock()

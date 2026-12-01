@@ -23,7 +23,7 @@ export type Src = { session: string; block?: string; from?: number; to?: number 
  *  msgWords). writing: an agent's, still being written (docs/next/ui.md: told as it begins and as
  *  it grows); work: what the agent did after it (<iridium:work>); a message of kind "work" is
  *  that alone, no words. did: what it did before it, as older messages say (<iridium:activity>). */
-export type Msg = { n: number; text: string; files: FileRef[]; time?: number; author: Author; kind?: string; did?: Did; work?: Work; writing?: boolean; event?: ChEvent; src?: Src; quote?: number; input?: string; ask?: Ask; card?: string; answer?: AskAnswer; asked?: Asked };
+export type Msg = { n: number; text: string; files: FileRef[]; time?: number; author: Author; kind?: string; did?: Did; work?: Work; writing?: boolean; event?: ChEvent; src?: Src; quote?: number; input?: string; ask?: Ask; card?: string; answer?: AskAnswer; asked?: Asked; edited?: number };
 
 /** What an agent did after a message of its turn (<iridium:work>, internal/satori/live.go
  *  workElement): steps, its calls so far; running, while it goes on; tool, the latest call's name;
@@ -214,7 +214,7 @@ export function msgOf(m: ChannelMessage): Msg | undefined {
   const q = /^<quote id="(\d+)"\s*\/>/.exec(m.content);
   const did = author.kind === "agent" ? didOf(m.content) : undefined;
   const work = author.kind === "agent" ? workIn(m.content) : undefined;
-  return { n, text: b.text ?? "", files: b.files ?? [], author, ...(q ? { quote: Number(q[1]) } : {}), ...(m.created_at ? { time: m.created_at } : {}), ...(m._data?.kind ? { kind: m._data.kind } : {}), ...(m._data?.input ? { input: m._data.input } : {}), ...(m._data?.ask ? { ask: m._data.ask as Ask } : {}), ...(m._data?.card ? { card: m._data.card } : {}), ...(m._data?.answer ? { answer: m._data.answer } : {}), ...(m._data?.asked ? { asked: m._data.asked } : {}), ...(did ? { did } : {}), ...(work ? { work } : {}), ...(m._data?.writing ? { writing: true } : {}), ...(m._data?.event && typeof m._data.event === "object" ? { event: m._data.event as ChEvent } : {}), ...(author.kind === "agent" && m._data?.session ? { src: { session: m._data.session, ...(m._data.block ? { block: m._data.block } : {}), ...(typeof m._data.from === "number" ? { from: m._data.from } : {}), ...(m._data.to ? { to: m._data.to } : {}) } } : {}) };
+  return { n, text: b.text ?? "", files: b.files ?? [], author, ...(q ? { quote: Number(q[1]) } : {}), ...(m.created_at ? { time: m.created_at } : {}), ...(m._data?.kind ? { kind: m._data.kind } : {}), ...(m._data?.input ? { input: m._data.input } : {}), ...(m._data?.ask ? { ask: m._data.ask as Ask } : {}), ...(m._data?.card ? { card: m._data.card } : {}), ...(m._data?.answer ? { answer: m._data.answer } : {}), ...(m._data?.asked ? { asked: m._data.asked } : {}), ...(did ? { did } : {}), ...(work ? { work } : {}), ...(m._data?.writing ? { writing: true } : {}), ...(m._data?.edited ? { edited: m._data.edited } : {}), ...(m._data?.event && typeof m._data.event === "object" ? { event: m._data.event as ChEvent } : {}), ...(author.kind === "agent" && m._data?.session ? { src: { session: m._data.session, ...(m._data.block ? { block: m._data.block } : {}), ...(typeof m._data.from === "number" ? { from: m._data.from } : {}), ...(m._data.to ? { to: m._data.to } : {}) } } : {}) };
 }
 
 const NICK_RUNE = /[\p{L}\p{N}_-]/u;
@@ -272,8 +272,9 @@ export function nickSpans(text: string, nicks: string[]): { from: number; to: nu
  *  it): "#n" standing by itself, 1 <= n <= end, no leading 0. Not in code (a fenced block, an
  *  inline span), an address (a token with "://" or "www."), a Markdown link's words, an HTML
  *  entity (&#123;), a colour or a unit (#333a, #12px: a letter or digit after it), a heading
- *  ("# 123": a space after #), nor after "PR", "Issue" or "pull" (#75 of a PR), with the ones
- *  run on from it ("PR #76、#77"). */
+ *  ("# 123": a space after #), nor a pull request's (owner/repo#123: a letter before it). A bare
+ *  "#n" is always a message's, after "PR" too (kumo, 2026-12-01: a PR is written owner/repo#123
+ *  or as its address, prSpans; the agents are told so). */
 export function refSpans(text: string, end: number): { from: number; to: number; seq: number }[] {
   if (!(end > 0) || !text.includes("#")) return [];
   const out: { from: number; to: number; seq: number }[] = [];
@@ -289,8 +290,7 @@ export function refSpans(text: string, end: number): { from: number; to: number;
     }
     if (fenced) continue;
     let code = false;
-    // The end of the last "#n" of a PR's run, or -1; where the last one taken ended.
-    let pr = -1;
+    // Where the last one taken ended.
     let last = -1;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
@@ -309,17 +309,40 @@ export function refSpans(text: string, end: number): { from: number; to: number;
       if (/:\/\/|^www\./i.test(token)) continue;
       const head = line.slice(0, i);
       if ((head.match(/\[/g)?.length ?? 0) > (head.match(/\]/g)?.length ?? 0)) continue;
-      const run = pr >= 0 && /^[\s、，,/&和与及]*$/u.test(line.slice(pr, i));
-      if (run || /\b(pr|prs|issue|issues|pull)\s*$/i.test(head)) {
-        pr = to;
-        continue;
-      }
-      pr = -1;
       const seq = Number(digits[0]);
       if (seq > end) continue;
       out.push({ from: start + i, to: start + to, seq });
       last = start + to;
       i = to - 1;
+    }
+  }
+  return out;
+}
+
+/** Where words name a GitHub pull request as owner/repo#123 (pull.tsx): not in code, an address
+ *  or a Markdown link's words, the name standing by itself. */
+export function prSpans(text: string): { from: number; to: number; owner: string; repo: string; n: number }[] {
+  if (!text.includes("#")) return [];
+  const out: { from: number; to: number; owner: string; repo: string; n: number }[] = [];
+  let fenced = false;
+  let at = 0;
+  for (const line of text.split("\n")) {
+    const start = at;
+    at += line.length + 1;
+    const t = line.trim();
+    if (t.startsWith("```") || t.startsWith("~~~")) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    for (const m of line.matchAll(/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100})#([1-9]\d*)(?![\p{L}\p{N}_])/gu)) {
+      const i = m.index!;
+      if (m[2] === "." || m[2] === ".." || /\.git$/i.test(m[2]!)) continue;
+      const head = line.slice(0, i);
+      if (i > 0 && /[\p{L}\p{N}_./:@#-]/u.test(line[i - 1]!)) continue;
+      if ((head.match(/`/g)?.length ?? 0) % 2) continue;
+      if ((head.match(/\[/g)?.length ?? 0) > (head.match(/\]/g)?.length ?? 0)) continue;
+      out.push({ from: start + i, to: start + i + m[0].length, owner: m[1]!, repo: m[2]!, n: Number(m[3]) });
     }
   }
   return out;
@@ -362,10 +385,13 @@ export const nickOfURL = (url: unknown) => {
 export function linkNicks(text: string, nicks: string[], end = 0): string {
   let out = "";
   let at = 0;
-  const spans = [...nickSpans(text, nicks), ...refSpans(text, end)].sort((a, b) => a.from - b.from);
+  const spans = [...nickSpans(text, nicks), ...refSpans(text, end), ...prSpans(text)].sort((a, b) => a.from - b.from);
   for (const s of spans) {
     if (s.from < at) continue;
-    out += "nick" in s ? `${text.slice(at, s.from)}[@${s.nick}](${nickURL(s.nick)})` : `${text.slice(at, s.from)}[#${s.seq}](${seqURL(s.seq)})`;
+    const words = text.slice(s.from, s.to);
+    out +=
+      text.slice(at, s.from) +
+      ("nick" in s ? `[@${s.nick}](${nickURL(s.nick)})` : "seq" in s ? `[#${s.seq}](${seqURL(s.seq)})` : `[${words}](https://github.com/${s.owner}/${s.repo}/pull/${s.n})`);
     at = s.to;
   }
   return out + text.slice(at);

@@ -422,9 +422,8 @@ func TestBasicSecrets(t *testing.T) {
 }
 
 // A basic login's unread and marks are of the channels it enters now (one it read or was named
-// in before it lost it is not told); 全部已读 moves its place in those alone; its page settings
-// are its own.
-func TestBasicUnreadAndPrefs(t *testing.T) {
+// in before it lost it is not told); 全部已读 moves its place in those alone.
+func TestBasicUnread(t *testing.T) {
 	t.Parallel()
 	w := newTrustWorld(t)
 	s := w.l.s
@@ -465,18 +464,6 @@ func TestBasicUnreadAndPrefs(t *testing.T) {
 	}
 	if u := s.unreadOf(personOf(w.basicCaller())); len(u) != 1 || u[w.a].Read != u[w.a].End {
 		t.Fatalf("its unread after: %+v", u)
-	}
-	// Its settings: its own.
-	if code, _ := w.do('B', "PATCH", "/v1/internal/prefs", []byte(`{"sidebar":"flat"}`), ""); code != 200 {
-		t.Fatalf("its settings: %d", code)
-	}
-	var mine, kumo api.Prefs
-	_, raw := w.do('B', "GET", "/v1/internal/prefs", nil, "")
-	json.Unmarshal([]byte(raw), &mine)
-	_, raw = w.do('T', "GET", "/v1/internal/prefs", nil, "")
-	json.Unmarshal([]byte(raw), &kumo)
-	if mine.Sidebar != api.SidebarFlat || kumo.Sidebar != api.SidebarNested {
-		t.Fatalf("its %+v, the trusted one's %+v", mine, kumo)
 	}
 }
 
@@ -576,7 +563,7 @@ func TestBasicStream(t *testing.T) {
 	w := newTrustWorld(t)
 	s := w.l.s
 	c := w.basicCaller()
-	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "unread", "prefs", "public", "session:nosuch"}
+	keys := []string{"list", "session:" + w.a, "session:" + w.b, "session:" + w.helperA, "context:" + w.helperA, "reads:" + w.b, "viewers:" + w.b, "needs", "faces", "ats", "unread", "public", "session:nosuch"}
 	// Its place in A and in B (as before it lost B), and the trusted one's in B.
 	for _, ch := range []string{w.a, w.b} {
 		if code := w.sat('H', "message.create", map[string]any{"channel_id": ch, "content": "one"}, nil); code != 200 {
@@ -639,9 +626,6 @@ func TestBasicStream(t *testing.T) {
 	var u api.ChannelUnreads
 	if json.Unmarshal([]byte(got["unread"]), &u); len(u) != 1 || u[w.a].End == 0 {
 		t.Errorf("unread, A's alone: %s", got["unread"])
-	}
-	if got["prefs"] == "" || strings.HasPrefix(got["prefs"], "ignored") {
-		t.Errorf("prefs: %q", got["prefs"])
 	}
 	if got["public"] != "ignored:forbidden" {
 		t.Errorf("public, a trusted person's: %q", got["public"])

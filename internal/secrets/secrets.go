@@ -28,6 +28,16 @@ func ValidName(name string) bool { return nameRE.MatchString(name) }
 // Placeholder is what a value of name is replaced with.
 func Placeholder(name string) string { return "[secret:" + name + "]" }
 
+// Glimpse is what shows of value v: its first four characters and its last two, "…" between;
+// "…" alone for one of ten or fewer (web/src/chat/savesecret.tsx glimpse, the same).
+func Glimpse(v string) string {
+	r := []rune(v)
+	if len(r) <= 10 {
+		return "…"
+	}
+	return string(r[:4]) + "…" + string(r[len(r)-2:])
+}
+
 // MinShown is the shortest value the daemon masks in transcripts: shorter ones would hit too much
 // that is not them.
 const MinShown = 6

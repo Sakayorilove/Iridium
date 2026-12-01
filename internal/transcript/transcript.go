@@ -51,8 +51,16 @@ func fromSource(b *api.Block, text, sender, tag string) {
 // prompts title.now, title.none): the session's title, for the agent, not part of the words.
 var titleNow = regexp.MustCompile(`\n\n(?:Session|Channel \S+) title: (?:"[^\n]*"|none yet)$`)
 
-// withoutTitleNow is a message Iridium wrote without the title line after it.
-func withoutTitleNow(text string) string { return titleNow.ReplaceAllString(text, "") }
+// secretStored is the line Iridium puts after a message once a credential was stored from its
+// session's composer (assemble.SecretStored, prompts secret.stored): for the agent, not part of
+// the words (the person's bubble shows what they wrote).
+var secretStored = regexp.MustCompile(`\n\n\[Iridium\] Stored as a credential: [^\n]*`)
+
+// withoutTitleNow is a message Iridium wrote without the lines of its own after it: the title's,
+// a credential's.
+func withoutTitleNow(text string) string {
+	return titleNow.ReplaceAllString(secretStored.ReplaceAllString(text, ""), "")
+}
 
 // Format gives the blocks of one line of an agent's transcript: max is the characters to cut
 // texts to (-1: none); sources names the user messages Iridium wrote (may be nil).

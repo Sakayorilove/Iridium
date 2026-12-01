@@ -8,7 +8,7 @@ type Workspace struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 	// Only: it holds only the sessions right in its folder (/, a home, a drive's root at another
-	// machine, one split), none in a folder under it.
+	// machine, one split before splitting went, 2026-12-01: kept so), none in a folder under it.
 	Only bool `json:"only,omitempty"`
 }
 
@@ -41,12 +41,10 @@ type FolderPatch struct {
 }
 
 // GuildPatch changes a folder group (PATCH /v1/internal/guilds/{id}); a field left out stays.
-// Position: its place among the groups, 0 first (as the carried "guilds" lists them). Split takes
-// it apart at its folder: its subfolders groups of their own.
+// Position: its place among the groups, 0 first (as the carried "guilds" lists them).
 type GuildPatch struct {
 	Name     *string `json:"name,omitempty"`
 	Position *int    `json:"position,omitempty"`
-	Split    bool    `json:"split,omitempty"`
 }
 
 // SessionPatch changes what lies over a session; a field left out stays. Name "" takes the name

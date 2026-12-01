@@ -487,11 +487,16 @@ export const SystemEventInterrupted = "interrupted"; // you stopped the turn
 export const SystemEventUnreadable = "unreadable"; // a line that is not a JSON object
 export const SystemEventIridium = "iridium"; // Iridium's own line, such as a recovery prompt
 /**
+ * SystemEventSkipped: a line of the agent's output left out, too long for an executor before
+ * v0.2.90 (internal/remote relay.go unheld); Text its length in bytes.
+ */
+export const SystemEventSkipped = "skipped";
+/**
  * SystemEventTask: a background task told the session it ended (Claude's task-notification:
  * a workflow, a background agent); Text is its summary, with how many agents and how long.
  */
 export const SystemEventTask = "task";
-export type SystemEvent = typeof SystemEventCompact | typeof SystemEventAPIError | typeof SystemEventLocalCommand | typeof SystemEventInterrupted | typeof SystemEventUnreadable | typeof SystemEventIridium | typeof SystemEventTask;
+export type SystemEvent = typeof SystemEventCompact | typeof SystemEventAPIError | typeof SystemEventLocalCommand | typeof SystemEventInterrupted | typeof SystemEventUnreadable | typeof SystemEventIridium | typeof SystemEventSkipped | typeof SystemEventTask;
 /**
  * SessionWorkflow is the workflow run a subagent works in.
  */
@@ -660,6 +665,21 @@ export interface ManualAsk {
   steps?: number /* int */;
 }
 /**
+ * ApprovalAsk is POST internal/sessions/{id}/approval: Claude, a step its auto mode denied, is
+ * put in manual mode for that step alone, Reason shown with it to the person asked.
+ */
+export interface ApprovalAsk {
+  reason: string;
+}
+/**
+ * ApprovalState answers it: State "manual" (the next step not allowed by a rule is asked of a
+ * person; answered, or the turn over, the mode is Prev again).
+ */
+export interface ApprovalState {
+  state: string;
+  prev?: string;
+}
+/**
  * ManualState is how a ManualAsk stands: pending (Until: when the wait ends, ms); approved (manual
  * mode till the turn ends, or Steps steps are answered); refused; expired (no answer in time, or the turn ended
  * first). The ask is an Ask of kind "manual", RequestID its id.
@@ -696,6 +716,12 @@ export interface Error {
   message: string;
   nameError?: string;
 }
+/**
+ * MaxWatch is how many states one event stream carries at most: the page's own, the open
+ * channel's agents' (their sessions and contexts; a channel's agents are not limited, this only
+ * bounds a stream). Those past it are not carried.
+ */
+export const MaxWatch = 512;
 /**
  * StateEvent is the event stream's "state" event: a carried state, whole. Value is null for one
  * that does not exist (a session gone).
@@ -737,6 +763,41 @@ export interface DraftEvent {
 export interface DraftTool {
   id: string;
   name: string;
+}
+
+//////////
+// source: approvals.go
+
+/**
+ * Approval is one thing waiting on a person's yes or no (GET /v1/internal/approvals; kumo,
+ * 2026-12-01): what the desktop app pops up, one at a time, in the corner where the system's
+ * notifications are, and a page lists. Kind says what it is and how it is answered:
+ *   - "step": a session's agent asks to run a step (Ask, kind permission: in manual mode, or the
+ *     one step of POST internal/sessions/<id>/approval, its reason in Ask.Description), or to be
+ *     put in manual mode (Ask kind manual, the route kept one version). Answered as the session's
+ *     ask is, by its card (POST internal/button {id: Ask.Card.id, option}).
+ * Later kinds (an agent asking to use another person's computer, or credential) are what a
+ * person is asked in GET internal/needs; they come in here as kinds of their own with Need set,
+ * answered as a need is (POST internal/needs/{id}). ID is the kind's own: "step:<session>:<ask>".
+ */
+export interface Approval {
+  id: string;
+  kind: string;
+  session?: string;
+  /**
+   * Name, Agent, Cwd: the session's, as its row and its card show them.
+   */
+  name?: string;
+  agent?: Agent;
+  cwd?: string;
+  ask?: Ask;
+  need?: Need;
+}
+/**
+ * Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first.
+ */
+export interface Approvals {
+  pending: Approval[];
 }
 
 //////////
@@ -863,6 +924,11 @@ export interface Computer {
    * Program: what connects it, as its hello says (ir join and its version).
    */
   program?: string;
+  /**
+   * Stale: its executor's release (Program's) when older than this Iridium's, which it follows
+   * as what runs there ends; "" not older, or not one of Iridium's (the dsh plugin).
+   */
+  stale?: string;
   /**
    * Under: the same computer as app Under's, the first paired there (HostID for one on the host):
    * listed next to it; "" the first or only one. By the machine its hello said.
@@ -1917,7 +1983,7 @@ export interface Workspace {
   path: string;
   /**
    * Only: it holds only the sessions right in its folder (/, a home, a drive's root at another
-   * machine, one split), none in a folder under it.
+   * machine, one split before splitting went, 2026-12-01: kept so), none in a folder under it.
    */
   only?: boolean;
 }
@@ -1954,13 +2020,11 @@ export interface FolderPatch {
 }
 /**
  * GuildPatch changes a folder group (PATCH /v1/internal/guilds/{id}); a field left out stays.
- * Position: its place among the groups, 0 first (as the carried "guilds" lists them). Split takes
- * it apart at its folder: its subfolders groups of their own.
+ * Position: its place among the groups, 0 first (as the carried "guilds" lists them).
  */
 export interface GuildPatch {
   name?: string;
   position?: number /* int */;
-  split?: boolean;
 }
 /**
  * SessionPatch changes what lies over a session; a field left out stays. Name "" takes the name
@@ -2218,6 +2282,29 @@ export interface GitHubDeviceState {
   state: string;
   binding?: GitHubBinding;
 }
+/**
+ * GitHubPull is GET /v1/internal/github/pull/{owner}/{repo}/{number}: a pull request as the
+ * caller's own bound account sees it (a PR named in a channel, its card on the page). State
+ * "open", "draft", "merged" or "closed"; Created, Updated in ms; none bound: 204.
+ */
+export interface GitHubPull {
+  owner: string;
+  repo: string;
+  number: number /* int */;
+  title: string;
+  state: string;
+  author?: string;
+  avatar?: string;
+  head?: string;
+  base?: string;
+  additions: number /* int */;
+  deletions: number /* int */;
+  files: number /* int */;
+  comments: number /* int */;
+  created: number /* int64 */;
+  updated: number /* int64 */;
+  url: string;
+}
 
 //////////
 // source: profile.go
@@ -2440,29 +2527,6 @@ export interface RolePatch {
   sort?: number /* float64 */;
   session?: string;
 }
-/**
- * Prefs are the caller's own settings for the page (GET/PATCH internal/prefs), kept by its login
- * so they follow it to every device. An agent and an app with no login have none: the defaults.
- */
-export interface Prefs {
-  /**
-   * Sidebar: how the sidebar draws the groups and their folders (kumo, 2026-11-30).
-   */
-  sidebar: SidebarView;
-}
-/**
- * SidebarView is how the sidebar draws the groups and their folders: by their folders, one in
- * another (nested, the default), or one level of each (flat: a/b one row, every group at the top).
- */
-export type SidebarView = string;
-export const SidebarNested: SidebarView = "nested";
-export const SidebarFlat: SidebarView = "flat";
-/**
- * PrefsPatch changes the caller's settings for the page.
- */
-export interface PrefsPatch {
-  sidebar?: SidebarView;
-}
 
 //////////
 // source: scripts.go
@@ -2623,6 +2687,11 @@ export interface Secrets {
  */
 export interface SetSecret {
   value?: string;
+  /**
+   * Session: stored from that session's composer (its 存): its agents are told, after the next
+   * message they are given, the name, what shows of the value and how to use it, never the value.
+   */
+  session?: string;
   note?: string;
   scope?: SecretScope;
   workspaces?: number /* int64 */[];

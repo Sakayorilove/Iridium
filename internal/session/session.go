@@ -91,6 +91,7 @@ var (
 type Manager struct {
 	o      Options
 	att    attachments // what is attached to sessions' pages (attach.go)
+	hints  hints       // Iridium's lines waiting for an agent's next message (hints.go)
 	shell  shells      // command lines run at sessions' machines (shell.go)
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -518,7 +519,11 @@ func (m *Manager) Interrupt(ctx context.Context, id string) error {
 		return ErrNotLive
 	}
 	h.pause()
-	if err := h.drv.Interrupt(ctx); err != nil {
+	// The turn as it was asked to stop, before the agent had a chance to answer.
+	h.mu.Lock()
+	proc, ends := h.proc, h.turnEnds
+	h.mu.Unlock()
+	if err := h.drv.Interrupt(ctx); err != nil && ctx.Err() == nil {
 		return err
 	}
 	// An interrupt its agent does not answer (the turn over there already, its end never told
@@ -526,9 +531,10 @@ func (m *Manager) Interrupt(ctx context.Context, id string) error {
 	// instead, after a while. The session stays; the next message starts it again. A turn that
 	// ended meanwhile answered it: one at work now is the next (a message that waited, run at
 	// once), not this one stuck (kumo, 2026-11-22: stopped so in the middle of its next turn).
-	h.mu.Lock()
-	proc, ends := h.proc, h.turnEnds
-	h.mu.Unlock()
+	// One whose answer did not come in time is such an interrupt too, not a failed one: written,
+	// its receipt held back with the agent's output (an executor before v0.2.90 kept a line of
+	// over 1 MiB, a picture read, till the process ended), every press of the stop key timed out
+	// and nothing stopped it (WindowsSov8, 2026-12-01, a Claude at another computer).
 	wait := interruptWait
 	go func() {
 		select {
@@ -776,28 +782,33 @@ func (m *Manager) reap() {
 			return
 		case <-t.C:
 		}
-		m.mu.Lock()
-		hosted := make([]*Hosted, 0, len(m.hosted))
-		for _, h := range m.hosted {
-			hosted = append(hosted, h)
+		m.reapOnce()
+	}
+}
+
+// reapOnce is one look of reap at every hosted session.
+func (m *Manager) reapOnce() {
+	m.mu.Lock()
+	hosted := make([]*Hosted, 0, len(m.hosted))
+	for _, h := range m.hosted {
+		hosted = append(hosted, h)
+	}
+	m.mu.Unlock()
+	for _, h := range hosted {
+		after := m.tuned().IdleReap
+		if st, err := m.o.Store.Settings(h.id); err == nil && st.IdleReap != nil {
+			after = *st.IdleReap
 		}
-		m.mu.Unlock()
-		for _, h := range hosted {
-			after := m.tuned().IdleReap
-			if st, err := m.o.Store.Settings(h.id); err == nil && st.IdleReap != nil {
-				after = *st.IdleReap
-			}
-			// One asked to stop already (here, or by a person) is not asked again each time: it is
-			// pressed (killed, then taken as ended), each said once.
-			if h.stopPending() {
-				h.pressStop(m.ctx)
-				continue
-			}
-			if idle, since := h.idleSince(); after > 0 && idle && time.Since(since) > after {
-				m.o.Logf("session %s: idle since %s, stopping its agent", h.id, since.Format(time.TimeOnly))
-				if err := h.stop(m.ctx); err != nil {
-					m.o.Logf("session %s: %v", h.id, err)
-				}
+		// One asked to stop already (here, or by a person) is not asked again each time: it is
+		// pressed (killed, then taken as ended), each said once.
+		if h.stopPending() {
+			h.pressStop(m.ctx)
+			continue
+		}
+		if idle, since := h.idleSince(); after > 0 && idle && time.Since(since) > after {
+			m.o.Logf("session %s: idle since %s, stopping its agent", h.id, since.Format(time.TimeOnly))
+			if err := h.stop(m.ctx); err != nil {
+				m.o.Logf("session %s: %v", h.id, err)
 			}
 		}
 	}

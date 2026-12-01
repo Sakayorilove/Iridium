@@ -27,12 +27,13 @@ export const Nicks = createContext<Named | null>(null);
 export type Seqs = { end: number; jump: (n: number) => void };
 export const SeqRefs = createContext<Seqs | null>(null);
 
-/** A message's number named in the words: pressed, the message itself, shown softly a moment. */
+/** A message's number named in the words: pressed, the message itself, shown softly a moment.
+ *  Not underlined: a pull request's name is (pull.tsx; kumo, 2026-12-01, the two told apart). */
 export function SeqLink({ n }: { n: number }) {
   const seqs = useContext(SeqRefs);
   if (!seqs) return <>#{n}</>;
   return (
-    <button type="button" onClick={() => seqs.jump(n)} className="rounded-sm text-ink-2 tabular-nums underline decoration-ink-4 underline-offset-2 hover:text-ink hover:decoration-ink-2">
+    <button type="button" onClick={() => seqs.jump(n)} className="rounded-sm font-medium text-ink-2 tabular-nums hover:text-ink">
       #{n}
     </button>
   );

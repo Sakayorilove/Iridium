@@ -118,6 +118,10 @@ type Hosted struct {
 	// a showing asked before that (shownLater) is not done after it.
 	shownMu sync.Mutex
 	hidSeq  atomic.Int64
+	// hidProc: the process archiving stopped (0: none): its turns, as it ends, are not activity
+	// that brings it back; the turn it ran when archived may be told only after (its output read
+	// behind its transcript).
+	hidProc atomic.Int64
 	// fed: where in out.log the line the driver is fed ends, for the record Iridium keeps itself
 	// (agents.Info.OwnRecord); recorded: where its last line's output ended when this daemon
 	// first wrote to it (-1: none yet; unknown until then): nothing up to there is written again.
@@ -542,6 +546,11 @@ func (h *Hosted) loop(proc int, outStart, replay int64) {
 				h.logf("skipping a line of %d bytes at %d", l.Len, l.Off)
 				continue
 			}
+			if n, ok := skippedLine(l.Data); ok {
+				h.fed.Store(l.Off + l.Len)
+				h.skipped(n, l.Off < replay)
+				continue
+			}
 			h.replaying.Store(l.Off < replay)
 			h.fed.Store(l.Off + l.Len)
 			h.drv.Feed(l.Data, l.Off < replay)
@@ -905,7 +914,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.turnAt = time.Now()
 			h.turnDenied, h.turnFailed = 0, ""
 		}
-		if !replay {
+		if hid := h.hidProc.Load(); !replay && (hid == 0 || hid != int64(proc)) {
 			h.shownLater() // activity: out of the archive
 		}
 		h.takenLocked(note) // given as the turn before went idle: this turn's
@@ -991,6 +1000,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 			break
 		}
 		if !slices.ContainsFunc(h.asks, func(a api.Ask) bool { return a.RequestID == e.Ask.RequestID }) {
+			h.reasonLocked(&e.Ask)
 			h.asks = append(h.asks, e.Ask)
 		}
 		list = true
@@ -1004,7 +1014,14 @@ func (h *Hosted) onEvent(e agent.Event) {
 		list = true
 	case agent.PendingAsks:
 		// The agent's own; one for manual mode is Iridium's, kept.
-		h.asks = append(slices.Clone(e.Asks), slices.DeleteFunc(slices.Clone(h.asks), func(a api.Ask) bool { return a.Kind != AskManual })...)
+		// What was shown with one already here (an approval's reason) stays with it.
+		pend := slices.Clone(e.Asks)
+		for i := range pend {
+			if j := slices.IndexFunc(h.asks, func(a api.Ask) bool { return a.RequestID == pend[i].RequestID }); j >= 0 && pend[i].Description == "" {
+				pend[i].Description = h.asks[j].Description
+			}
+		}
+		h.asks = append(pend, slices.DeleteFunc(slices.Clone(h.asks), func(a api.Ask) bool { return a.Kind != AskManual })...)
 		list = true
 		later(h.allowMatching)
 	case agent.Tasks:
@@ -1197,6 +1214,13 @@ func (h *Hosted) readTranscript() {
 		last, _ := f.LastSaid()
 		h.mu.Lock()
 		h.said = cached{size: size, title: title, last: last}
+		// Listed by when it last did something: what its record last said is that, though no turn
+		// was seen since this daemon began (it starts at the session's making, and taking it up
+		// or replaying its output is not activity): a session not spoken to since a restart read
+		// "21天" and sorted by its making (kumo, 2026-12-01).
+		if last != nil && last.At > h.shownAt.UnixMilli() {
+			h.shownAt = time.UnixMilli(last.At)
+		}
 		h.mu.Unlock()
 	}
 	h.publish()
@@ -1443,7 +1467,8 @@ func (h *Hosted) readApplied(proc int) {
 		return
 	}
 	h.mu.Lock()
-	if h.proc != proc {
+	// Its process ended meanwhile (ended cleared what it applied): its answer went with it.
+	if h.proc != proc || !h.live {
 		h.mu.Unlock()
 		return
 	}
