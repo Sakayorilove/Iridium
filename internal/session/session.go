@@ -111,6 +111,12 @@ type Manager struct {
 	listRunning bool
 	listAgain   bool
 
+	probeMu sync.Mutex
+	probes  map[string]*modelProbe // ProbeModels', by agent and machine
+	probing map[string]bool        // the probes' units running now
+	// probeNow: the probes' clock (tests); nil: time.Now.
+	probeNow func() time.Time
+
 	tune     atomic.Pointer[Tunables] // tune.go
 	annotate atomic.Pointer[Annotate] // carry.go
 	inChan   atomic.Pointer[func(string) bool]
@@ -181,6 +187,7 @@ func (m *Manager) Start() error {
 	}
 	m.loadQuota()
 	m.sweepShellDirs()
+	m.leftProbes("")
 	vis := m.visibility()
 	metas, _ := filepath.Glob(filepath.Join(m.holdRoot(), "*", fileMeta))
 	for _, p := range metas {

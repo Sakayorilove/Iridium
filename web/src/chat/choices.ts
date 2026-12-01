@@ -3,7 +3,7 @@
 // a session whose agent has not said its models yet (meters.tsx ModelKey). They pop at once
 // (kumo, 2026-11-15: not looked up as the menu opens): kept in this browser for the next visit,
 // and the server answers with what it kept.
-import { type QueryClient } from "@tanstack/react-query";
+import { type Query, type QueryClient } from "@tanstack/react-query";
 import { useQuery } from "../api/query";
 import type { ReactElement } from "react";
 import { api } from "../api/client";
@@ -27,10 +27,13 @@ export function pickedEffort(asked: AgentChoices | undefined, model: string): st
 }
 
 /** level picked for agent's model (a session's, one added with it): its kind's choices say it at
- *  once; the server keeps it as the session runs it. */
-export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string) {
+ *  once; the server keeps it as the session runs it, each computer's apart (#102). at: where it
+ *  runs: the choices asked there (by its machine; "" this one), and its channel's; none: every
+ *  place's. */
+export function notePicked(qc: QueryClient, agent: Agent, model: string, level: string, at?: At) {
   if (!level) return;
-  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent] }, (old) => {
+  const there = (key: readonly unknown[]) => !at || key[3] === (at.machine ?? "") || (!!at.channel && key[2] === at.channel);
+  qc.setQueriesData<AgentChoices>({ queryKey: ["agent-choices", agent], predicate: (q) => there(q.queryKey) }, (old) => {
     const m = old && entryOf(old, model);
     return old && m && old.picked?.[m.value] !== level ? { ...old, picked: { ...old.picked, [m.value]: level } } : old;
   });
@@ -57,11 +60,12 @@ function stored(agent: Agent, at: At): AgentChoices | undefined {
   }
 }
 
-/** The query of agent's choices at at: answered at once with what was kept here, then fresh. */
-export const choicesQ = (agent: Agent, at: At) => ({
+/** The query of agent's choices at at: answered at once with what was kept here, then fresh.
+ *  probe: its fetch asks the agent there when nothing is known (intendChoices alone). */
+export const choicesQ = (agent: Agent, at: At, probe = false) => ({
   queryKey: ["agent-choices", agent, at.channel ?? "", at.machine ?? ""],
   queryFn: async () => {
-    const got = await api.agentChoices(agent, at);
+    const got = await api.agentChoices(agent, at, probe);
     try {
       if (got.models.length) localStorage.setItem(keyOf(agent, at), JSON.stringify(got));
     } catch {
@@ -71,12 +75,27 @@ export const choicesQ = (agent: Agent, at: At) => ({
   },
   initialData: () => stored(agent, at),
   initialDataUpdatedAt: 0,
-  staleTime: 60_000,
+  // None known yet (kumo, 2026-12-01: the agent at another computer is asked for them the first
+  // time, which takes a while): asked again at each look till they are.
+  staleTime: (q: Query<AgentChoices>) => (q.state.data?.models.length ? 60_000 : 0),
 });
 
-/** Each kind's choices asked for ahead, as the menu that leads to them opens. */
+/** Each kind's choices asked for ahead, as the menu that leads to them opens: what is known, the
+ *  agent never started for it. */
 export function prefetchChoices(qc: QueryClient, kinds: Agent[], at: At) {
   for (const k of kinds) void qc.prefetchQuery(choicesQ(k, at));
+}
+
+/** Each kind's choices where one is about to be added (kumo, 2026-12-01: the + pointed at or
+ *  pressed, for the computer it opens on; a computer's key, for that one's): those not known are
+ *  asked of the agent there, which starts it there once (the server: a probe, kept after; after a
+ *  failure, not again for a while). A reading under way is let end first. */
+export function intendChoices(qc: QueryClient, kinds: Agent[], at: At) {
+  for (const k of kinds)
+    void (async () => {
+      const read = await qc.fetchQuery(choicesQ(k, at)).catch(() => undefined);
+      if (!read?.models.length) await qc.fetchQuery({ ...choicesQ(k, at, true), staleTime: 0 }).catch(() => undefined);
+    })();
 }
 
 /** What a new agent of a kind is started with when given no model, from its kind's choices: def,
