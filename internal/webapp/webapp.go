@@ -35,8 +35,8 @@ import (
 )
 
 const (
-	Prefix       = "/_ir/"     // ir_web's own routes
-	CookieName   = "__Host-ir" // a login's session cookie
+	Prefix     = "/_ir/"     // ir_web's own routes
+	CookieName = "__Host-ir" // a login's session cookie
 	// A login holds 180 days, in a browser and in the desktop app alike, used or not (kumo,
 	// 2026-11-22: a passkey pressed once, not again in a few days).
 	IdleTimeout     = 180 * 24 * time.Hour
@@ -81,6 +81,9 @@ type Config struct {
 	// login. Empty: no setup file (CreateInvite still works).
 	StateDir string
 
+	// Probe says whether a token is a public address's check under way (public.Flow.Probing):
+	// /_ir/health?probe=<it> is answered whatever the Host, with how this request is seen.
+	Probe func(token string) bool
 	// Hosts adds accepted Host header values: "name" for any port, or "name:port". By default
 	// the public mode accepts the public origin's host only, and the local mode loopback names.
 	Hosts []string
@@ -96,11 +99,11 @@ type Config struct {
 	// Open says which requests pass with no login, as no one (gate.Config.Open's).
 	Open func(*http.Request) bool
 
-	// LocalWindow: with a public origin, a request to a loopback name from a loopback peer that
+	// LocalWindow is no longer read: the rule it turned on always holds (otae-c, 2026-11-30;
+	// docs/public.md "本机窗口"). Was: with a public origin, a request to a loopback name from a loopback peer that
 	// did not come through a proxy (no forwarding headers) is served as in the local-only mode:
 	// the host. The desktop app's window on http://127.0.0.1 (config public.localWindow).
 	LocalWindow bool
-
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -359,11 +362,21 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 		// An app's TOKEN is a secret no rebound page has: it may come by a loopback name (a plugin
 		// on this machine) even when the public origin is the only host.
 		token := hasBearer(r)
-		if w.public && w.cfg.LocalWindow && !token && localWindow(r) {
+		if p := r.URL.Query().Get("probe"); p != "" && r.URL.Path == "/_ir/health" && w.cfg.Probe != nil && w.cfg.Probe(p) {
+			// Outside: not what this machine's own window would send (loopback or its own address,
+			// no proxy's headers). A tunnel that makes requests look so would let the internet in
+			// as this machine: the check refuses it (docs/public.md "外网检查").
+			writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "probe": p, "outside": !localWindow(r) && !ownAddress(r)})
+			return
+		}
+		// This machine's own window (loopback, or its own address, not passed on by a proxy): as
+		// in the local-only mode, a public origin or not. The public address's check refuses a
+		// tunnel whose requests look like this (Probe above).
+		if w.public && !token && (localWindow(r) || ownAddress(r)) {
 			w.serveLocal(rw, r, site)
 			return
 		}
-		if !w.hostAllowed(r.Host) && !(token && loopbackName(hostOnly(r.Host))) {
+		if !w.hostAllowed(r.Host) && !(token && loopbackName(hostOnly(r.Host))) && !(!w.public && ownAddress(r)) {
 			writeJSON(rw, http.StatusMisdirectedRequest, apiError{"bad_host"})
 			return
 		}
@@ -414,16 +427,41 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 	})
 }
 
+// ownAddress: a request to an IP address of this machine's, from that same address, that no proxy
+// passed on: this machine itself, at the address it listens on when that is not loopback (listen
+// set to a LAN or Tailscale address; the desktop app's window then opens that address). Another
+// machine cannot send from this one's address, so the local-only mode stays this machine's.
+func ownAddress(r *http.Request) bool {
+	if proxied(r) {
+		return false
+	}
+	want, err := netip.ParseAddr(strings.Trim(hostOnly(r.Host), "[]"))
+	if err != nil {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	from, err := netip.ParseAddr(host)
+	return err == nil && from.Unmap() == want.Unmap()
+}
+
+// proxied: a tunnel or a reverse proxy passed the request on.
+func proxied(r *http.Request) bool {
+	for _, h := range []string{"Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // localWindow: a request to a loopback name, from a loopback peer, that no proxy passed on (the
 // tunnel's carry Cf-Connecting-IP; a reverse proxy's X-Forwarded-For): this machine's own window.
 func localWindow(r *http.Request) bool {
-	if !loopbackName(hostOnly(r.Host)) {
+	if !loopbackName(hostOnly(r.Host)) || proxied(r) {
 		return false
-	}
-	for _, h := range []string{"Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "X-Real-Ip"} {
-		if r.Header.Get(h) != "" {
-			return false
-		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

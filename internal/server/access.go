@@ -11,7 +11,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -162,21 +161,14 @@ func (s *Server) openGate() error {
 
 // newWeb opens ir_web for origin ("" is off: this machine only) over the store.
 func (s *Server) newWeb(origin string) (*webapp.Web, error) {
-	// public.localWindow as the file has it now: the desktop app may have set it since the start.
-	localWindow := s.cfg.Public.LocalWindow
-	if s.ConfigPath != "" {
-		if c, err := config.Load(s.ConfigPath); err == nil {
-			localWindow = c.Public.LocalWindow
-		}
-	}
 	return webapp.New(webapp.Config{
 		PublicOrigin: origin,
-		LocalWindow:  localWindow,
 		Core:         s.g,
 		Token:        s.webToken,
 		Store:        s.st.Web(),
 		StateDir:     s.cfg.StatePath(),
 		Hosts:        s.cfg.Hosts,
+		Probe:        s.probing,
 		OnJoin:       s.joined,
 		OnPasskey:    func(string) { s.terminalsChanged() },
 		Open:         openPath,
@@ -368,7 +360,7 @@ func (s *Server) checkSend(c caller, id string) error {
 // mayWatch checks the states an event stream asks for. It has answered when false.
 func (s *Server) mayWatch(w http.ResponseWriter, c caller, keys []string) bool {
 	for _, k := range keys {
-		if (k == "needs" || k == "pairing") && !c.panel() {
+		if (k == "needs" || k == "pairing" || k == "public") && !c.panel() {
 			return forbid(w, errors.New("only a person on ir_web or at the host sees what waits for one"))
 		}
 	}

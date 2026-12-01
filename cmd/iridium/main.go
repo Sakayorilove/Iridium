@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -21,6 +22,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/desktop"
 	"github.com/kumoSleeping/iridium/internal/discover"
+	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	hdsh "github.com/kumoSleeping/iridium/internal/harness/dsh"
 	"github.com/kumoSleeping/iridium/internal/hold"
@@ -29,6 +31,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/machineid"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/pricing"
+	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/server"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -80,6 +83,8 @@ func main() {
 		os.Exit(runtimeMain(args[1:]))
 	case "app":
 		os.Exit(desktop.Main(desktop.Options{}))
+	case "tunnel":
+		os.Exit(public.RunCloudflared(args[1:]))
 	case "hold":
 		os.Exit(hold.Main(args[1:]))
 	case "ir":
@@ -116,31 +121,55 @@ func irMain(args []string) int {
 	return cli.Main(args)
 }
 
-// serve is this computer's Iridium, the daemon, with its config file at path, till a signal.
+// serve is this computer's Iridium, the daemon, with its config file at path, till a signal; or
+// till an update asks for the new binary (restart), which then takes its sockets over (handover,
+// docs/public.md "更新不断连").
 func serve(cfgPath string) int {
+	code, socks := serveOnce(cfgPath)
+	if socks == nil {
+		return code
+	}
+	return handover(socks)
+}
+
+// restartAsk: the updater wants the new binary (restart).
+var restartAsk = make(chan struct{}, 1)
+
+// restart asks the daemon to end its run and hand its sockets to the binary now on disk.
+func restart() error {
+	select {
+	case restartAsk <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// serveOnce is one run of the daemon. socks: an update asked for the new binary; everything is
+// closed but these, still open, to hand over.
+func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	path := &cfgPath
 	cfg, err := config.Load(*path)
 	if err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
 	state := cfg.StatePath()
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
 	// One daemon per state directory.
 	unlock, err := platform.TryLock(filepath.Join(state, "daemon.lock"))
 	if err != nil {
 		log.Printf("another daemon runs on %s: %v", state, err)
-		return 1
+		return 1, nil
 	}
 	defer unlock()
 
 	st, err := store.Open(filepath.Join(state, "iridium.db"))
 	if err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
 	defer st.Close()
 	h := hub.New()
@@ -160,16 +189,16 @@ func serve(cfgPath string) int {
 		SetSync:  d.SetSync,
 		Adopt: func(ctx context.Context, machine string, s hdsh.DesktopSession) error {
 			return d.Adopt(ctx, machine, discover.DesktopSession{
-				ID:        s.ID,
-				Cwd:       s.Cwd,
-				Title:     s.Title,
-				Last:      s.Last,
-				Sub:       s.Sub,
-				Parent:    s.Parent,
-				Ended:     s.Ended,
-				Open:      s.Open,
-				Running:   s.Running,
-				Archived:  s.Archived,
+				ID:       s.ID,
+				Cwd:      s.Cwd,
+				Title:    s.Title,
+				Last:     s.Last,
+				Sub:      s.Sub,
+				Parent:   s.Parent,
+				Ended:    s.Ended,
+				Open:     s.Open,
+				Running:  s.Running,
+				Archived: s.Archived,
 			})
 		},
 		OnConfig: func(_ string, cfg hdsh.DesktopConfigEvent) {
@@ -183,19 +212,19 @@ func serve(cfgPath string) int {
 	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Discovery: d, Tag: tag, Owner: owner, Remote: executors, Channels: channels})
 	if err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
 	d.SetOnChange(m.Refresh)
 	d.SetAlias(m.AgentID)
 	d.SetRemote(executors)
 	if err := d.Start(); err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
 	defer d.Close()
 	if err := m.Start(); err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
 	defer m.Close()
 	srv = server.New(cfg, m, h, nil)
@@ -218,17 +247,69 @@ func serve(cfgPath string) int {
 	tcp, sock, err := srv.Listen()
 	if err != nil {
 		log.Print(err)
-		return 1
+		return 1, nil
 	}
+	kt, ku := handoff.Keep(tcp), handoff.Keep(sock)
+	var restarting atomic.Bool
+	defer func() {
+		if socks == nil {
+			kt.Release()
+			ku.Release()
+		}
+	}()
 	log.Printf("iridium %s: serving http://%s and %s", version.Version, tcp.Addr(), cfg.SocketPath())
 	dumpStacksOn(state)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		select {
+		case <-restartAsk:
+			log.Print("update: restarting on the new binary, its sockets kept")
+			restarting.Store(true)
+			stop()
+		case <-ctx.Done():
+		}
+	}()
 	go srv.Updater.Clean()
 	go srv.Prices.Run(ctx)
-	if err := srv.Serve(ctx, tcp, sock); err != nil {
-		log.Print(err)
-		return 1
+	srv.Tunnel = newTunnel(cfgPath, cfg, launcher(state))
+	srv.Tunnel.Changed = func() { h.Set("public", srv.PublicState(context.Background())) }
+	go srv.Tunnel.Run(ctx)
+	if o, err := cli.PublicOptions(cfgPath, io.Discard); err != nil {
+		log.Printf("public: %v", err)
+	} else {
+		srv.Flow = &public.Flow{O: o, Logf: log.Printf, Tunnel: srv.Tunnel.Check,
+			SetOrigin: func(_ context.Context, origin string) error { return srv.SetPublicOrigin(origin) },
+			Publish:   func(api.PublicFlow) { h.Set("public", srv.PublicState(context.Background())) }}
+		srv.Flow.Load(cfg.Public.Origin)
+		h.Set("public", srv.PublicState(ctx))
 	}
-	return 0
+	if err := srv.Serve(ctx, kt, ku); err != nil {
+		log.Print(err)
+		return 1, nil
+	}
+	if restarting.Load() {
+		return 0, []handoff.Socket{{Name: "tcp", L: kt}, {Name: "unix", L: ku}}
+	}
+	return 0, nil
+}
+
+// newTunnel runs the tunnel ir public set up, as a unit of its own (docs/public.md "隧道"); an
+// old system service of an earlier ir public is taken down once it runs.
+func newTunnel(cfgPath string, cfg config.Config, l platform.Launcher) *public.Tunnel {
+	self, _ := os.Executable()
+	if p, err := filepath.EvalSymlinks(self); err == nil {
+		self = p
+	}
+	state := cfg.StatePath()
+	return &public.Tunnel{
+		Dir: filepath.Join(state, "cloudflared"), Launcher: l, Name: public.UnitName(state), Self: self, Logf: log.Printf,
+		Legacy: func(ctx context.Context, unit string) error {
+			o, err := cli.PublicOptions(cfgPath, io.Discard)
+			if err != nil {
+				return err
+			}
+			return o.RemoveService(ctx, unit)
+		},
+	}
 }

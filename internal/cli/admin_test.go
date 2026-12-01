@@ -170,7 +170,7 @@ func TestAdmin(t *testing.T) {
 	if code, _, errs := apiAs(agent, "POST", "internal/invites", "name=pad"); code != 1 || !strings.Contains(errs, "public origin") {
 		t.Fatalf("invite without an origin: %d %q", code, errs)
 	}
-	if err := (daemon{person}).SetOrigin(context.Background(), "https://ir.example.com"); err != nil {
+	if _, err := person.call("PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, out, _ := apiAs(person, "POST", "internal/invites", "name=pad"); code != 0 || !strings.Contains(out, "https://ir.example.com/_ir/join#") {
@@ -248,21 +248,23 @@ func TestAdmin(t *testing.T) {
 		}
 	}
 
-	// ir public is a person's, at a terminal.
+	// ir public: looking is anyone's; turning it on or off a person's, at a terminal.
 	for _, e := range []adminEnv{agent, func() adminEnv { p := person; p.tty = false; return p }()} {
-		if code, _, errs := runAs(e, "public"); code != 2 || !strings.Contains(errs, "终端") {
-			t.Fatalf("public without a terminal: %d %q", code, errs)
+		if code, out, _ := runAs(e, "public"); code != 0 || !strings.Contains(out, "地址  https://ir.example.com") {
+			t.Fatalf("public's state without a terminal: %d %q", code, out)
+		}
+		for _, args := range [][]string{{"public", "off"}, {"public", "url", "https://x.example"}, {"public", "cloudflare"}} {
+			if code, _, errs := runAs(e, args...); code != 2 || !strings.Contains(errs, "终端") {
+				t.Fatalf("%v without a terminal: %d %q", args, code, errs)
+			}
 		}
 	}
-	// What ir public works with: Iridium's own directories, the daemon over the socket.
-	o, err := publicOptions(person, &bytes.Buffer{})
+	// What the daemon's steps work with: Iridium's own directories.
+	o, err := publicOptions(person.cfg)
 	if err != nil || o.Dir != filepath.Join(person.cfg.StatePath(), "cloudflared") || !strings.HasSuffix(o.UnitDir, filepath.Join("systemd", "user")) {
 		t.Fatalf("public options: %+v %v", o, err)
 	}
-	if link, until, err := o.Daemon.Invite(context.Background()); err != nil || !strings.HasPrefix(link, "https://ir.example.com/_ir/join#") || time.Until(until) < 9*time.Minute {
-		t.Fatalf("the daemon's invite: %v %v", until, err)
-	}
-	if err := o.Daemon.SetOrigin(context.Background(), ""); err != nil {
+	if _, err := person.call("PUT", "/v1/internal/public", api.SetPublic{Origin: ""}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// No updater in this daemon.

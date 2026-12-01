@@ -36,6 +36,7 @@ func (c *clock) Advance(d time.Duration) {
 // harness runs ir_web in front of the core, in front of an app that echoes the caller's identity.
 type harness struct {
 	t         *testing.T
+	probe     string // the token of a check under way (Config.Probe)
 	g         *gate.Gate
 	w         *Web
 	h         http.Handler
@@ -57,6 +58,51 @@ type appReply struct {
 	Host   bool
 	Web    bool
 	ID     string
+}
+
+// A public address's check (public.Flow): answered whatever the Host while its token is live,
+// saying whether the request is seen as from outside (docs/public.md "外网检查").
+func TestProbe(t *testing.T) {
+	for _, origin := range []string{"", testOrigin} {
+		h := newHarness(t, origin)
+		h.probe = "tok1"
+		ask := func(host, remote, probe string, header map[string]string) (int, health) {
+			r := httptest.NewRequest("GET", "/_ir/health?probe="+probe, nil)
+			r.Host, r.RemoteAddr = host, remote
+			for k, v := range header {
+				r.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			h.h.ServeHTTP(w, r)
+			var got health
+			json.Unmarshal(w.Body.Bytes(), &got)
+			return w.Code, got
+		}
+		cf := map[string]string{"Cf-Connecting-Ip": "203.0.113.1"}
+		for _, c := range []struct {
+			host, remote, probe string
+			header              map[string]string
+			code                int
+			outside             bool
+		}{
+			{"ir.new.example", "127.0.0.1:5000", "tok1", cf, 200, true},                             // the tunnel, the public Host
+			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", cf, 200, true},                             // loopback Host, but passed on
+			{"ir.new.example", "203.0.113.1:5000", "tok1", nil, 200, true},                          // a reverse proxy elsewhere
+			{"127.0.0.1:7810", "127.0.0.1:5000", "tok1", nil, 200, false},                           // looks like this machine
+			{"ir.new.example", "127.0.0.1:5000", "other", cf, http.StatusMisdirectedRequest, false}, // not a check of ours
+		} {
+			code, got := ask(c.host, c.remote, c.probe, c.header)
+			if code != c.code || (code == 200 && (got.Probe != c.probe || got.Outside != c.outside)) {
+				t.Errorf("origin %q: %s from %s probe %s %v: %d %+v", origin, c.host, c.remote, c.probe, c.header, code, got)
+			}
+		}
+	}
+}
+
+type health struct {
+	OK      bool   `json:"ok"`
+	Probe   string `json:"probe"`
+	Outside bool   `json:"outside"`
 }
 
 func newHarness(t *testing.T, origin string) *harness {
@@ -109,6 +155,7 @@ func (h *harness) open(origin string) {
 		Logger:       log,
 		Now:          h.clock.Now,
 		OnJoin:       func(j Joined) { h.joined = append(h.joined, j) },
+		Probe:        func(t string) bool { return h.probe != "" && t == h.probe },
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -1002,5 +1049,48 @@ func TestNameScopes(t *testing.T) {
 	}
 	if _, ok := h.g.Find("ir_web/mac"); !ok {
 		t.Error("the login went with the app")
+	}
+}
+
+// listen set to a LAN address: the machine itself, asking at that address from it, is the local
+// mode's; another machine of the LAN, or a proxy passing one on, is not (otae-c, 2026-11-30: the
+// desktop window got bad_host).
+func TestLocalModeOwnAddress(t *testing.T) {
+	h := newHarness(t, "")
+	do := func(host, remote string, header map[string]string) int {
+		r := httptest.NewRequest("GET", "/v1/internal/x", nil)
+		r.Host, r.RemoteAddr = host, remote
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, c := range []struct {
+		host, remote string
+		header       map[string]string
+		want         int
+	}{
+		{"192.168.1.5:7810", "192.168.1.5:5000", nil, 200},
+		{"[fd7a:115c::5]:7810", "[fd7a:115c::5]:5000", nil, 200},
+		{"192.168.1.5:7810", "192.168.1.9:5000", nil, 421},                                                 // another machine
+		{"192.168.1.5:7810", "192.168.1.5:5000", map[string]string{"X-Forwarded-For": "203.0.113.1"}, 421}, // passed on
+		{"evil.example:7810", "192.168.1.5:5000", nil, 421},
+	} {
+		if got := do(c.host, c.remote, c.header); got != c.want {
+			t.Errorf("%s from %s %v: %d, want %d", c.host, c.remote, c.header, got, c.want)
+		}
+	}
+	// With a public origin too: the machine's own window, as on loopback; another machine not.
+	p := newHarness(t, testOrigin)
+	for remote, want := range map[string]int{"192.168.1.5:5000": 200, "192.168.1.9:5000": 421} {
+		r := httptest.NewRequest("GET", "/v1/internal/x", nil)
+		r.Host, r.RemoteAddr = "192.168.1.5:7810", remote
+		w := httptest.NewRecorder()
+		p.h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("public, from %s: %d, want %d", remote, w.Code, want)
+		}
 	}
 }

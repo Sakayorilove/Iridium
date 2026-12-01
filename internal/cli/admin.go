@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -194,58 +193,22 @@ type multipartBody struct {
 	ct  string
 }
 
-// publicCmd: ir public [--host <host>] | off. Interactive: a person at a terminal only.
-func publicCmd(e adminEnv, args []string, stdout, stderr io.Writer) int {
-	off := len(args) == 1 && args[0] == "off"
-	host := ""
-	if len(args) == 2 && (args[0] == "--host" || args[0] == "-host") {
-		host, args = args[1], nil
-	}
-	if len(args) > 1 || (len(args) == 1 && !off) {
-		fmt.Fprintln(stderr, "用法：ir public [--host <地址>] | off")
-		return 2
-	}
-	if !e.tty || e.agent {
-		fmt.Fprintln(stderr, "ir public 要你在终端里亲自跑（它会问问题、要你登录 Cloudflare）；agent 不能替你跑。")
-		return 2
-	}
-	// The daemon sets public.origin at the end: make sure it is there before anything is made.
-	if _, err := e.call("GET", "/v1/internal/me", nil, nil); err != nil {
-		return failed(stderr, "public", err)
-	}
-	o, err := publicOptions(e, stdout)
-	if err != nil {
-		return failed(stderr, "public", err)
-	}
-	o.Host = host
-	ctx := context.Background()
-	if off {
-		err = public.Off(ctx, o)
-	} else {
-		err = public.On(ctx, o)
-	}
-	if err != nil {
-		return failed(stderr, "public", err)
-	}
-	return 0
-}
-
-func publicOptions(e adminEnv, stdout io.Writer) (public.Options, error) {
+// publicOptions are what the daemon's public.Flow works with: Iridium's own directories, its port.
+func publicOptions(cfg config.Config) (public.Options, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return public.Options{}, err
 	}
-	_, portText, err := net.SplitHostPort(e.cfg.Listen)
+	_, portText, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
-		return public.Options{}, fmt.Errorf("listen %q: %w", e.cfg.Listen, err)
+		return public.Options{}, fmt.Errorf("listen %q: %w", cfg.Listen, err)
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil {
 		return public.Options{}, err
 	}
-	in := bufio.NewReader(e.stdin)
 	o := public.Options{
-		Dir:     filepath.Join(e.cfg.StatePath(), "cloudflared"),
+		Dir:     filepath.Join(cfg.StatePath(), "cloudflared"),
 		BinDir:  filepath.Join(home, ".local", "bin"),
 		UnitDir: filepath.Join(xdgConfig(home), "systemd", "user"),
 		Port:    port,
@@ -254,23 +217,9 @@ func publicOptions(e adminEnv, stdout io.Writer) (public.Options, error) {
 		Systemctl: func(ctx context.Context, args ...string) error {
 			return runSystemctl(ctx, args...)
 		},
-		Ask: func(q, def string) (string, error) {
-			if def != "" && !strings.HasSuffix(q, "]") {
-				q += " [" + def + "]"
-			}
-			fmt.Fprint(stdout, q+" ")
-			line, err := in.ReadString('\n')
-			if err != nil && line == "" {
-				return "", err
-			}
-			line = strings.TrimSpace(line)
-			if line == "" {
-				line = def
-			}
-			return line, nil
-		},
-		Out:    stdout,
-		Daemon: daemon{e},
+	}
+	if runtime.GOOS == "windows" {
+		o.BinDir = o.Dir // no ~/.local/bin on the PATH there
 	}
 	if runtime.GOOS == "darwin" {
 		o.Launchd, o.UnitDir, o.Launchctl = true, launchd.Dir(home), launchd.Run
@@ -284,20 +233,4 @@ func xdgConfig(home string) string {
 		return d
 	}
 	return filepath.Join(home, ".config")
-}
-
-// daemon is the running Iridium as `ir public` needs it.
-type daemon struct{ e adminEnv }
-
-func (d daemon) SetOrigin(_ context.Context, origin string) error {
-	_, err := d.e.call("PUT", "/v1/internal/public", api.SetPublic{Origin: origin}, nil)
-	return err
-}
-
-func (d daemon) Invite(context.Context) (string, time.Time, error) {
-	var inv api.Invite
-	if _, err := d.e.call("POST", "/v1/internal/invites", api.NewInvite{}, &inv); err != nil {
-		return "", time.Time{}, err
-	}
-	return inv.URL, time.UnixMilli(inv.ExpiresAt), nil
 }

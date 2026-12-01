@@ -29,9 +29,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	"github.com/kumoSleeping/iridium/internal/pricing"
+	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
@@ -70,6 +72,10 @@ type Server struct {
 	ConfigPath string
 	// Updater, if set, serves /v1/internal/update and carries the state "update".
 	Updater *update.Updater
+	// Tunnel runs the Cloudflare tunnel ir public set up (internal/public); nil: none here.
+	Tunnel *public.Tunnel
+	// Flow turns the public address on (internal/public); nil: not here.
+	Flow *public.Flow
 	// Prices, if set, prices the usage the agents gave no cost (GET /v1/internal/usage).
 	Prices *pricing.Catalog
 
@@ -303,35 +309,40 @@ func (s *Server) Handler(local bool) http.Handler {
 	return s.webHandler(s.sessionGuard(mux))
 }
 
-// Listen opens the TCP address and the unix socket. A socket file left by a daemon that is gone
-// is replaced; one a running daemon answers on is an error.
+// Listen opens the TCP address and the unix socket, or takes those the previous daemon handed
+// over across a restart (internal/handoff). A socket file left by a daemon that is gone is
+// replaced; one a running daemon answers on is an error.
 func (s *Server) Listen() (tcp, unix net.Listener, err error) {
 	if s.initErr != nil {
 		return nil, nil, s.initErr
 	}
-	tcp, err = net.Listen("tcp", s.cfg.Listen)
-	if err != nil {
-		return nil, nil, err
+	if tcp = handoff.Take("tcp"); tcp == nil {
+		if tcp, err = net.Listen("tcp", s.cfg.Listen); err != nil {
+			return nil, nil, err
+		}
 	}
 	path := s.cfg.SocketPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		tcp.Close()
-		return nil, nil, err
+	if unix = handoff.Take("unix"); unix == nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			tcp.Close()
+			return nil, nil, err
+		}
+		if c, err := net.Dial("unix", path); err == nil {
+			c.Close()
+			tcp.Close()
+			return nil, nil, fmt.Errorf("another daemon serves %s", path)
+		}
+		_ = os.Remove(path)
+		unix, err = net.Listen("unix", path)
+		if err == nil {
+			err = os.Chmod(path, 0o600)
+		}
+		if err != nil {
+			tcp.Close()
+			return nil, nil, err
+		}
 	}
-	if c, err := net.Dial("unix", path); err == nil {
-		c.Close()
-		tcp.Close()
-		return nil, nil, fmt.Errorf("another daemon serves %s", path)
-	}
-	_ = os.Remove(path)
-	unix, err = net.Listen("unix", path)
-	if err == nil {
-		err = os.Chmod(path, 0o600)
-	}
-	if err != nil {
-		tcp.Close()
-		return nil, nil, err
-	}
+	handoff.Drop()
 	if ws := remote.LocalExecWSURL(tcp.Addr().String()); ws != "" && s.cfg.StatePath() != "" {
 		if a, lerr := remote.WriteLocalExec(s.cfg.StatePath(), ws); lerr == nil {
 			s.localExec.Store(a)
@@ -691,7 +702,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 	s.done(w, s.m.Stop(r.Context(), r.PathValue("id")))
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|prefs|cards|scripts|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|prefs|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs and pairing are a person's on ir_web or at the
@@ -701,7 +712,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 		switch {
 		case !stateKey.MatchString(k):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "unknown"})
-		case (k == "needs" || k == "pairing") && !c.panel():
+		case (k == "needs" || k == "pairing" || k == "public") && !c.panel():
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "forbidden"})
 		case !slices.Contains(carried, k):
 			carried = append(carried, k)
