@@ -130,35 +130,38 @@ func (s *Store) TouchLogin(app, id string, now time.Time) error {
 	return err
 }
 
-// AppPerms is what app id was given (the server's JSON), "" for all: an app paired before 0.2.
-func (s *Store) AppPerms(id string) ([]byte, error) {
-	var p string
-	err := s.db.QueryRow(`SELECT perms FROM apps WHERE id = ?`, id).Scan(&p)
-	if errors.Is(err, sql.ErrNoRows) || p == "" {
-		return nil, nil
+// Trust (docs/api.md "身份"): a login of ir_web is trusted or basic (logins.class); a basic one
+// enters only the channels it was given (login_channels). An app is trusted or not (apps.trusted):
+// its logins are what it is. The host is trusted always (the server's).
+
+// Login classes.
+const (
+	ClassTrusted = "trusted"
+	ClassBasic   = "basic"
+)
+
+// LoginClass is login id of ir_web's class; one not there (or not known) is basic.
+func (s *Store) LoginClass(id string) (string, error) {
+	var c string
+	err := s.db.QueryRow(`SELECT class FROM logins WHERE app = ? AND id = ?`, gate.WebApp, id).Scan(&c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ClassBasic, nil
 	}
-	return []byte(p), err
-}
-
-// SetAppPerms sets what app id was given.
-func (s *Store) SetAppPerms(id string, perms []byte) error {
-	_, err := s.db.Exec(`UPDATE apps SET perms = ? WHERE id = ?`, string(perms), id)
-	return err
-}
-
-// LoginPermsOf is what login id of app was given (the server's JSON), "" for all.
-func (s *Store) LoginPermsOf(app, id string) ([]byte, error) {
-	var p string
-	err := s.db.QueryRow(`SELECT perms FROM logins WHERE app = ? AND id = ?`, app, id).Scan(&p)
-	if errors.Is(err, sql.ErrNoRows) || p == "" {
-		return nil, nil
+	if err != nil {
+		return ClassBasic, err
 	}
-	return []byte(p), err
+	if c != ClassTrusted {
+		c = ClassBasic
+	}
+	return c, nil
 }
 
-// SetLoginPermsOf sets what login id of app was given ("" for all): false if there is none.
-func (s *Store) SetLoginPermsOf(app, id string, perms []byte) (bool, error) {
-	res, err := s.db.Exec(`UPDATE logins SET perms = ? WHERE app = ? AND id = ?`, string(perms), app, id)
+// SetLoginClass makes login id of ir_web trusted or basic: false if there is none.
+func (s *Store) SetLoginClass(id, class string) (bool, error) {
+	if class != ClassTrusted {
+		class = ClassBasic
+	}
+	res, err := s.db.Exec(`UPDATE logins SET class = ? WHERE app = ? AND id = ?`, class, gate.WebApp, id)
 	if err != nil {
 		return false, err
 	}
@@ -166,18 +169,55 @@ func (s *Store) SetLoginPermsOf(app, id string, perms []byte) (bool, error) {
 	return n > 0, err
 }
 
-// LoginPerms is what login id of ir_web was given (the server's JSON), "" for all.
-func (s *Store) LoginPerms(id string) ([]byte, error) {
-	var p string
-	err := s.db.QueryRow(`SELECT perms FROM logins WHERE app = ? AND id = ?`, gate.WebApp, id).Scan(&p)
-	if errors.Is(err, sql.ErrNoRows) || p == "" {
-		return nil, nil
+// LoginChannels are the channels basic login id of ir_web may enter.
+func (s *Store) LoginChannels(id string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT channel FROM login_channels WHERE login = ? ORDER BY channel`, id)
+	if err != nil {
+		return nil, err
 	}
-	return []byte(p), err
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ch string
+		if err := rows.Scan(&ch); err != nil {
+			return nil, err
+		}
+		out = append(out, ch)
+	}
+	return out, rows.Err()
 }
 
-// SetLoginPerms sets what login id of ir_web was given ("" for all).
-func (s *Store) SetLoginPerms(id string, perms []byte) error {
-	_, err := s.db.Exec(`UPDATE logins SET perms = ? WHERE app = ? AND id = ?`, string(perms), gate.WebApp, id)
-	return err
+// SetLoginChannels makes channels those login id of ir_web may enter, in place of what it had.
+func (s *Store) SetLoginChannels(id string, channels []string) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM login_channels WHERE login = ?`, id); err != nil {
+			return err
+		}
+		for _, ch := range channels {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO login_channels (login, channel) VALUES (?, ?)`, id, ch); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// AppTrusted reports whether app id is trusted; one not there is not.
+func (s *Store) AppTrusted(id string) (bool, error) {
+	var t bool
+	err := s.db.QueryRow(`SELECT trusted FROM apps WHERE id = ?`, id).Scan(&t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return t, err
+}
+
+// SetAppTrusted makes app id trusted or not: false if there is none.
+func (s *Store) SetAppTrusted(id string, trusted bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE apps SET trusted = ? WHERE id = ?`, trusted, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
