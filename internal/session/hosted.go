@@ -1311,6 +1311,7 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 	s.Pick, s.EffortNow, s.Next, s.Preset = h.meta.Model, h.effortNow, h.next, h.preset
 	if len(h.models) > 0 {
 		s.Models = apiModels(h.models)
+		settingsDefault(s.Models, h.applied.Default)
 	}
 	h.m.channelState(h.refLocked(), &s)
 	api.NameModel(&s)
