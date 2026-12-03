@@ -410,8 +410,9 @@ func TestResources(t *testing.T) {
 	if r.as("u2", "login.get", nil, &lg); lg.Platform != Platform || lg.User == nil || lg.User.ID != "u2" || lg.SN != 2 || *lg.Status != StatusOnline {
 		t.Errorf("login.get: %+v", lg)
 	}
-	// An app's login is a bot of Iridium's: its name, its mark; the login's own name its nick.
-	if u := lg.User; u == nil || u.Name != "Iridium" || !strings.HasPrefix(u.Avatar, "data:image/svg+xml;base64,") || !u.IsBot {
+	// An app's login is a bot whose name and face the backend says (kumo, 2026-12-02): here its
+	// login's name, no face.
+	if u := lg.User; u == nil || u.Name != "Bob" || u.Avatar != "" || !u.IsBot {
 		t.Errorf("login.get's user: %+v", lg.User)
 	}
 	// Satori-Platform: the app's ID, or iridium; nothing else.

@@ -52,9 +52,11 @@ func (s *Server) persons() []person {
 	if err != nil {
 		s.logf("server: logins: %v", err)
 	}
+	shown := s.shownNames()
 	for _, l := range ls {
 		if !l.ApprovedAt.IsZero() {
-			out = append(out, person{member: channel.PersonMember(l.App, l.ID), app: l.App, login: l.ID, id: l.ID, name: l.Name})
+			name := cmp.Or(shown[l.App+"/"+l.ID], l.Name)
+			out = append(out, person{member: channel.PersonMember(l.App, l.ID), app: l.App, login: l.ID, id: botUser(l.App, l.ID), name: name})
 		}
 	}
 	return out
@@ -159,7 +161,8 @@ func (s *Server) names(ch string, seq int64, text string, author string) []strin
 		if p.member == author {
 			continue
 		}
-		one := ids[p.id] || ids[p.member] || (p.name != "" && said[strings.ToLower(p.name)])
+		// An <at id> by the login's own id too (an app that knows it so, from before kumo #270).
+		one := ids[p.id] || ids[p.member] || p.login != "" && ids[p.login] || (p.name != "" && said[strings.ToLower(p.name)])
 		if !one && !all {
 			continue
 		}
@@ -217,9 +220,9 @@ func (s *Server) readTo(ch, reader string, seq int64, end bool) {
 // atsOf are p's marks, by channel.
 func (s *Server) atsOf(p person) api.ChannelAts {
 	out := s.marksOf(p.member)
-	// Of the channels it sees now: one not trusted keeps no mark of a channel it was taken out of.
+	// Of the channels it sees now: a guest keeps no mark of a channel it was taken out of.
 	c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
-	if !s.trusted(c) {
+	if !s.nonGuest(c) {
 		for ch := range out {
 			if !s.seesID(c, ch) {
 				delete(out, ch)

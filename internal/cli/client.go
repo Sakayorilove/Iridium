@@ -36,6 +36,11 @@ type env struct {
 	// agent: an agent runs ir (its environment says so, or no person at a terminal): every request
 	// says so (X-Iridium-Agent), so the daemon gives it no secret and takes no approval from it.
 	agent bool
+	// person: a person at a terminal runs it (the chat): no session of an agent's is named.
+	person bool
+	// server: the Iridium this computer is paired with that the chat talks to (chat_server.go);
+	// "": this computer's own, on its socket.
+	server string
 }
 
 // runByAgent: ir is run by an agent, as the admin commands tell (detect): the environment names
@@ -120,10 +125,10 @@ func (e *env) request(method, path string, body any, hdr ...string) (*http.Respo
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	// The session ir runs in: what an agent does through it counts to that session's terminal.
-	if c := e.caller(); c != "" && e.at == nil {
+	if c := e.caller(); c != "" && e.at == nil && !e.person {
 		req.Header.Set(headerSession, c)
 	}
-	if e.agent && e.at == nil {
+	if e.agent && e.at == nil && !e.person {
 		req.Header.Set(headerAgent, "1")
 	}
 	if sc := os.Getenv("IRIDIUM_SCRIPT"); sc != "" && e.at == nil {
@@ -133,6 +138,9 @@ func (e *env) request(method, path string, body any, hdr ...string) (*http.Respo
 	if err != nil {
 		if e.at != nil {
 			return nil, err
+		}
+		if e.server != "" {
+			return nil, fmt.Errorf("no answer from %s: %w", e.server, err)
 		}
 		return nil, fmt.Errorf("iridium is not running (no answer on %s)", e.sock)
 	}

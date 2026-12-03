@@ -1,4 +1,4 @@
-// The one secret on screen: a new panel's invite link (with its QR code) or a plugin's token, shown
+// The one secret on screen: a new panel's invite link or a plugin's token, shown
 // once to the panel that made or allowed it (plan "ir": the token never reaches an agent). Kept in
 // memory only, till its card closes; src/secret.tsx draws it, where it was made or allowed (at: the
 // session whose card allowed it, or "terminals", the 终端 page).

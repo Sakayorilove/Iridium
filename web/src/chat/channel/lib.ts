@@ -429,15 +429,20 @@ export type AgentRow = { session: string; member: string; agent: Agent; nick: st
 /** Whether user (a Satori user id) may be talked to alone (docs/channels.md "私聊"): the host, or
  *  one of logins; not an app, nor an author that is no login (the server has no one to open the
  *  channel with). */
-export const mayDM = (user: string, logins: { id: string }[]) => user === "local" || logins.some((l) => l.id === user);
+export const mayDM = (user: string, logins: { app?: string; id: string }[]) => user === "local" || logins.some((l) => userOf(`${l.app || "ir_web"}/${l.id}`) === user);
 
-/** The Satori user id of a person's member string: a login's own id ("<app>/<login>"), an app's
- *  for all of its logins ("<app>/*"). */
+/** The Satori user id of a person's member string: a login of ir_web's own id, another app's
+ *  login the member itself ("<app>/<login>": kumo #270, bots were all "bot"), an app's for all of
+ *  its logins ("<app>/*"). */
 export function userOf(member: string): string {
   const i = member.indexOf("/");
+  if (i < 0) return member;
+  const app = member.slice(0, i);
   const login = member.slice(i + 1);
-  return i < 0 || login !== "*" ? login : member.slice(0, i);
+  if (login === "*") return app;
+  return app === "ir_web" || app === "local" ? login : member;
 }
+
 
 /** Whether a member is the channel's own agent: the session the channel is. It speaks there
  *  straight out, and is not taken out of it. */

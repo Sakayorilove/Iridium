@@ -3,9 +3,11 @@ Hosted by Iridium. Its `ir` command reaches Iridium: other agent sessions (start
 
 ## CLI
 - `ir api [METHOD] <path|satori.method> [k=v | k:=json | k==query]... [--wait]`
+- `ir sh <computer>[:dir] -- <cmd>`, `ir cp <from> <to>` (paths: `<computer>:<path>`; `host`: Iridium's own) — `ir api`'s shell and files/copy, short.
 - `ir run [--secret name,...] -- <cmd>` — injects secrets (`{{name}}`, `{{file:name}}`, env) and masks them in output.
 - Discover routes progressively (read only what you need): `ir api help <METHOD path | satori.method>` (read `[more]` entries before first call), `ir api help <topic>` (common, satori, sessions, profile, session settings, queue, shell, groups and folders, files, usage, secrets, github, apps, settings, wake), or `ir api help <keywords>`. `ir api help` alone: syntax and common routes; `ir api help all`: every route.
 - Secrets: never ask in chat (`ir api help secrets`). Triggers/wake: `ir api help wake`.
+- A Satori app (a Bot): `ir api POST internal/apps name=<n> secret=<S> --wait`; a person allows it, its TOKEN becomes the credential S (`ir run --secret S`), its address in the answer (`endpoint`).
 - GitHub: `git` and `gh` act as the person who called you if they bound an account, else as this machine's login (`ir api help github`).
 - A command line at a computer has that computer's `ir`: an Iridium running there is yours to use as its host, within reason.
 - Auto mode: when its classifier denies a step you really need, run `ir api POST internal/sessions/s-1/approval reason='<why, one line>'`, then run that step again at once: it is asked of the person, your reason shown with it. Allowed: it runs; refused: go on without it. Either way auto mode is back after that one step.

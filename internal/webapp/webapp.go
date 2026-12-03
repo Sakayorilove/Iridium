@@ -18,12 +18,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,14 +39,25 @@ import (
 const (
 	Prefix     = "/_ir/"     // ir_web's own routes
 	CookieName = "__Host-ir" // a login's session cookie
-	// A login holds 180 days, in a browser and in the desktop app alike, used or not (kumo,
-	// 2026-11-22: a passkey pressed once, not again in a few days).
-	IdleTimeout     = 180 * 24 * time.Hour
-	AbsoluteTimeout = 180 * 24 * time.Hour
-	// The desktop app's sessions (applogin.go): the same.
-	AppTimeout     = AbsoluteTimeout
-	AppIdleTimeout = IdleTimeout
-	InviteTTL      = 10 * time.Minute
+	// A device's login (设备登录) holds 180 days from when it was made, used or not, however it
+	// came, in a browser and in the desktop app alike (kumo, 2026-12-02; 180 days before).
+	SessionTTL = 180 * 24 * time.Hour
+	// KeepExpired: an expired one's row is kept so long after, for that device to renew it (续期)
+	// with the login's authenticator; its cookie lives as long.
+	KeepExpired = 90 * 24 * time.Hour
+	InviteTTL   = 10 * time.Minute
+	// CookieTTL: a cookie's life. The device gets the next one by signing a challenge with its
+	// key (devicekey.go), ahead of the end; a copied cookie dies with it.
+	CookieTTL = 10 * time.Minute
+	// UnboundTTL: a device's login with no key of its own (no WebCrypto or IndexedDB there): its
+	// cookie is the browser's session's, and it holds so long at most.
+	UnboundTTL = 12 * time.Hour
+
+	// How a device's login came (Session.Via).
+	ViaIssue   = "issue"   // 签发: a one-time link one not a guest or the host issued
+	ViaDevice  = "device"  // 添加设备: another device of the login allowed it (applogin.go)
+	ViaPasskey = "passkey" // 通行密钥
+	ViaRenew   = "renew"   // 续期: an expired one renewed on the same device with the authenticator
 
 	// Headers ir_web speaks for a login with (Satori's), set on every browser request it forwards.
 	HeaderPlatform = "Satori-Platform"
@@ -93,8 +106,11 @@ type Config struct {
 
 	// OnJoin runs after a new login registered, before its browser hears so.
 	OnJoin func(Joined)
-	// OnPasskey runs after a passkey was added to a login (by its link), before its browser hears so.
+	// OnPasskey runs after a passkey or an authenticator was bound to a login, or its devices
+	// changed (one locked, one's renewal locked).
 	OnPasskey func(login string)
+	// OnAppDevice runs after the desktop app on computer machine logged in as login (AppOn).
+	OnAppDevice func(login, machine string)
 
 	// Open says which requests pass with no login, as no one (gate.Config.Open's).
 	Open func(*http.Request) bool
@@ -131,11 +147,16 @@ type Web struct {
 	log      *slog.Logger
 	now      func() time.Time
 
-	mu sync.Mutex // guards st; held across store.Apply
+	mu sync.Mutex // guards st, prevCookies, challenges; held across store.Apply
 	st *memState
+	// prevCookies: a session's cookie before its current one, good till its own end.
+	prevCookies map[string]prevCookie
+	challenges  map[string]challenge // devicekey.go
 
 	flows *flows
-	apps  appLogins // the desktop app's logins (applogin.go)
+	apps  appLogins // the devices asking to be added, the desktop app among them (applogin.go)
+	tries limiter   // failures by client (limiter.go)
+	totps pendingTOTPs
 
 	localSecret string     // the local window's cookie value (localwindow.go)
 	codes       localCodes // one-time codes for it
@@ -148,10 +169,13 @@ type Web struct {
 	closeOnce sync.Once
 }
 
-// inFlight is a browser request forwarded to the core: cancelled as its session ends.
+// inFlight is a browser request forwarded to the core: cancelled as its session ends, or as the
+// cookie it came with does (a stream lives no longer than its cookie: one copied from the browser
+// keeps nothing open past CookieTTL).
 type inFlight struct {
-	session string // "" for the host's page
+	session string // the session's ID; "" for the host's page
 	login   string
+	until   time.Time // its cookie's end; zero for the host's page
 	cancel  context.CancelFunc
 }
 
@@ -164,6 +188,8 @@ func New(cfg Config) (*Web, error) {
 	w := &Web{
 		cfg: cfg, core: cfg.Core, store: cfg.Store, log: cfg.Logger, now: cfg.Now, ipHeader: cfg.ClientIPHeader,
 		flows: newFlows(), apps: appLogins{m: map[string]*appLogin{}}, reqs: map[*inFlight]struct{}{},
+		tries: limiter{m: map[string]*tries{}}, totps: pendingTOTPs{m: map[string]pendingTOTP{}},
+		prevCookies: map[string]prevCookie{}, challenges: map[string]challenge{},
 		stop: make(chan struct{}), done: make(chan struct{}),
 	}
 	if w.log == nil {
@@ -221,6 +247,7 @@ func New(cfg Config) (*Web, error) {
 	w.st = newMemState(s)
 	w.mu.Lock()
 	err = w.commitLocked(w.expiredLocked(w.now()))
+
 	w.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -417,7 +444,7 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 		if !w.public { // ir_web off: the browser on this machine is the host's page
 			switch {
 			case !crossSite:
-				w.forward(rw, gate.AsHost(stripped(r)), "", "", site)
+				w.forward(rw, gate.AsHost(stripped(r)), "", "", time.Time{}, site)
 			case open:
 				site(rw, stripped(r))
 			default:
@@ -425,7 +452,7 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 			}
 			return
 		}
-		sess, ok := w.identify(r, w.now())
+		sess, until, ok := w.identifyCookie(r, w.now())
 		switch {
 		case ok && !crossSite:
 			r = stripped(r)
@@ -435,7 +462,7 @@ func (w *Web) Handler(core, app http.Handler) http.Handler {
 			if !isUpgrade(r) {
 				rw = &privateWriter{ResponseWriter: rw}
 			}
-			w.forward(rw, r, sess.Hash, sess.Login, site)
+			w.forward(rw, r, sess.ID, sess.Login, until, site)
 		case open:
 			site(rw, stripped(r))
 		case ok:
@@ -521,7 +548,7 @@ func (w *Web) serveLocal(rw http.ResponseWriter, r *http.Request, site http.Hand
 		writeJSON(rw, http.StatusForbidden, apiError{"bad_origin"})
 		return
 	}
-	w.forward(rw, gate.AsHost(stripped(r)), "", "", site)
+	w.forward(rw, gate.AsHost(stripped(r)), "", "", time.Time{}, site)
 }
 
 // stripped is r without ir_web's cookie: the core never sees one. (Satori-Platform and
@@ -541,12 +568,12 @@ func stripped(r *http.Request) *http.Request {
 
 // forward serves r by site under a context ir_web ends as the browser's session does (logout,
 // expiry, removal) or as ir_web is replaced (CloseAll).
-func (w *Web) forward(rw http.ResponseWriter, r *http.Request, session, login string, site http.HandlerFunc) {
+func (w *Web) forward(rw http.ResponseWriter, r *http.Request, session, login string, until time.Time, site http.HandlerFunc) {
 	ctx, cancel := context.WithCancel(r.Context())
 	if session != "" {
 		ctx = context.WithValue(ctx, sessionKey{}, session)
 	}
-	f := &inFlight{session: session, login: login, cancel: cancel}
+	f := &inFlight{session: session, login: login, until: until, cancel: cancel}
 	w.reqMu.Lock()
 	w.reqs[f] = struct{}{}
 	w.reqMu.Unlock()
@@ -580,39 +607,66 @@ func (w *Web) CloseAll() { w.cancel(func(*inFlight) bool { return true }) }
 
 // identify finds the login behind r's session cookie.
 func (w *Web) identify(r *http.Request, now time.Time) (Session, bool) {
+	s, _, ok := w.identifyCookie(r, now)
+	return s, ok
+}
+
+// identifyCookie finds the device's login behind r's cookie, and when that cookie ends: the
+// session's current one, or the one before it till its end (another tab may not have the next
+// yet). A session expired (kept for 续期) is no login; one past keeping goes.
+func (w *Web) identifyCookie(r *http.Request, now time.Time) (Session, time.Time, bool) {
 	c, err := r.Cookie(CookieName)
 	if err != nil || !gate.WellFormedSecret(c.Value) {
-		return Session{}, false
+		return Session{}, time.Time{}, false
 	}
 	h := gate.HashSecret(c.Value)
 	w.mu.Lock()
-	s, found := w.st.sessions[h]
-	if !found {
+	id, current := w.st.byHash[h]
+	var until time.Time
+	if current {
+		until = w.st.sessions[id].cookieEnd()
+	} else if p, ok := w.prevCookies[h]; ok && now.Before(p.until) {
+		id, until = p.id, p.until
+	}
+	s, found := w.st.sessions[id]
+	if !found || !now.Before(until) {
 		w.mu.Unlock()
-		return Session{}, false
+		return Session{}, time.Time{}, false
 	}
 	info, live := w.core.Endpoint(s.Login)
-	if !live || info.Kind != gate.KindPanel || sessionExpired(s, now) {
-		w.commitLocked(Change{DeleteSessions: []string{h}})
+	if !live || info.Kind != gate.KindPanel || sessionGone(s, now) {
+		w.commitLocked(Change{DeleteSessions: []string{s.ID}})
 		w.mu.Unlock()
-		w.cancel(func(f *inFlight) bool { return f.session == h })
-		return Session{}, false
+		w.cancel(func(f *inFlight) bool { return f.session == s.ID })
+		return Session{}, time.Time{}, false
+	}
+	if sessionExpired(s, now) { // kept for 续期, no longer a login
+		w.mu.Unlock()
+		w.cancel(func(f *inFlight) bool { return f.session == s.ID })
+		return Session{}, time.Time{}, false
 	}
 	if now.Sub(s.LastSeenAt) >= touchEvery {
 		s.LastSeenAt = now
 		w.commitLocked(Change{Sessions: []Session{s}})
 	}
 	w.mu.Unlock()
-	return s, true
+	return s, until, true
 }
 
-func sessionExpired(s Session, now time.Time) bool {
-	idle := IdleTimeout
-	if s.App {
-		idle = AppIdleTimeout
+// cookieEnd is when s's current cookie ends: CookieUntil for a device with a key; its whole life
+// for one without (未绑定) or from before.
+func (s Session) cookieEnd() time.Time {
+	if len(s.PubKey) > 0 && !s.CookieUntil.IsZero() {
+		return s.CookieUntil
 	}
-	return !now.Before(s.ExpiresAt) || now.Sub(s.LastSeenAt) >= idle
+	return s.ExpiresAt
 }
+
+// sessionExpired: s is no longer a login (its 180 days are over); its row may still be kept.
+func sessionExpired(s Session, now time.Time) bool { return !now.Before(s.ExpiresAt) }
+
+// sessionGone: s's row is not kept any more either.
+func sessionGone(s Session, now time.Time) bool { return !now.Before(s.ExpiresAt.Add(KeepExpired)) }
 
 // unauthenticated sends a browser navigation to the login page, anything else a 401.
 func (w *Web) unauthenticated(rw http.ResponseWriter, r *http.Request) {
@@ -652,21 +706,78 @@ func (w *Web) commitLocked(c Change) error {
 	return nil
 }
 
-// newSessionLocked is a session of login in the browser r came from, logged in with passkey (a
-// credential ID).
-func (w *Web) newSessionLocked(login string, passkey []byte, r *http.Request, now time.Time) (string, Session) {
-	token := gate.NewSecret()
-	return token, Session{
-		Hash:       gate.HashSecret(token),
+// newSessionLocked is a device's login of login in the browser r came from, come via (ViaIssue…),
+// with passkey (a credential ID) if one logged it in, bound to the device's key pub (PKIX; nil
+// for none: 未绑定, UnboundTTL); its first cookie's value.
+func (w *Web) newSessionLocked(login, via string, passkey, pub []byte, r *http.Request, now time.Time) (string, Session) {
+	s := Session{
+		ID:         w.newSessionIDLocked(),
 		Login:      login,
+		Via:        via,
+		PubKey:     pub,
+		Platform:   platformOf(r.UserAgent()),
+		Place:      w.placeOf(r),
 		Passkey:    passkey,
 		Device:     deviceOfBrowser(r),
 		CreatedAt:  now,
 		LastSeenAt: now,
-		ExpiresAt:  now.Add(AbsoluteTimeout),
+		ExpiresAt:  now.Add(SessionTTL),
+	}
+	if len(pub) == 0 {
+		s.ExpiresAt = now.Add(UnboundTTL)
+	}
+	token := w.nextCookieLocked(&s, now)
+	return token, s
+}
+
+// nextCookieLocked gives s its next cookie (its value): the one before stays good till its end.
+func (w *Web) nextCookieLocked(s *Session, now time.Time) string {
+	if s.Hash != "" && now.Before(s.cookieEnd()) {
+		w.prevCookies[s.Hash] = prevCookie{id: s.ID, until: s.cookieEnd()}
+	}
+	token := gate.NewSecret()
+	s.Hash = gate.HashSecret(token)
+	s.CookieUntil = now.Add(CookieTTL)
+	if len(s.PubKey) == 0 || s.CookieUntil.After(s.ExpiresAt) {
+		s.CookieUntil = s.ExpiresAt
+	}
+	return token
+}
+
+// prevCookie is a session's cookie before its current one.
+type prevCookie struct {
+	id    string
+	until time.Time
+}
+
+func (w *Web) newSessionIDLocked() string {
+	for {
+		id := gate.NewID(5)
+		if !slices.ContainsFunc(slices.Collect(maps.Values(w.st.sessions)), func(s Session) bool { return s.ID == id }) {
+			return id
+		}
 	}
 }
 
+// placeOf is the country r's client is in as Cloudflare says (CF-IPCountry), when r came through
+// it (a loopback peer, as the client's address is trusted from); "" if not known.
+func (w *Web) placeOf(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return ""
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Unmap().IsLoopback() {
+		return ""
+	}
+	c := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
+	if len(c) != 2 || c == "XX" || c == "T1" || c[0] < 'A' || c[0] > 'Z' || c[1] < 'A' || c[1] > 'Z' {
+		return ""
+	}
+	return c
+}
+
+// hasPasskeyLocked: some login of ir_web there has a passkey: the login page offers it.
 func (w *Web) hasPasskeyLocked() bool {
 	for _, c := range w.st.creds {
 		if len(c.Passkeys) > 0 {
@@ -742,25 +853,47 @@ func (w *Web) loop() {
 	}
 }
 
-// sweep drops expired sessions and invites and ends the requests left without a session.
+// sweep drops the sessions and invites past keeping and ends the requests left without a live
+// session.
 func (w *Web) sweep() {
 	now := w.now()
 	w.mu.Lock()
 	w.commitLocked(w.expiredLocked(now))
 	sessions := make(map[string]bool, len(w.st.sessions))
-	for h := range w.st.sessions {
-		sessions[h] = true
+	for id, s := range w.st.sessions {
+		if !sessionExpired(s, now) {
+			sessions[id] = true
+		}
+	}
+	for h, p := range w.prevCookies {
+		if !now.Before(p.until) {
+			delete(w.prevCookies, h)
+		}
+	}
+	for l, p := range w.totps.m {
+		if !now.Before(p.expires) {
+			delete(w.totps.m, l)
+		}
+	}
+	for n, c := range w.challenges {
+		if !now.Before(c.expires) {
+			delete(w.challenges, n)
+		}
 	}
 	w.mu.Unlock()
-	w.cancel(func(f *inFlight) bool { return f.session != "" && !sessions[f.session] })
+	// A request whose session is gone, or whose cookie has ended (a stream opened with a cookie
+	// copied from the browser stays no longer than that cookie): its device gets the next cookie
+	// by its key and opens it again.
+	w.cancel(func(f *inFlight) bool { return f.session != "" && (!sessions[f.session] || !now.Before(f.until)) })
 	w.flows.prune(now)
+	w.tries.prune(now)
 }
 
 func (w *Web) expiredLocked(now time.Time) Change {
 	var ch Change
-	for h, s := range w.st.sessions {
-		if info, ok := w.core.Endpoint(s.Login); !ok || info.Kind != gate.KindPanel || sessionExpired(s, now) {
-			ch.DeleteSessions = append(ch.DeleteSessions, h)
+	for id, s := range w.st.sessions {
+		if info, ok := w.core.Endpoint(s.Login); !ok || info.Kind != gate.KindPanel || sessionGone(s, now) {
+			ch.DeleteSessions = append(ch.DeleteSessions, id)
 		}
 	}
 	for id, inv := range w.st.invites {

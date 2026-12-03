@@ -159,16 +159,17 @@ type Button struct {
 
 // Event is an EVENT's body.
 type Event struct {
-	SN        int64    `json:"sn"`
-	Type      string   `json:"type"`
-	Timestamp int64    `json:"timestamp"`
-	Login     *Login   `json:"login,omitempty"`
-	Channel   *Channel `json:"channel,omitempty"`
-	Guild     *Guild   `json:"guild,omitempty"`
-	Message   *Message `json:"message,omitempty"`
-	User      *User    `json:"user,omitempty"`
-	Operator  *User    `json:"operator,omitempty"`
-	Button    *Button  `json:"button,omitempty"`
+	SN        int64        `json:"sn"`
+	Type      string       `json:"type"`
+	Timestamp int64        `json:"timestamp"`
+	Login     *Login       `json:"login,omitempty"`
+	Channel   *Channel     `json:"channel,omitempty"`
+	Guild     *Guild       `json:"guild,omitempty"`
+	Message   *Message     `json:"message,omitempty"`
+	User      *User        `json:"user,omitempty"`
+	Operator  *User        `json:"operator,omitempty"`
+	Member    *GuildMember `json:"member,omitempty"` // guild-member-added, -removed
+	Button    *Button      `json:"button,omitempty"`
 	// Emoji: reaction-added's and reaction-removed's (Satori's reaction resource).
 	Emoji *Emoji `json:"emoji,omitempty"`
 	// Iridium's own (Satori's extension fields): _type "iridium", _data an EventData.

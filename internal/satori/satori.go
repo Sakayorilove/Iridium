@@ -7,7 +7,6 @@ package satori
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +53,9 @@ type Caller struct {
 // LoginInfo is an approved login of an app.
 type LoginInfo struct {
 	ID, Name string
+	// Shown, Avatar: an app's login as its bot is shown (Iridium's to say, as a platform's): its
+	// name ("": Name) and face (a data: URL; "" none).
+	Shown, Avatar string
 }
 
 // SendResult is what a message sent did (message.create's _data): its input's
@@ -184,9 +186,10 @@ type RecordGuard interface {
 
 // Service serves /v1/ and turns the sessions' notices into events.
 type Service struct {
-	b    Backend
-	logf func(string, ...any)
-	out  *outbox
+	names namedCache // Named, a moment kept (mentions.go)
+	b     Backend
+	logf  func(string, ...any)
+	out   *outbox
 
 	qmu   sync.Mutex
 	queue []noticed
@@ -262,7 +265,7 @@ func (s *Service) Note(ch, text, origin string, ev *channel.Event) int64 {
 	if err != nil || !isNew {
 		return 0
 	}
-	s.tell(m, "note", origin, 0)
+	s.tell(m, "note", origin)
 	return m.Seq
 }
 
@@ -526,23 +529,26 @@ func (s *Service) logins(app string, sns map[string]int64) []Login {
 // ID; Satori-Platform may say either.
 const Platform = "iridium"
 
-// irName and irAvatar are an app's login as it sees itself (a bot: Koishi's status shows it):
-// Iridium, with Iridium's mark, in place (a data: URL needs no address of Iridium's nor its
-// TOKEN). The page's logins and the host's are people: their own names.
-const irName = "Iridium"
-
-var irAvatar = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2b2b2b"/><path d="M20 18h6v28h-6zM32 28h5.6v3.2c1.4-2.4 3.6-3.6 6.4-3.6v5.8c-3.8 0-6.2 1.6-6.2 6V46H32z" fill="#f4f4f4"/></svg>`))
-
 // person: app's logins are people (the page's, the host's), not a bot of an app.
 func person(app string) bool { return app == "ir_web" || app == "local" }
 
 // samePlatform: what Satori-Platform says names app.
 func samePlatform(p, app string) bool { return p == app || p == Platform }
 
+// loginOf is login l of app as Satori says it. An app's login is a bot whose name and face
+// Iridium decides, as a platform does (kumo, 2026-12-02; Backend.Logins: the app's name for its
+// one login); its face, a data: URL, only where the login is told whole (READY, login.get, login-*
+// events), not in each event.
 func loginOf(app string, l LoginInfo, sn int64, full bool) Login {
 	u := &User{ID: l.ID, Name: l.Name}
 	if !person(app) {
-		u = &User{ID: l.ID, Name: irName, Nick: l.Name, Avatar: irAvatar, IsBot: true}
+		u.IsBot = true
+		if l.Shown != "" {
+			u.Name = l.Shown
+		}
+		if full {
+			u.Avatar = l.Avatar
+		}
 	}
 	out := Login{SN: sn, Platform: Platform, User: u}
 	if full {
@@ -559,7 +565,13 @@ func (s *Service) loginGet(_ context.Context, c Caller, _ []byte) (any, error) {
 			sn = int64(i + 1)
 		}
 	}
-	return loginOf(c.App, LoginInfo{ID: c.Login, Name: c.LoginName}, sn, true), nil
+	l := LoginInfo{ID: c.Login, Name: c.LoginName}
+	for _, x := range s.b.Logins(c.App) {
+		if x.ID == c.Login {
+			l = x
+		}
+	}
+	return loginOf(c.App, l, sn, true), nil
 }
 
 func (s *Service) userGet(_ context.Context, c Caller, body []byte) (any, error) {

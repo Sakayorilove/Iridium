@@ -108,14 +108,18 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 
 func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 	if mid := r.URL.Query().Get("machine"); mid != "" {
-		if err := s.needTrust(callerOf(r)); err != nil {
+		if c := callerOf(r); s.ownComputer(c, mid) {
+			s.remoteFolders(w, r, mid, r.URL.Query().Get("path"))
+			return
+		}
+		if err := s.needNonGuest(callerOf(r)); err != nil {
 			s.error(w, err)
 			return
 		}
 		s.remoteFolders(w, r, mid, r.URL.Query().Get("path"))
 		return
 	}
-	if err := s.needTrust(callerOf(r)); err != nil {
+	if err := s.needNonGuest(callerOf(r)); err != nil {
 		s.error(w, err)
 		return
 	}
@@ -136,9 +140,13 @@ func (s *Server) makeFolder(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	// A trusted one's (docs/api.md "身份"), here or at another computer.
+	// One not a guest's (docs/api.md "身份"), here or at another computer.
 	c := callerOf(r)
-	if err := s.needTrust(c); err != nil {
+	if req.Machine != "" && s.ownComputer(c, req.Machine) {
+		s.remoteMkdir(w, r, req)
+		return
+	}
+	if err := s.needNonGuest(c); err != nil {
 		s.error(w, err)
 		return
 	}

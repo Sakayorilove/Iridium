@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,7 @@ func webUTC(st webapp.State) string {
 		for j := range c.Passkeys {
 			c.Passkeys[j].CreatedAt, c.Passkeys[j].LastUsedAt = c.Passkeys[j].CreatedAt.UTC(), c.Passkeys[j].LastUsedAt.UTC()
 		}
+		c.TOTPAt = c.TOTPAt.UTC()
 	}
 	for i := range st.Invites {
 		st.Invites[i].CreatedAt, st.Invites[i].ExpiresAt = st.Invites[i].CreatedAt.UTC(), st.Invites[i].ExpiresAt.UTC()
@@ -36,6 +38,7 @@ func webUTC(st webapp.State) string {
 	for i := range st.Sessions {
 		l := &st.Sessions[i]
 		l.CreatedAt, l.LastSeenAt, l.ExpiresAt = l.CreatedAt.UTC(), l.LastSeenAt.UTC(), l.ExpiresAt.UTC()
+		l.CookieUntil, l.RenewLockedUntil = l.CookieUntil.UTC(), l.RenewLockedUntil.UTC()
 	}
 	b, _ := json.Marshal(st)
 	return string(b)
@@ -56,13 +59,26 @@ func TestGateStore(t *testing.T) {
 	t0 := time.Date(2026, 11, 5, 12, 0, 0, 123456789, time.UTC)
 	panel := gate.Endpoint{ID: "aaaaaaaaaaaaaaaa", Name: "mac", Kind: gate.KindPanel,
 		Avatar: []byte{0x89, 'P', 'N', 'G'}, AvatarVersion: "v1", CreatedAt: t0, LastSeenAt: t0.Add(time.Minute), ApprovedAt: t0}
+	sealed, err := s.Web().(webapp.Sealer).Seal("ir_web totp:"+panel.ID, []byte("the secret"))
+	if err != nil || bytes.Contains(sealed, []byte("the secret")) {
+		t.Fatalf("sealed: %v", err)
+	}
+	if v, err := s.Web().(webapp.Sealer).Open("ir_web totp:"+panel.ID, sealed); err != nil || string(v) != "the secret" {
+		t.Fatalf("opened: %q %v", v, err)
+	}
+	if _, err := s.Web().(webapp.Sealer).Open("ir_web totp:other", sealed); err == nil {
+		t.Fatal("opened for another login")
+	}
 	cred := webapp.Cred{Login: panel.ID, UserHandle: []byte{1, 2, 3},
-		Passkeys: []webapp.Passkey{{Credential: webauthn.Credential{ID: []byte("cred"), PublicKey: []byte("pk")}, CreatedAt: t0, LastUsedAt: t0}}}
+		Passkeys: []webapp.Passkey{{Credential: webauthn.Credential{ID: []byte("cred"), PublicKey: []byte("pk")}, CreatedAt: t0, LastUsedAt: t0}},
+		TOTP:     sealed, TOTPAt: t0, TOTPStep: 42}
 	bot := gate.Endpoint{ID: "bbbbbbbbbbbbbbbb", Name: "bot", Kind: gate.KindChannel, Type: "computer", TokenHash: "abc", CreatedAt: t0.Add(time.Second)}
 	other := gate.Endpoint{ID: "cccccccccccccccc", Name: "mac", Kind: gate.KindChannel, CreatedAt: t0.Add(2 * time.Second)}
 	setup := webapp.Invite{ID: "setup", Hash: "h0", Setup: true, CreatedAt: t0}
 	inv := webapp.Invite{ID: "invite01", Hash: "h1", Name: "pad", Perms: []byte(`{"_perms":{"agents":["pi"],"scope":["*"]}}`), CreatedAt: t0, ExpiresAt: t0.Add(10 * time.Minute)}
-	login := webapp.Session{Hash: "s1", Login: panel.ID, CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(7 * 24 * time.Hour)}
+	login := webapp.Session{ID: "s1", Hash: "c1", CookieUntil: t0.Add(10 * time.Minute), PubKey: []byte("pub"), Login: panel.ID, Via: "issue",
+		Platform: "Mac · Chrome", Place: "JP", Fails: 3, RenewLockedUntil: t0.Add(time.Hour), App: true,
+		CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(7 * 24 * time.Hour)}
 	if err := web.Apply(webapp.Change{Creds: []webapp.Cred{cred}}); err == nil {
 		t.Error("passkeys for a login not there")
 	}
@@ -78,6 +94,12 @@ func TestGateStore(t *testing.T) {
 	gotWeb, err := web.Load()
 	if err != nil || webUTC(gotWeb) != webUTC(wantWeb) {
 		t.Fatalf("round trip:\n got %s\nwant %s\n%v", webUTC(gotWeb), webUTC(wantWeb), err)
+	}
+	// The next cookie: the same row, by its ID.
+	login.Hash = "c2"
+	must(t, web.Apply(webapp.Change{Sessions: []webapp.Session{login}}))
+	if st, _ := web.Load(); len(st.Sessions) != 1 || st.Sessions[0].Hash != "c2" {
+		t.Fatalf("the next cookie: %+v", st.Sessions)
 	}
 	if !gotWeb.Invites[1].ExpiresAt.IsZero() || !got.Endpoints[1].LastSeenAt.IsZero() {
 		t.Errorf("zero times: %+v %+v", gotWeb.Invites[1], got.Endpoints[1])
@@ -185,30 +207,30 @@ func TestMigrateToApps(t *testing.T) {
 	if box.Kind != gate.KindChannel || box.Type != "computer" || box.AvatarVersion != "av2" {
 		t.Errorf("box: %+v", box)
 	}
-	// Invites (51): the --owner one (Claude's, 26) and the plain one make trusted logins; the
-	// setup link is still one.
+	// Invites (51, 56): the --owner one (Claude's, 26) and the plain one make logins not guests;
+	// the setup link is still one.
 	inv := map[string]webapp.Invite{}
 	for _, i := range wst.Invites {
 		inv[i.ID] = i
 	}
 	for _, id := range []string{f.Owner, f.Plain} {
-		if string(inv[id].Perms) != `{"class":"trusted"}` {
+		if string(inv[id].Perms) != `{"guest":false}` {
 			t.Errorf("invite %s: %s", id, inv[id].Perms)
 		}
 	}
 	if !inv["setup"].Setup || inv[f.Owner].Name != "phone" {
 		t.Errorf("invites: %+v", inv)
 	}
-	// Trust (51): the logins of ir_web trusted, the apps given all trusted, the computer the first
-	// login's.
+	// 51, 56: the logins of ir_web not guests, the apps given all not guests, the computer the
+	// first login's.
 	for _, id := range []string{f.Mac, f.Pad} {
-		if c, err := s.LoginClass(id); err != nil || c != ClassTrusted {
-			t.Errorf("%s's class: %q %v", id, c, err)
+		if g, err := s.LoginGuest(id); err != nil || g {
+			t.Errorf("%s, a guest: %v", id, err)
 		}
 	}
 	for _, id := range []string{f.QQ, f.Box} {
-		if ok, err := s.AppTrusted(id); err != nil || !ok {
-			t.Errorf("%s not trusted: %v", id, err)
+		if ok, err := s.AppGuest(id); err != nil || ok {
+			t.Errorf("%s, a guest: %v", id, err)
 		}
 	}
 	if box.Owner != f.Mac || qq.Owner != "" {

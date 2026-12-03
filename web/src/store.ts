@@ -2,7 +2,7 @@
 // stream last brought it, and what else the page keeps live in memory (the stream's own state, the
 // round trip). Components read them with useCarried; nothing is a patch.
 import { useRef, useSyncExternalStore } from "react";
-import type { Needs, PairWindow, Context, Session, SessionState, UpdateState } from "./api/types.gen";
+import type { Needs, Context, Session, SessionState, UpdateState } from "./api/types.gen";
 
 const states = new Map<string, unknown>();
 const subs = new Map<string, Set<() => void>>();
@@ -132,7 +132,6 @@ export const useUpdateState = () => useCarried<UpdateState>("update");
 export const useConfirms = () => useCarried<Needs>("needs")?.pending ?? NONE;
 const NONE: Needs["pending"] = [];
 /** Pairing: whether apps may ask to pair (on till turned off). */
-export const usePairing = () => useCarried<PairWindow>("pairing");
 
 /** The stream: null before it first opens, then whether it is open; rtt, the last round trip in ms. */
 export type Link = { live: boolean | null; rtt: number | null };

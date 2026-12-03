@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -70,10 +72,26 @@ func TestCLIAtMachine(t *testing.T) {
 	if _, _, errs, exit := run(tok, "run", "--", "id"); exit != 1 || !strings.Contains(errs, "runs on the host") {
 		t.Errorf("run from there: %d %q", exit, errs)
 	}
-	if _, _, errs, exit := run(tok, "api", "POST", "internal/files/copy", "from=a", "to=b"); exit != 1 || errs == "" {
-		t.Errorf("copy from there: %d %q", exit, errs)
+	// ir sh and ir cp from there (kumo, 2026-12-03): ir api's shell and files/copy, short.
+	if _, out, errs, exit := run(tok, "sh", "host:"+l.work, "--", "echo", "sh-$((40+2))", "&&", "pwd"); exit != 0 || !strings.Contains(out, "sh-42") || !strings.Contains(out, l.work) {
+		t.Errorf("ir sh host from there: %d %q %q", exit, out, errs)
 	}
-	if _, out, errs, exit := run(tok, "--help"); exit != 0 || !strings.Contains(out, "ir api") || strings.Contains(out, "ir run [") {
+	if _, _, errs, exit := run(tok, "sh", "host", "--", "exit", "3"); exit != 3 {
+		t.Errorf("ir sh's exit code: %d %q", exit, errs)
+	}
+	if err := os.WriteFile(filepath.Join(l.work, "a.txt"), []byte("copied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, errs, exit := run(tok, "cp", filepath.Join(l.work, "a.txt"), filepath.Join(l.work, "b.txt")); exit != 0 {
+		t.Errorf("ir cp from there: %d %q %q", exit, out, errs)
+	} else if b, _ := os.ReadFile(filepath.Join(l.work, "b.txt")); string(b) != "copied" {
+		t.Errorf("ir cp from there wrote %q", b)
+	}
+	// files/copy on HTTP is an agent's at another computer alone: not a Bot's own TOKEN.
+	if code := l.do(b.Token, "POST", "/v1/internal/files/copy", map[string]any{"from": "a", "to": "b"}, nil); code != http.StatusForbidden {
+		t.Errorf("files/copy with the Bot's TOKEN: %d", code)
+	}
+	if _, out, errs, exit := run(tok, "--help"); exit != 0 || !strings.Contains(out, "ir api") || !strings.Contains(out, "ir sh ") || !strings.Contains(out, "ir cp ") || strings.Contains(out, "ir run [") {
 		t.Errorf("help there: %d %q %q", exit, out, errs)
 	}
 	// Not with a channel's own TOKEN, nor a session TOKEN no session has.

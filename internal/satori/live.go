@@ -199,7 +199,7 @@ func (s *Service) Settle(ss api.Session, twin int64, id, text string, origin str
 	if d.Final {
 		told = "reply"
 	}
-	s.tellSaid(m, told, origin, 0)
+	s.tellSaid(m, told, origin)
 	return m.Seq
 }
 
@@ -397,7 +397,7 @@ func (s *Service) say(id, text, origin string) {
 	}
 	st.seq, st.carrier, st.last, st.whole = 0, m.Seq, text, false
 	st.text.Reset()
-	s.flush(id, "progress", origin, 0)
+	s.flush(id, "progress", origin)
 	others, err := s.log.Sync(id)
 	if err != nil {
 		s.logf("satori: channel of %s: %v", id, err)
@@ -407,7 +407,7 @@ func (s *Service) say(id, text, origin string) {
 		if o.Kind == channel.KindUser {
 			kind = "user"
 		}
-		s.tell(o, kind, origin, 0)
+		s.tell(o, kind, origin)
 	}
 	if cur, ok := s.log.Get(id, m.Seq); ok {
 		m = cur // found in its record meanwhile

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -128,7 +127,13 @@ func (s *Service) authorOf(m channel.Message, agentsSeen map[string]*User) *User
 	if m.D.Script != "" {
 		return &User{ID: m.Author, Name: m.D.Script, IsBot: true}
 	}
-	return &User{ID: m.Author, Name: m.Name}
+	u := &User{ID: m.Author, Name: m.Name}
+	if n, ok := s.b.(UserNamer); ok && strings.Contains(m.Author, "/") {
+		if name, ok := n.UserName(m.Author); ok {
+			u.Name = name
+		}
+	}
+	return u
 }
 
 // logContent is m's words as content, without its files.
@@ -169,9 +174,10 @@ func fileOwner(m channel.Message) string {
 
 // logMessage is m as c reads it: its files as c's login may fetch them.
 func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Guild, seen map[string]*User) Message {
-	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.logContent(m), Channel: ch, Guild: guild,
+	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.forApp(c.App, m.Channel, s.logContent(m)), Channel: ch, Guild: guild,
 		User: s.authorOf(m, seen), CreatedAt: m.At, UpdatedAt: m.Edited, Data: logData(m)}
 	out.Content += fileElements(c.App, c.Login, fileOwner(m), s.logFiles(m))
+	out.User = ownUser(c.App, out.User)
 	// The files' paths only for the pages (ir_web, the host): an app gets the counts.
 	out.Content += activityElement(s.placed(m), c.Only) + workElement(m.D.Work)
 	if m.Kind == channel.KindAsk && m.D.Card != "" {
@@ -313,8 +319,8 @@ func (s *Service) logged(ch, id string) (channel.Message, bool) {
 }
 
 // tell sends message m of the log as message-created (kind: user, progress, reply, error) to
-// those who see its channel; denied, on a reply: how many steps auto mode turned down.
-func (s *Service) tell(m channel.Message, kind, origin string, denied int) {
+// those who see its channel.
+func (s *Service) tell(m channel.Message, kind, origin string) {
 	st, err := s.b.Session(m.Channel)
 	if err != nil {
 		return
@@ -322,9 +328,6 @@ func (s *Service) tell(m channel.Message, kind, origin string, denied int) {
 	// Its _data as message.list gives it (a person's input, an agent's session and block): a page
 	// that hears it live tells it apart as one that reads it later does.
 	msg := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.logContent(m), User: s.authorOf(m, nil), CreatedAt: m.At, Data: logData(m)}
-	if denied > 0 {
-		msg.Content = Escape(s.b.Mask(strings.TrimSpace(m.Text + fmt.Sprintf("\n\n（auto 拦了 %d 步）", denied))))
-	}
 	msg.Content += activityElement(m.D.Activity, false)
 	s.emitOf(st.Session, fileOwner(m), Event{Type: "message-created", Message: &msg, User: msg.User}, s.logFiles(m), kind, origin)
 	// What an agent said in its turn; what it sent with ir went to whom it names as it was sent.
@@ -347,13 +350,13 @@ func (s *Service) hear(session, text, origin string) {
 		s.logf("satori: channel of %s: %v", session, err)
 		return
 	}
-	s.flush(session, "progress", origin, 0)
+	s.flush(session, "progress", origin)
 	for _, o := range others {
 		kind := "progress"
 		if o.Kind == channel.KindUser {
 			kind = "user"
 		}
-		s.tell(o, kind, origin, 0)
+		s.tell(o, kind, origin)
 	}
 	s.mu.Lock()
 	s.held[session] = said
@@ -362,7 +365,7 @@ func (s *Service) hear(session, text, origin string) {
 }
 
 // flush tells what session's agent said last, as kind (reply: the last of its turn).
-func (s *Service) flush(session, kind, origin string, denied int) {
+func (s *Service) flush(session, kind, origin string) {
 	s.mu.Lock()
 	held, ok := s.held[session]
 	delete(s.held, session)
@@ -375,20 +378,17 @@ func (s *Service) flush(session, kind, origin string, denied int) {
 	} else if cur, ok := s.log.Get(held.Channel, held.Seq); ok {
 		held = cur // found in the record meanwhile: its files
 	}
-	s.tellSaid(held, kind, origin, denied)
+	s.tellSaid(held, kind, origin)
 }
 
 // tellSaid is tell for what an agent said in its turn: whole, to the connections that take
 // messages whole; to those that take them live (they have it since it began) as it is now.
-func (s *Service) tellSaid(m channel.Message, kind, origin string, denied int) {
+func (s *Service) tellSaid(m channel.Message, kind, origin string) {
 	st, err := s.b.Session(m.Channel)
 	if err != nil {
 		return
 	}
 	msg := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.logContent(m), User: s.authorOf(m, nil), CreatedAt: m.At, Data: logData(m)}
-	if denied > 0 {
-		msg.Content = Escape(s.b.Mask(strings.TrimSpace(m.Text + fmt.Sprintf("\n\n（auto 拦了 %d 步）", denied))))
-	}
 	live := msg
 	msg.Content += activityElement(m.D.Activity, false)
 	s.emitTo(toWhole, false, st.Session, fileOwner(m), Event{Type: "message-created", Message: &msg, User: msg.User}, s.logFiles(m), kind, origin)

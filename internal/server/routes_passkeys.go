@@ -1,7 +1,8 @@
 package server
 
-// The passkeys of a login of ir_web, one per device (docs/web.md "Passkey"): listed, added by a
-// one-time link, set to a device, removed. A person on that login, or one who manages, may.
+// The passkeys of a login of ir_web, one per device (docs/web.md "通行密钥"): listed, bound from
+// the login's own page (a login not a guest, or a guest allowed to bind itself), set to a device,
+// removed. A person on that login, or one who manages, lists, sets and removes them.
 
 import (
 	"errors"
@@ -15,22 +16,22 @@ import (
 func (s *Server) passkeyRoutes(mux *http.ServeMux) {
 	const base = "/v1/internal/apps/ir_web/logins/{login}/passkeys"
 	mux.HandleFunc("GET "+base, s.passkeyLogin(s.listPasskeys))
-	mux.HandleFunc("POST "+base, s.passkeyLogin(s.addPasskey))
+	mux.HandleFunc("POST "+base+"/options", s.binding(s.passkeyOptions))
+	mux.HandleFunc("POST "+base, s.binding(s.bindPasskey))
 	mux.HandleFunc("PUT "+base+"/{passkey}/device", s.passkeyLogin(s.setPasskeyDevice))
 	mux.HandleFunc("DELETE "+base+"/{passkey}", s.passkeyLogin(s.removePasskey))
-	mux.HandleFunc("DELETE "+base+"/links/{link}", s.passkeyLogin(s.dropPasskeyLink))
+	s.deviceRoutes(mux) // routes_devices.go
 }
 
-var errPasskeys = errors.New("only a person on that login, or one who manages, handles its passkeys")
+var errPasskeys = errors.New("only a person on that login, or one who manages, handles its passkeys and devices")
 
 // passkeyLogin lets through a person (never an agent) on the login {login} names, or one who
-// manages, with that login of ir_web found: h gets its ID.
+// manages, with that login of ir_web found: h gets it.
 func (s *Server) passkeyLogin(h func(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := callerOf(r)
-		info, ok := s.gate().Find(r.PathValue("login"))
-		if !ok || info.Kind != gate.KindPanel {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+		info, ok := s.webLogin(w, r)
+		if !ok {
 			return
 		}
 		if c.byAgent() || !(s.manager(c) || (c.Web() && c.ID() == info.ID)) {
@@ -41,32 +42,56 @@ func (s *Server) passkeyLogin(h func(w http.ResponseWriter, r *http.Request, log
 	}
 }
 
+// webLogin is the login of ir_web {login} names; answered if there is none.
+func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) (gate.EndpointInfo, bool) {
+	info, ok := s.gate().Find(r.PathValue("login"))
+	if !ok || info.Kind != gate.KindPanel {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+		return info, false
+	}
+	return info, true
+}
+
 func (s *Server) listPasskeys(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	out := api.Passkeys{Passkeys: []api.Passkey{}, Links: []api.PasskeyLink{}}
+	out := api.Passkeys{Passkeys: []api.Passkey{}}
 	for _, p := range s.web().Passkeys(login.ID, callerOf(r).web) {
 		out.Passkeys = append(out.Passkeys, api.Passkey{ID: p.ID, Name: p.Name, Device: api.Device(p.Device), Auto: p.Auto,
 			Current: p.Current, CreatedAt: ms(p.CreatedAt), LastUsedAt: ms(p.LastUsedAt)})
 	}
-	for _, l := range s.web().PasskeyLinks(login.ID) {
-		out.Links = append(out.Links, api.PasskeyLink{ID: l.ID, CreatedAt: ms(l.CreatedAt), ExpiresAt: ms(l.ExpiresAt)})
-	}
 	reply(w, http.StatusOK, out)
 }
 
-// addPasskey makes the one-time link that adds a passkey to the login, shown once (and as a QR
-// code): opened on another device, that device is the login too.
-func (s *Server) addPasskey(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	link, err := s.web().AddPasskeyLink(login.ID)
+// passkeyOptions begins binding a passkey on the device asking: navigator.credentials.create's
+// options.
+func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
+	flow, options, err := s.web().BindPasskeyOptions(login.ID)
 	if err != nil {
 		s.gateDone(w, err)
 		return
 	}
-	out := api.Invite{ID: link.ID, Name: login.Name, URL: link.URL, ExpiresAt: ms(link.ExpiresAt)}
-	if out.QR, err = qrSVG(link.URL); err != nil {
-		s.logf("server: the passkey link's QR code: %v", err)
+	reply(w, http.StatusOK, api.PasskeyCeremony{Flow: flow, Options: options})
+}
+
+// bindPasskey ends it: the passkey the browser made is the login's.
+func (s *Server) bindPasskey(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
+	var req api.BindPasskey
+	if !readJSON(w, r, &req) {
+		return
 	}
+	switch err := s.web().BindPasskey(login.ID, req.Flow, req.Response, r); {
+	case errors.Is(err, webapp.ErrNoFlow):
+		refuse(w, http.StatusConflict, "flow_expired", err.Error())
+		return
+	case errors.Is(err, webapp.ErrTaken):
+		refuse(w, http.StatusConflict, "already_registered", err.Error())
+		return
+	case err != nil:
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.logf("server: a passkey bound to %s", login.Name)
 	s.terminalsChanged()
-	reply(w, http.StatusOK, out)
+	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) setPasskeyDevice(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
@@ -94,17 +119,6 @@ func (s *Server) removePasskey(w http.ResponseWriter, r *http.Request, login gat
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) dropPasskeyLink(w http.ResponseWriter, r *http.Request, login gate.EndpointInfo) {
-	id := r.PathValue("link")
-	for _, l := range s.web().PasskeyLinks(login.ID) {
-		if l.ID == id {
-			s.gateDone(w, s.web().RevokeInvite(id))
-			return
-		}
-	}
-	refuse(w, http.StatusUnprocessableEntity, "not_found", "no such link")
-}
-
 // passkeyDone answers err of a change to a passkey, if there is one: false then.
 func (s *Server) passkeyDone(w http.ResponseWriter, err error) bool {
 	switch {
@@ -112,8 +126,6 @@ func (s *Server) passkeyDone(w http.ResponseWriter, err error) bool {
 		return true
 	case errors.Is(err, webapp.ErrNoPasskey):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_passkey", err.Error())
-	case errors.Is(err, webapp.ErrLastOfLogin):
-		refuse(w, http.StatusConflict, "last_passkey", err.Error())
 	case errors.Is(err, webapp.ErrBadDevice):
 		fail(w, http.StatusBadRequest, err.Error())
 	default:

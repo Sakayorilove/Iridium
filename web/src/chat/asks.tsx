@@ -16,7 +16,7 @@ import { useSecret } from "../secrets";
 import { t } from "../i18n";
 import { errText, toast } from "../toast";
 import { cn, tilde, Tip, MenuPortal, MENU_ITEM } from "../ui";
-import { useTrusted } from "../data";
+import { useManages } from "../data";
 import { useCarried } from "../store";
 import { argOf, inputOf, kindOf } from "./fold";
 import { Markdown } from "./markdown";
@@ -46,16 +46,16 @@ function useAnswer(session: string, toasts = true) {
   return { busy, leaving, answer };
 }
 
-/** What an open ask shows, for one not trusted, in place of its keys (docs/api.md "身份"):
+/** What an open ask shows, for a guest, in place of its keys (docs/api.md "身份"):
  *  undefined, its keys; "", none and no words (its needs not come yet: not taken for another's);
- *  else what it waits on. A basic login answers the questions of turns it began alone, which are
+ *  else what it waits on. A guest answers the questions of turns it began alone, which are
  *  exactly its needs (the stream's "needs", as GET needs); a plan, a tool approval, a manual ask
- *  are a trusted member's. */
+ *  are a non-guest member's. */
 export function useWait(session: string, a: Ask): string | undefined {
-  const trusted = useTrusted();
+  const full = useManages();
   const needs = useCarried<Needs>("needs");
-  if (trusted) return undefined;
-  if (a.kind !== "question") return t("ask.waitTrusted");
+  if (full) return undefined;
+  if (a.kind !== "question") return t("ask.waitNonGuest");
   if (!needs) return "";
   const id = a.card?.id ?? `ask:${session}:${a.requestId}`;
   return needs.pending.some((c) => c.id === id) ? undefined : t("ask.waitAsker");

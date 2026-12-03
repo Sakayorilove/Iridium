@@ -40,15 +40,16 @@ import type {
   Settings,
   SettingsPatch,
   AppAgents,
-  AppTrust,
-  Class,
-  ClassState,
-  SetClass,
+  AppGuest,
+  AppToken,
+  Token,
+  NewApp,
+  GuestState,
+  SetGuest,
   MachineGrant,
   SetOwner,
   Computer,
   Apps,
-  PairWindow,
   UpdateState,
   PublicState,
   StartPublic,
@@ -58,7 +59,7 @@ import type {
   FolderPatch,
   GuildPatch,
 } from "./types.gen";
-import type { Device, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
+import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Quota, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
@@ -104,7 +105,8 @@ export class ApiError extends Error {
 }
 
 let toLogin = false;
-/** Behind the Passkey gate a session that ran out answers 401: go to its login, back here after. */
+/** Behind the gate a device's login that ran out (no key renews it) answers 401: go to the login,
+ *  back here after. */
 function login() {
   if (toLogin) return;
   toLogin = true;
@@ -132,7 +134,14 @@ export async function request(url: string, init: RequestInit = {}): Promise<Resp
     headers.set("satori-user-id", who.user);
   }
   const r = await fetch(url, { ...init, headers });
-  if (r.status === 401) login();
+  if (r.status !== 401 || typeof window === "undefined" || url.startsWith("/_ir/")) return r;
+  // The cookie lasts minutes: one more by this device's key (devicekey.ts), and again.
+  const { renewCookie } = await import("../devicekey");
+  if (await renewCookie()) {
+    const again = await fetch(url, { ...init, headers });
+    if (again.status !== 401) return again;
+  }
+  login();
   return r;
 }
 
@@ -514,12 +523,17 @@ export const api = {
 
   // --- the apps and their logins (docs/api.md "应用"), the confirmations agents ask for ---
   apps: () => get<Apps>("/v1/internal/apps"),
-  /** POST /v1/internal/invites: a trusted login's, or a basic one's entering channels (docs/api.md "身份"). */
-  invite: (name: string, class_: Class = "trusted", channels: string[] = []) => write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), class: class_, ...(class_ === "basic" ? { channels } : {}) } satisfies NewInvite),
-  /** PUT …/logins/{login}/class: the login trusted, or basic entering channels; its warnings back. */
-  setClass: (login: string, class_: Class, channels: string[] = []) => write<ClassState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/class`, { class: class_, ...(class_ === "basic" ? { channels } : {}) } satisfies SetClass),
-  /** PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not. */
-  setTrusted: (id: string, trusted: boolean) => write<AppTrust>("PUT", `/v1/internal/apps/${enc(id)}/trusted`, { trusted } satisfies AppTrust),
+  /** POST /v1/internal/invites: a login's, or a guest's entering folder groups (docs/api.md "身份"). */
+  invite: (name: string, guest = false, guilds: number[] = []) =>
+    write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...(guest ? { guest, guilds } : {}) } satisfies NewInvite),
+  /** PUT …/logins/{login}/guest: the login in 访客模式 entering folder groups, or not; its warnings back. */
+  setGuest: (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
+  /** PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not. */
+  setAppGuest: (id: string, guest: boolean) => write<AppGuest>("PUT", `/v1/internal/apps/${enc(id)}/guest`, { guest } satisfies AppGuest),
+  /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
+  makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
+  /** POST /v1/internal/apps/{id}/token: a new TOKEN, once; the old one void. */
+  renewAppToken: (id: string) => write<AppToken>("POST", `/v1/internal/apps/${enc(id)}/token`),
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),
   /** PUT or DELETE /v1/internal/apps/{app}/logins/{login}/avatar: the face of another app's login
    *  (ir_web's: profile). */
@@ -533,17 +547,27 @@ export const api = {
   grantMachine: (id: string, g: MachineGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies MachineGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
   setOwner: (id: string, o: SetOwner) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/${enc(id)}/owner`, o satisfies SetOwner),
-  /** A login of 网页's passkeys, one per device (docs/web.md "Passkey"), and its links to add one. */
+  /** A login of 网页's passkeys, one per device (docs/web.md "通行密钥"). */
   passkeys: (login: string) => get<Passkeys>(`/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys`),
-  /** A one-time link that adds a passkey to the login (shown once, with its QR code). */
-  addPasskey: (login: string) => write<Invite>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys`),
+  /** Binding a passkey on this device: navigator.credentials.create's options, then its answer. */
+  passkeyOptions: (login: string) => write<PasskeyCeremony>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/options`),
+  bindPasskey: (login: string, b: BindPasskey) => write<{ ok: boolean }>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys`, b),
+  /** A login's devices' logins (设备登录), the links issued for it, its authenticator. */
+  devices: (login: string) => get<Devices>(`/v1/internal/apps/ir_web/logins/${enc(login)}/devices`),
+  /** 锁定: that device's login ends now. */
+  lockDevice: (login: string, id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/devices/${enc(id)}`),
+  /** A device's renewal, locked by wrong codes, open again (a non-guest). */
+  unlockDevice: (login: string, id: string) => write<{ ok: boolean }>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/devices/${enc(id)}/unlock`),
+  /** 签发 for a login there: a one-time link that logs in one more device of it. */
+  issue: (login: string) => write<Invite>("POST", "/v1/internal/invites", { login } satisfies NewInvite),
+  /** The authenticator: a new secret shown once, bound with a code from it, removed. */
+  beginAuthenticator: (login: string) => write<AuthenticatorSetup>("POST", `/v1/internal/apps/ir_web/logins/${enc(login)}/authenticator`),
+  confirmAuthenticator: (login: string, code: string) => write<{ ok: boolean }>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/authenticator`, { code } satisfies AuthenticatorCode),
+  removeAuthenticator: (login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/authenticator`),
   /** What a passkey is on: a device, or "" by the browser it is used in. */
   passkeyDevice: (login: string, id: string, device: Device | "") =>
     write<{ ok: boolean }>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/${enc(id)}/device`, { device: device as Device } satisfies PasskeyDevice),
   removePasskey: (login: string, id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/${enc(id)}`),
-  dropPasskeyLink: (login: string, id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/links/${enc(id)}`),
-  /** PUT /v1/internal/pairing: taking pairing requests, on or off till turned again. */
-  pairing: (open: boolean) => write<PairWindow>("PUT", "/v1/internal/pairing", { open } satisfies PairWindow),
 
   /** GET /v1/internal/usage: the last days' tokens by day, app, agent and model; terminal: one app only; by hour: the last 24 hours'; by weekhour: by weekday and hour; machine: only the sessions at that computer (an executor's app ID). */
   usage: (days: number, terminal?: string, by?: "hour" | "weekhour", machine?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${machine ? `&machine=${enc(machine)}` : ""}`),

@@ -1,4 +1,4 @@
-// The secret's card (src/secrets.ts): an invite's link and its QR code, or a token, with a copy
+// The secret's card (src/secrets.ts): an invite's link (no QR code: kumo, 2026-12-02), or a token, with a copy
 // key, said to be shown once. In the page where it was made or allowed, among the cards there (the
 // chat's, above the composer; the 终端 page's), not a dialog over everything (the user,
 // 2026-11-06). Closing it forgets it.
@@ -39,9 +39,7 @@ function SecretCard({ secret }: { secret: Secret }) {
               <X size={15} />
             </IconKey>
           </div>
-          {/* The QR beside the link on a wide card, above it on a narrow one. */}
           <div className="flex flex-col items-start gap-3 @sm:flex-row">
-            {invite?.qr && <img src={invite.qr} alt={t("secret.qr")} width={132} height={132} className="shrink-0 rounded-md bg-white p-1.5 [image-rendering:pixelated]" />}
             <div className="flex w-full min-w-0 flex-col gap-1.5">
               <div className="flex items-start gap-1.5 rounded-md bg-fill px-2.5 py-2">
                 <code className="min-w-0 flex-1 font-mono text-xs leading-5 break-all text-ink select-all" data-secret>

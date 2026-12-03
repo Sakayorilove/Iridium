@@ -13,7 +13,7 @@ import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
 import { firstScreen, fresh, freshState, isWhole, stateAhead, type Sent } from "../../chats";
-import { LOCAL_ME, useApps, useMe, useTrusted, useWhoList, useWorkspaces } from "../../data";
+import { LOCAL_ME, useApps, useMe, useManages, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
 import { pushIn, pushing } from "../../motion";
 import { openChat, openUsage } from "../../route";
@@ -398,9 +398,9 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   seqs.jump = jump;
   seqs.end = log.loaded || log.msgs.length ? log.end : 0;
   // Who works, lent to the top bar's work key (workkey.tsx) at each draw, once the conversation is.
-  // Stopping a turn is a trusted person's (docs/api.md "身份").
-  const trusted = useTrusted();
-  useEffect(() => void (!hold && lendWork(id, { agents, stateAt, msgs: log.msgs, jump, may: may && trusted, solo: !!solo })));
+  // Stopping a turn is a non-guest's (docs/api.md "身份").
+  const full = useManages();
+  useEffect(() => void (!hold && lendWork(id, { agents, stateAt, msgs: log.msgs, jump, may: may && full, solo: !!solo })));
   useEffect(() => () => unlendWork(id), [id]);
   // A bubble of what was sent from here, not yet its message.
   const pending = (x: Sent, bare: boolean) => (
@@ -602,9 +602,9 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
 /** The channel's composer, wired to the sole agent's /mode, /model, /usage, Shift+Tab and Esc when
  *  the channel has exactly one agent. */
 function ChannelComposer({ composer, s, solo: sole, agents, people, quote, unquote, onEdit, onSent, onSentDone, modelOpen, setModelOpen, modeOpen, setModeOpen }: { composer: React.RefObject<ComposerHandle | null>; s: LiveSession; solo?: LiveSession; agents: AgentRow[]; people: AgentRow[]; quote?: { n: number; who: string; text: string; edit?: boolean }; unquote: () => void; onEdit: (n: number, words: string) => Promise<void>; onSent: (x: Sent) => void; onSentDone: (x: Sent) => void; modelOpen: boolean; setModelOpen: (o: boolean) => void; modeOpen: boolean; setModeOpen: (o: boolean) => void }) {
-  // The sole agent's own commands, keys and model, mode and effort are a trusted person's (docs/
-  // api.md "身份"): a basic login's composer speaks in the channel, as with several agents.
-  const solo = useTrusted() ? sole : undefined;
+  // The sole agent's own commands, keys and model, mode and effort are a non-guest's (docs/
+  // api.md "身份"): a guest's composer speaks in the channel, as with several agents.
+  const solo = useManages() ? sole : undefined;
   const mode = useMode(solo ?? s);
   return (
     <Composer
@@ -706,8 +706,8 @@ export function ReadMarks({ readers, agents }: { readers: Reader[]; agents: Agen
  *  pressed its session. off: shown, not to be answered (the one looking is not of the channel's
  *  people). */
 export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off?: boolean }) {
-  // A basic login sees no agent's own session (docs/api.md "身份"): its name, not a key to it.
-  const trusted = useTrusted();
+  // A guest sees no agent's own session (docs/api.md "身份"): its name, not a key to it.
+  const full = useManages();
   const head = (
     <>
       <ChannelFace id={a.session} agent={a.agent} size={14} logo={12} />
@@ -716,7 +716,7 @@ export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off
   );
   return (
     <div inert={off} className={cn(off && "opacity-60")}>
-      {trusted ? (
+      {full ? (
         <button type="button" onClick={() => openChat(a.session)} className="g-press relative z-10 flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 hover:text-ink">
           {head}
         </button>

@@ -30,8 +30,8 @@ func TestSecrets(t *testing.T) {
 		t.Fatalf("list: %s", raw)
 	}
 
-	// Credentials are the host's and ir_web's trusted logins' to list and set, the host's to
-	// delete (decision 14; TestTrustTable): an app does none of it.
+	// Credentials are the host's and ir_web's logins not guests' to list and set, the host's to
+	// delete (decision 14; TestAccessTable): an app does none of it.
 	var tok api.Token
 	tok = l.newApp("bot")
 	bot := tok.Token
@@ -92,10 +92,10 @@ func TestSecrets(t *testing.T) {
 	once.Confirm = p.Need.ID
 	l.want(200, in, "POST", "/v1/internal/secrets/use", once, &vals)
 	l.want(202, in, "POST", "/v1/internal/secrets/use", once, &p) // spent
-	// Its app gone, its turn is no trusted one's (basic.go): each use asks, "this session" does
+	// Its app gone, its turn is no not a guest one's (guest.go): each use asks, "this session" does
 	// not hold.
 	if !p.Need.Always {
-		t.Fatalf("a turn of one not trusted, not every time: %+v", p.Need)
+		t.Fatalf("a turn of a guest, not every time: %+v", p.Need)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true, ForSession: true}, nil)
 	l.want(202, in, "POST", "/v1/internal/secrets/use", one, nil)

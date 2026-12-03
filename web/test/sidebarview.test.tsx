@@ -61,7 +61,7 @@ describe("a group's menu and a folder's", () => {
     vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
     vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
     vi.spyOn(api, "me").mockResolvedValue({ id: "me", host: true } as never);
-    // The host's page, known before it is drawn (a basic login's list has no group rows).
+    // The host's page, known before it is drawn (a guest's list has no group rows).
     queryClient.setQueryData(["me"], { id: "me", host: true });
     vi.spyOn(api, "workspaces").mockResolvedValue([]);
     vi.spyOn(api, "settings").mockResolvedValue({} as never);

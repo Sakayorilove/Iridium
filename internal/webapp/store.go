@@ -1,6 +1,8 @@
 package webapp
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +45,12 @@ type Cred struct {
 	Login      string    `json:"login"`
 	UserHandle []byte    `json:"userHandle,omitempty"`
 	Passkeys   []Passkey `json:"passkeys,omitempty"`
+	// TOTP: its authenticator's secret (devices.go), sealed by the store (Sealer.Seal with
+	// totpAAD(Login)), never in the clear; nil for none. TOTPAt: when it was bound; TOTPStep: the
+	// last step a code was accepted for (a code is accepted once).
+	TOTP     []byte    `json:"totp,omitempty"`
+	TOTPAt   time.Time `json:"totpAt,omitzero"`
+	TOTPStep int64     `json:"totpStep,omitempty"`
 }
 
 // Invite is a slot for a new login of ir_web, approved beforehand: a one-time registration link.
@@ -53,26 +61,53 @@ type Invite struct {
 	Setup bool   `json:"setup,omitempty"`
 	// Perms: what the login that joins may do (the server's JSON; ir_web does not read it).
 	Perms []byte `json:"perms,omitempty"`
-	// Login: an invite to add a passkey to this login (a device of it), not a new login.
+	// Login: a link issued for this login (签发 again: one more device of it), not a new login.
 	Login     string    `json:"login,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt"` // zero for the first-run setup token
 }
 
-// Session is a logged-in browser (a web session of a login). Hash is the SHA-256 (hex) of the
-// cookie's value.
+// Session is a device's login (设备登录): a logged-in browser or desktop app, by ID. It holds
+// SessionTTL from when it was made, used or not, if the device holds a key of its own (PubKey,
+// devicekey.go); UnboundTTL if not. Expired, it is kept KeepExpired more, so that the device can
+// renew it (续期) with the login's authenticator.
+//
+// Its cookie is short-lived (CookieTTL): Hash is the SHA-256 (hex) of the current one's value,
+// CookieUntil its end; the device gets the next by signing a challenge with its key. One from
+// before device keys (no PubKey, no Via) has its old long cookie till it binds a key.
 type Session struct {
-	Hash  string `json:"hash"`
-	Login string `json:"login"`
+	ID          string    `json:"id"` // how it is named outside (listed, locked); never a cookie's hash
+	Hash        string    `json:"hash"`
+	CookieUntil time.Time `json:"cookieUntil,omitzero"`
+	// PubKey: the device's key's public half (PKIX, P-256), nil for none (未绑定).
+	PubKey []byte `json:"pubKey,omitempty"`
+	Login  string `json:"login"`
+	// Via: how it came: ViaIssue, ViaDevice, ViaPasskey, ViaRenew; "" from before (a passkey's,
+	// or the desktop app's by another device if App).
+	Via string `json:"via,omitempty"`
+	// Platform: its browser ("Mac · Chrome"), or the desktop app's computer as it named itself;
+	// Place: the country its address was in as it came (Cloudflare's CF-IPCountry), "" unknown.
+	Platform string `json:"platform,omitempty"`
+	Place    string `json:"place,omitempty"`
+	// Fails: wrong authenticator codes in a row as it renews; at maxRenewFails renewing it is
+	// refused till RenewLockedUntil (an hour), or till one not a guest unlocks it.
+	Fails            int       `json:"fails,omitempty"`
+	RenewLockedUntil time.Time `json:"renewLockedUntil,omitzero"`
 	// Passkey: the credential ID it logged in with (nil for one from before); Device, what its
 	// browser said it is (deviceOfBrowser), for a passkey set to none by hand.
 	Passkey    []byte    `json:"passkey,omitempty"`
 	Device     string    `json:"device,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`     // absolute limit
-	App        bool      `json:"app,omitempty"` // the desktop app's (applogin.go): its longer limits
+	ExpiresAt  time.Time `json:"expiresAt"`     // the device's login's end
+	App        bool      `json:"app,omitempty"` // the desktop app's (applogin.go): its cookie is Lax
+	// Machine: the desktop app's computer (appStartRequest.Machine), "" for any other: the
+	// computer it joins as is this login's (AppOn).
+	Machine string `json:"machine,omitempty"`
 }
+
+// legacy: s is from before device keys (its cookie the old long one), till it binds a key.
+func (s Session) legacy() bool { return len(s.PubKey) == 0 && s.Via == "" }
 
 // State is everything ir_web persists.
 type State struct {
@@ -81,10 +116,10 @@ type State struct {
 	Sessions []Session `json:"sessions"`
 }
 
-// Change is one atomic update: the deletions, then the upserts (by login, ID, or Hash).
+// Change is one atomic update: the deletions, then the upserts (by login, or ID).
 type Change struct {
 	DeleteInvites  []string
-	DeleteSessions []string
+	DeleteSessions []string // sessions' IDs
 	Creds          []Cred
 	Invites        []Invite
 	Sessions       []Session
@@ -105,14 +140,23 @@ type Store interface {
 	Apply(Change) error
 }
 
+// Sealer is a Store that seals what must not be kept in the clear (an authenticator's secret):
+// the SQLite store under the credentials' key (secrets.key), AES-256-GCM; aad binds a sealed value
+// to its place. A Store without it binds no authenticator.
+type Sealer interface {
+	Seal(aad string, plain []byte) ([]byte, error)
+	Open(aad string, sealed []byte) ([]byte, error)
+}
+
 type memState struct {
 	creds    map[string]Cred
 	invites  map[string]Invite
-	sessions map[string]Session
+	sessions map[string]Session // by ID
+	byHash   map[string]string  // a session's current cookie's hash → its ID
 }
 
 func newMemState(s State) *memState {
-	m := &memState{creds: map[string]Cred{}, invites: map[string]Invite{}, sessions: map[string]Session{}}
+	m := &memState{creds: map[string]Cred{}, invites: map[string]Invite{}, sessions: map[string]Session{}, byHash: map[string]string{}}
 	m.apply(Change{Creds: s.Creds, Invites: s.Invites, Sessions: s.Sessions})
 	return m
 }
@@ -121,8 +165,11 @@ func (m *memState) apply(c Change) {
 	for _, id := range c.DeleteInvites {
 		delete(m.invites, id)
 	}
-	for _, h := range c.DeleteSessions {
-		delete(m.sessions, h)
+	for _, id := range c.DeleteSessions {
+		if s, ok := m.sessions[id]; ok {
+			delete(m.byHash, s.Hash)
+			delete(m.sessions, id)
+		}
 	}
 	for _, x := range c.Creds {
 		m.creds[x.Login] = x
@@ -131,7 +178,16 @@ func (m *memState) apply(c Change) {
 		m.invites[i.ID] = i
 	}
 	for _, s := range c.Sessions {
-		m.sessions[s.Hash] = s
+		if s.ID == "" { // one from before IDs: named by its hash, the same at each load
+			s.ID = "h" + s.Hash[:min(len(s.Hash), 9)]
+		}
+		if old, ok := m.sessions[s.ID]; ok {
+			delete(m.byHash, old.Hash)
+		}
+		m.sessions[s.ID] = s
+		if s.Hash != "" {
+			m.byHash[s.Hash] = s.ID
+		}
 	}
 }
 
@@ -139,7 +195,7 @@ func (m *memState) state() State {
 	return State{
 		Creds:    gate.SortedValues(m.creds, func(c Cred) (time.Time, string) { return time.Time{}, c.Login }),
 		Invites:  gate.SortedValues(m.invites, func(i Invite) (time.Time, string) { return i.CreatedAt, i.ID }),
-		Sessions: gate.SortedValues(m.sessions, func(s Session) (time.Time, string) { return s.CreatedAt, s.Hash }),
+		Sessions: gate.SortedValues(m.sessions, func(s Session) (time.Time, string) { return s.CreatedAt, s.ID }),
 	}
 }
 
@@ -148,6 +204,7 @@ type JSONStore struct {
 	path string
 	mu   sync.Mutex
 	cur  *memState
+	key  []byte // Seal's, read or made as first needed
 }
 
 type jsonFile struct {
@@ -198,4 +255,51 @@ func (s *JSONStore) Apply(c Change) error {
 	}
 	s.cur = next
 	return nil
+}
+
+// Seal seals plain under a key in the file beside the store's (path + ".key", 0600, made the first
+// time), AES-256-GCM, the nonce first: as the SQLite store does with its credentials' key.
+func (s *JSONStore) Seal(aad string, plain []byte) ([]byte, error) {
+	g, err := s.aead()
+	if err != nil {
+		return nil, err
+	}
+	nonce := gate.RandomBytes(g.NonceSize())
+	return g.Seal(nonce, nonce, plain, []byte(aad)), nil
+}
+
+// Open opens what Seal sealed with the same aad.
+func (s *JSONStore) Open(aad string, sealed []byte) ([]byte, error) {
+	g, err := s.aead()
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) < g.NonceSize() {
+		return nil, errors.New("web store: sealed value too short")
+	}
+	return g.Open(nil, sealed[:g.NonceSize()], sealed[g.NonceSize():], []byte(aad))
+}
+
+func (s *JSONStore) aead() (cipher.AEAD, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.key == nil {
+		k, err := os.ReadFile(s.path + ".key")
+		if errors.Is(err, os.ErrNotExist) {
+			k = gate.RandomBytes(32)
+			err = gate.WriteFileAtomic(s.path+".key", k)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(k) != 32 {
+			return nil, errors.New("web store: not a 32-byte key")
+		}
+		s.key = k
+	}
+	block, err := aes.NewCipher(s.key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }

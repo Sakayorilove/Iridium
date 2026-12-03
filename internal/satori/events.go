@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -133,14 +134,18 @@ func (o *outbox) message(session, id string) (entry, bool) {
 	return entry{}, false
 }
 
-// render is e as login of app sees it: its files written in.
+// render is e as login of app sees it: its files written in; for an app's, its mentions as <at>
+// (mentions.go).
 func (s *Service) render(e entry, app, login string) Event {
 	ev := e.ev
 	if ev.Message != nil {
 		m := *ev.Message
+		m.Content = s.forApp(app, e.session, m.Content)
 		m.Content += fileElements(app, login, cmp.Or(e.of, e.session), e.files)
+		m.User = ownUser(app, m.User)
 		ev.Message = &m
 	}
+	ev.User, ev.Operator = ownUser(app, ev.User), ownUser(app, ev.Operator)
 	return ev
 }
 
@@ -252,7 +257,7 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 			s.heardLive(n.Session, origin)
 		}
 	case session.NoticeTool:
-		s.flush(n.Session, "progress", origin, 0)
+		s.flush(n.Session, "progress", origin)
 		s.step(n.Session, n.Tool, origin)
 	case session.NoticeTurnEnd:
 		if s.log != nil && s.log.Listening(n.Session) {
@@ -265,7 +270,7 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 			s.hear(n.Session, n.Text, origin)
 			s.heardLive(n.Session, origin)
 		}
-		s.flush(n.Session, "reply", origin, n.Denied)
+		s.flush(n.Session, "reply", origin)
 		s.rest(n.Session, origin)
 		// Its turn failed (an API's error, as its agent told it): told in its own channel as its
 		// process ending badly is (otae-c, 2026-11-29: dsh, pi stopped with no word of why). The
@@ -411,6 +416,21 @@ func (s *Service) emitTo(to int, passing bool, ss api.Session, of string, ev Eve
 	ev.XType = "iridium"
 	ev.XData = &EventData{Kind: kind, Origin: origin}
 	s.out.add(entry{at: time.Now(), session: ss.ID, of: of, ev: ev, files: files, to: to, passing: passing})
+}
+
+// hears: login c of an app (not the page's nor the host's) is told e, a message's event (its
+// message, its reactions, a button pressed), only in a channel it is one of the people of (kumo,
+// 2026-12-02: as on a platform, a bot hears the groups it is in); everything else as it sees.
+func (s *Service) hears(c Caller, e entry) bool {
+	if person(c.App) {
+		return true
+	}
+	t := e.ev.Type
+	if !strings.HasPrefix(t, "message-") && !strings.HasPrefix(t, "reaction-") && !strings.HasPrefix(t, "interaction/") {
+		return true
+	}
+	m, ok := s.b.(MemberSeer)
+	return !ok || m.Member(c, e.session)
 }
 
 // conn is one app's event stream.
@@ -633,7 +653,7 @@ func (s *Service) deliver(ctx context.Context, cancel func(), cn *conn, done int
 							if e.app != cn.app || e.login != l.ID {
 								continue
 							}
-						} else if !s.b.Sees(Caller{App: cn.app, Login: l.ID, LoginName: l.Name}, e.session) {
+						} else if c := (Caller{App: cn.app, Login: l.ID, LoginName: l.Name}); !s.b.Sees(c, e.session) || !s.hears(c, e) {
 							continue
 						}
 						ev := s.render(e, cn.app, l.ID)

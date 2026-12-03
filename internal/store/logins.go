@@ -130,38 +130,27 @@ func (s *Store) TouchLogin(app, id string, now time.Time) error {
 	return err
 }
 
-// Trust (docs/api.md "身份"): a login of ir_web is trusted or basic (logins.class); a basic one
-// enters only the channels it was given (login_channels). An app is trusted or not (apps.trusted):
-// its logins are what it is. The host is trusted always (the server's).
+// 访客模式 (docs/api.md "身份"; kumo, 2026-12-02): a login of ir_web is a guest or not
+// (logins.guest); a guest enters only the channels in the folder groups it was given
+// (login_guilds) and those it was given one by one (login_channels). An app is a guest or not
+// (apps.guest): its logins are what it is. The host never is (the server's).
 
-// Login classes.
-const (
-	ClassTrusted = "trusted"
-	ClassBasic   = "basic"
-)
-
-// LoginClass is login id of ir_web's class; one not there (or not known) is basic.
-func (s *Store) LoginClass(id string) (string, error) {
-	var c string
-	err := s.db.QueryRow(`SELECT class FROM logins WHERE app = ? AND id = ?`, gate.WebApp, id).Scan(&c)
+// LoginGuest reports whether login id of ir_web is a guest; one not there (or not known) is.
+func (s *Store) LoginGuest(id string) (bool, error) {
+	guest := true
+	err := s.db.QueryRow(`SELECT guest FROM logins WHERE app = ? AND id = ?`, gate.WebApp, id).Scan(&guest)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ClassBasic, nil
+		return true, nil
 	}
 	if err != nil {
-		return ClassBasic, err
+		return true, err
 	}
-	if c != ClassTrusted {
-		c = ClassBasic
-	}
-	return c, nil
+	return guest, nil
 }
 
-// SetLoginClass makes login id of ir_web trusted or basic: false if there is none.
-func (s *Store) SetLoginClass(id, class string) (bool, error) {
-	if class != ClassTrusted {
-		class = ClassBasic
-	}
-	res, err := s.db.Exec(`UPDATE logins SET class = ? WHERE app = ? AND id = ?`, class, gate.WebApp, id)
+// SetLoginGuest makes login id of ir_web a guest or not: false if there is none.
+func (s *Store) SetLoginGuest(id string, guest bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE logins SET guest = ? WHERE app = ? AND id = ?`, guest, gate.WebApp, id)
 	if err != nil {
 		return false, err
 	}
@@ -169,7 +158,7 @@ func (s *Store) SetLoginClass(id, class string) (bool, error) {
 	return n > 0, err
 }
 
-// LoginChannels are the channels basic login id of ir_web may enter.
+// LoginChannels are the channels guest login id of ir_web may enter.
 func (s *Store) LoginChannels(id string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT channel FROM login_channels WHERE login = ? ORDER BY channel`, id)
 	if err != nil {
@@ -202,19 +191,73 @@ func (s *Store) SetLoginChannels(id string, channels []string) error {
 	})
 }
 
-// AppTrusted reports whether app id is trusted; one not there is not.
-func (s *Store) AppTrusted(id string) (bool, error) {
-	var t bool
-	err := s.db.QueryRow(`SELECT trusted FROM apps WHERE id = ?`, id).Scan(&t)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+// LoginGuilds are the folder groups guest login id of ir_web is given: it enters each channel in
+// them (docs/api.md "身份").
+func (s *Store) LoginGuilds(id string) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT guild FROM login_guilds WHERE login = ? ORDER BY guild`, id)
+	if err != nil {
+		return nil, err
 	}
-	return t, err
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var g int64
+		if err := rows.Scan(&g); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
-// SetAppTrusted makes app id trusted or not: false if there is none.
-func (s *Store) SetAppTrusted(id string, trusted bool) (bool, error) {
-	res, err := s.db.Exec(`UPDATE apps SET trusted = ? WHERE id = ?`, trusted, id)
+// SetLoginGuilds makes guilds the folder groups login id of ir_web is given, in place of what it
+// had.
+func (s *Store) SetLoginGuilds(id string, guilds []int64) error {
+	return s.Tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM login_guilds WHERE login = ?`, id); err != nil {
+			return err
+		}
+		for _, g := range guilds {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO login_guilds (login, guild) VALUES (?, ?)`, id, g); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// GuestGuilds are the folder groups some guest login of ir_web is given.
+func (s *Store) GuestGuilds() (map[int64]bool, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT g.guild FROM login_guilds g JOIN logins l ON l.app = ? AND l.id = g.login
+		WHERE l.guest`, gate.WebApp)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var g int64
+		if err := rows.Scan(&g); err != nil {
+			return nil, err
+		}
+		out[g] = true
+	}
+	return out, rows.Err()
+}
+
+// AppGuest reports whether app id is in 访客模式; one not there is.
+func (s *Store) AppGuest(id string) (bool, error) {
+	guest := true
+	err := s.db.QueryRow(`SELECT guest FROM apps WHERE id = ?`, id).Scan(&guest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	return guest, err
+}
+
+// SetAppGuest puts app id in 访客模式 or takes it out: false if there is none.
+func (s *Store) SetAppGuest(id string, guest bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE apps SET guest = ? WHERE id = ?`, guest, id)
 	if err != nil {
 		return false, err
 	}
@@ -222,10 +265,10 @@ func (s *Store) SetAppTrusted(id string, trusted bool) (bool, error) {
 	return n > 0, err
 }
 
-// BasicChannels are the channels some basic login of ir_web enters.
-func (s *Store) BasicChannels() (map[string]bool, error) {
+// GuestChannels are the channels some guest login of ir_web enters.
+func (s *Store) GuestChannels() (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT c.channel FROM login_channels c JOIN logins l ON l.app = ? AND l.id = c.login
-		WHERE l.class <> ?`, gate.WebApp, ClassTrusted)
+		WHERE l.guest`, gate.WebApp)
 	if err != nil {
 		return nil, err
 	}

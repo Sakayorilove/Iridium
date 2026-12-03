@@ -45,7 +45,9 @@ type harness struct {
 	dir       string
 	store     *JSONStore
 	coreStore *gate.JSONStore
-	cookie    string // the browser's session cookie value
+	cookie    string  // the browser's session cookie value
+	dev       *device // the browser's key (devices_test.go), as its page keeps it
+	ua        string  // the browser's User-Agent, "" none
 	secrets   []string
 	revoked   []string
 	shown     atomic.Int32 // OnTerminals calls
@@ -137,7 +139,7 @@ func (h *harness) open(origin string) {
 		OnRevoke:       func(id string) { h.revoked = append(h.revoked, id); h.w.Forget(id) },
 		OnTerminals:    func() { h.shown.Add(1) },
 		LoginNameTaken: func(name string) bool { return h.w.NameTaken(name) },
-		// As the server's: its logins (trusted, all here) and the host manage.
+		// As the server's: its logins (none a guest here) and the host manage.
 		Manager: func(id gate.Identity) bool { return id.Host() || id.Web() },
 	})
 	if err != nil {
@@ -271,6 +273,9 @@ func (h *harness) do(q req) *httptest.ResponseRecorder {
 			r.Header.Set("Content-Type", "application/json")
 		}
 	}
+	if h.ua != "" {
+		r.Header.Set("User-Agent", h.ua)
+	}
 	if h.cookie != "" && !q.noCookie {
 		r.AddCookie(&http.Cookie{Name: CookieName, Value: h.cookie})
 	}
@@ -341,15 +346,40 @@ type ceremonyReply struct {
 	Options json.RawMessage `json:"options"`
 }
 
-// join registers a panel through the join page's API calls.
+// join takes an issued link as the join page does, with a key for this browser (a new one); a,
+// if given, then binds a passkey from the login's page.
 func (h *harness) join(a *authenticator, token string, name *string) *httptest.ResponseRecorder {
 	h.t.Helper()
-	w := h.do(req{method: "POST", path: "/_ir/api/join/options", body: joinRequest{Token: token, Name: name}})
+	h.dev = newDevice(h.t)
+	w := h.do(req{method: "POST", path: "/_ir/api/join/enter", body: joinRequest{Token: token, Name: name, Key: h.dev.pub}})
 	if w.Code != http.StatusOK {
 		return w
 	}
-	c := decode[ceremonyReply](h.t, w)
-	return h.do(req{method: "POST", path: "/_ir/api/join/verify", body: verifyRequest{Flow: c.Flow, Response: a.create(c.Options)}})
+	h.dev.id = decode[map[string]any](h.t, w)["device"].(string)
+	if a != nil {
+		h.bindPasskey(a)
+	}
+	return w
+}
+
+// bindPasskey binds a's new passkey to the login this browser is on (the server's route, here
+// the call it makes).
+func (h *harness) bindPasskey(a *authenticator) {
+	h.t.Helper()
+	me, code := h.whoami()
+	if code != http.StatusOK {
+		h.t.Fatalf("bind a passkey, not logged in: %d", code)
+	}
+	flow, options, err := h.w.BindPasskeyOptions(me.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	b, _ := json.Marshal(options)
+	r := httptest.NewRequest("POST", "/v1/internal/apps/ir_web/logins/x/passkeys", nil)
+	r.Header.Set("User-Agent", h.ua)
+	if err := h.w.BindPasskey(me.ID, flow, a.create(b), r); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func (h *harness) login(a *authenticator, c *vcred) *httptest.ResponseRecorder {
@@ -422,7 +452,7 @@ func TestRegisterAndLogin(t *testing.T) {
 	w = h.join(a, setup, ptr("  Kumo   Mac "))
 	wantStatus(t, w, http.StatusOK)
 	set := w.Result().Header.Get("Set-Cookie")
-	for _, attr := range []string{CookieName + "=", "Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=15552000"} {
+	for _, attr := range []string{CookieName + "=", "Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=600"} {
 		if !strings.Contains(set, attr) {
 			t.Fatalf("cookie %q lacks %s", set, attr)
 		}
@@ -589,13 +619,12 @@ func TestInviteExpiry(t *testing.T) {
 	inv, _ := h.w.CreateInvite("", nil)
 	tok := tokenOf(t, inv.URL)
 
-	// Options fetched in time, verified after expiry: refused, nothing registered.
+	// Checked in time, taken after expiry: refused, nothing made.
 	h.clock.Advance(InviteTTL - time.Minute)
-	w := h.do(req{method: "POST", path: "/_ir/api/join/options", body: joinRequest{Token: tok, Name: ptr("late")}})
-	wantStatus(t, w, http.StatusOK)
-	c := decode[ceremonyReply](t, w)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: tok, Name: ptr("late")}}), http.StatusOK)
 	h.clock.Advance(2 * time.Minute)
-	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/join/verify", body: verifyRequest{Flow: c.Flow, Response: a.create(c.Options)}}), http.StatusForbidden)
+	h.cookie = ""
+	wantStatus(t, h.join(nil, tok, ptr("late")), http.StatusForbidden)
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: tok}}), http.StatusForbidden)
 	if acc := h.access(); len(acc.Endpoints) != 1 || len(acc.Invites) != 0 {
 		t.Fatalf("after expiry: %+v", acc)
@@ -659,43 +688,70 @@ func TestNameRaceAtVerify(t *testing.T) {
 	wantStatus(t, h.join(a, h.setupToken(), ptr("mac")), http.StatusOK)
 	inv1, _ := h.w.CreateInvite("", nil)
 	inv2, _ := h.w.CreateInvite("", nil)
-	w := h.do(req{method: "POST", path: "/_ir/api/join/options", body: joinRequest{Token: tokenOf(t, inv1.URL), Name: ptr("pad")}})
-	c := decode[ceremonyReply](t, w)
+	// Free as it was checked; taken by another before it is entered.
 	h.cookie = ""
-	wantStatus(t, h.join(&authenticator{t: t, origin: testOrigin}, tokenOf(t, inv2.URL), ptr("PAD")), http.StatusOK)
-	w = h.do(req{method: "POST", path: "/_ir/api/join/verify", body: verifyRequest{Flow: c.Flow, Response: a.create(c.Options)}})
+	if r := decode[joinReply](t, h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: tokenOf(t, inv1.URL), Name: ptr("pad")}})); r.NameError != "" {
+		t.Fatalf("check: %+v", r)
+	}
+	wantStatus(t, h.join(nil, tokenOf(t, inv2.URL), ptr("PAD")), http.StatusOK)
+	h.cookie = ""
+	w := h.join(nil, tokenOf(t, inv1.URL), ptr("pad"))
 	wantStatus(t, w, http.StatusConflict)
 	if r := decode[joinReply](t, w); r.NameError != "taken" {
 		t.Fatalf("race: %+v", r)
 	}
 }
 
+// A device's login holds SessionTTL (180 days) from when it was made, however used; its cookie CookieTTL, the
+// next one had by its key. Without a key (未绑定): the browser's session, UnboundTTL at most.
 func TestSessionTimeouts(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	a := &authenticator{t: t, origin: testOrigin}
 	wantStatus(t, h.join(a, h.setupToken(), ptr("mac")), http.StatusOK)
+	d := h.dev
 
-	// 180 days, used or not (kumo, 2026-11-22).
-	h.clock.Advance(AbsoluteTimeout - time.Minute)
+	h.clock.Advance(CookieTTL - time.Second)
 	if _, code := h.whoami(); code != 200 {
-		t.Fatalf("unused 179 days: %d", code)
+		t.Fatalf("the cookie in its time: %d", code)
+	}
+	h.clock.Advance(2 * time.Second)
+	if _, code := h.whoami(); code != http.StatusUnauthorized {
+		t.Fatalf("the cookie past its time: %d", code)
+	}
+	// Renewed by the key, day after day, till its days are over.
+	days := int(SessionTTL / (24 * time.Hour))
+	for day := 1; day < days; day++ {
+		h.clock.Advance(24 * time.Hour)
+		wantStatus(t, h.renew(d, ""), http.StatusOK)
+		if _, code := h.whoami(); code != 200 {
+			t.Fatalf("day %d: %d", day, code)
+		}
+	}
+	h.clock.Advance(24 * time.Hour)
+	w := h.renew(d, "")
+	wantStatus(t, w, http.StatusForbidden)
+	if r := decode[renewReply](t, w); r.Code != "expired" || r.Renew {
+		t.Fatalf("its days over, nothing to renew with: %+v", r)
+	}
+
+	// A passkey logs in again; with no key (no WebCrypto there) for the browser's session only.
+	h.cookie = ""
+	w = h.login(a, nil)
+	wantStatus(t, w, http.StatusOK)
+	if c := w.Result().Cookies()[0]; c.MaxAge != 0 || c.Expires.Unix() > 0 {
+		t.Fatalf("an unbound device's cookie lasts %d", c.MaxAge)
+	}
+	me, _ := h.whoami()
+	if list := h.w.Devices(me.ID, h.sessionID(h.cookie)); len(list) != 2 || !list[0].Current || list[0].Bound || list[0].Via != ViaPasskey || !list[1].Expired {
+		t.Fatalf("devices: %+v", list)
+	}
+	h.clock.Advance(UnboundTTL - time.Minute)
+	if _, code := h.whoami(); code != 200 {
+		t.Fatalf("unbound, in its time: %d", code)
 	}
 	h.clock.Advance(2 * time.Minute)
 	if _, code := h.whoami(); code != http.StatusUnauthorized {
-		t.Fatalf("180 days on: %d", code)
-	}
-
-	// However active, 180 days.
-	wantStatus(t, h.login(a, nil), http.StatusOK)
-	for i := 0; i < 179; i++ {
-		h.clock.Advance(24 * time.Hour)
-		if _, code := h.whoami(); code != 200 {
-			t.Fatalf("active day %d: %d", i, code)
-		}
-	}
-	h.clock.Advance(48 * time.Hour)
-	if _, code := h.whoami(); code != http.StatusUnauthorized {
-		t.Fatalf("active, 181 days on: %d", code)
+		t.Fatalf("unbound, past its time: %d", code)
 	}
 }
 
@@ -703,7 +759,8 @@ func TestSweeperClosesExpiredConnections(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	a := &authenticator{t: t, origin: testOrigin}
 	wantStatus(t, h.join(a, h.setupToken(), ptr("mac")), http.StatusOK)
-	// A stream forwarded for the session ends with it (its context), wherever in the core it is.
+	// A stream forwarded with a cookie ends with that cookie (its context), wherever in the core
+	// it is, though the device got the next one: one copied from the browser keeps nothing open.
 	r := httptest.NewRequest("GET", "/v1/internal/events", nil)
 	r.Host = "ir.example.com"
 	r.AddCookie(&http.Cookie{Name: CookieName, Value: h.cookie})
@@ -720,12 +777,14 @@ func TestSweeperClosesExpiredConnections(t *testing.T) {
 		t.Fatal("closed a live session's connection")
 	case <-time.After(20 * time.Millisecond):
 	}
-	h.clock.Advance(IdleTimeout)
+	h.clock.Advance(CookieTTL / 2)
+	wantStatus(t, h.renew(h.dev, ""), http.StatusOK)
+	h.clock.Advance(CookieTTL / 2)
 	h.w.sweep()
 	select {
 	case <-ended:
 	case <-time.After(2 * time.Second):
-		t.Fatal("expired session's connection left open")
+		t.Fatal("a connection left open past its cookie")
 	}
 }
 
@@ -880,16 +939,30 @@ func cmp(a, b string) string {
 
 // No lockout for failures (kumo, 2026-11-18): each bad invite is refused as itself, however
 // many came before, and a good one from the same client is not held off.
-func TestNoLockout(t *testing.T) {
+// The ways in count each client's failures: past maxTries in a while it is turned away, others
+// not (kumo, 2026-12-02; there was no limit before).
+func TestLimiter(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	bad := joinRequest{Token: strings.Repeat("A", 43)}
-	for i := 0; i < 30; i++ {
+	for i := 0; i < maxTries; i++ {
 		if code := h.do(req{method: "POST", path: "/_ir/api/join/check", body: bad, remote: "198.51.100.7:1"}).Code; code != http.StatusForbidden {
 			t.Fatalf("attempt %d: %d", i, code)
 		}
 	}
-	if code := h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: h.setupToken()}, remote: "198.51.100.7:1"}).Code; code != http.StatusOK {
-		t.Fatalf("a good invite after the bad ones: %d", code)
+	setup := h.setupToken()
+	for _, p := range []string{"/_ir/api/join/check", "/_ir/api/join/enter", "/_ir/api/login/options", "/_ir/api/device/renew", "/_ir/api/app/start"} {
+		if code := h.do(req{method: "POST", path: p, body: joinRequest{Token: setup}, remote: "198.51.100.7:2"}).Code; code != http.StatusTooManyRequests {
+			t.Fatalf("%s after the bad ones: %d", p, code)
+		}
+	}
+	// Another client is not.
+	if code := h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: setup}, remote: "203.0.113.9:1"}).Code; code != http.StatusOK {
+		t.Fatalf("another client: %d", code)
+	}
+	// The while over, it may again.
+	h.clock.Advance(triesWindow)
+	if code := h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: setup}, remote: "198.51.100.7:1"}).Code; code != http.StatusOK {
+		t.Fatalf("after the while: %d", code)
 	}
 	h.noSecretsLogged()
 }

@@ -162,6 +162,8 @@ func (g *Gate) SetOwner(id, login string) (EndpointInfo, error) {
 	if err := g.commitLocked(Change{Endpoints: []Endpoint{e}}); err != nil {
 		return EndpointInfo{}, err
 	}
+	// Who its TOKEN acts as changed: what it holds open as the one before ends.
+	g.closeConns(func(c *conn) bool { return c.via == id })
 	return infoOf(e), nil
 }
 
@@ -181,7 +183,7 @@ func (g *Gate) RenewToken(id string) (EndpointInfo, string, error) {
 	if err != nil {
 		return EndpointInfo{}, "", err
 	}
-	g.closeConns(func(c *conn) bool { return c.endpoint == e.ID })
+	g.closeConns(func(c *conn) bool { return c.of(e.ID) })
 	g.log.Info("gate: app TOKEN renewed", "endpoint", e.ID, "name", e.Name)
 	return infoOf(e), token, nil
 }
@@ -212,7 +214,7 @@ func (g *Gate) createToken(name, typ string, replace bool) (EndpointInfo, string
 		return EndpointInfo{}, "", err
 	}
 	if found {
-		g.closeConns(func(c *conn) bool { return c.endpoint == e.ID })
+		g.closeConns(func(c *conn) bool { return c.of(e.ID) })
 	}
 	g.log.Info("gate: app TOKEN issued", "endpoint", e.ID, "name", e.Name, "replaced", found)
 	return infoOf(e), token, nil
@@ -379,6 +381,9 @@ func (g *Gate) UpdateProfile(ref string, p Profile) (EndpointInfo, error) {
 		return EndpointInfo{}, err
 	}
 	g.log.Info("gate: profile updated", "endpoint", e.ID, "name", e.Name, "avatar", e.AvatarVersion != "")
+	if g.cfg.OnProfile != nil {
+		go g.cfg.OnProfile(e.ID)
+	}
 	return infoOf(e), nil
 }
 
@@ -402,7 +407,7 @@ func (g *Gate) Revoke(ref string) error {
 	if err != nil {
 		return err
 	}
-	g.closeConns(func(c *conn) bool { return c.endpoint == e.ID })
+	g.closeConns(func(c *conn) bool { return c.of(e.ID) })
 	g.log.Info("gate: endpoint revoked", "endpoint", e.ID, "name", e.Name)
 	if g.cfg.OnRevoke != nil {
 		g.cfg.OnRevoke(e.ID)

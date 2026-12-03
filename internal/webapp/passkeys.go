@@ -1,7 +1,7 @@
 package webapp
 
 // A login of ir_web on several devices: each device a passkey of it (docs/web.md "Passkey"). A
-// passkey is added through a one-time link made for the login (AddPasskeyLink); the badge on a
+// passkey is bound from the login's own page (BindPasskey); the badge on a
 // person's messages is the device of the passkey the browser logged in with: set by hand, or
 // what that browser says it is.
 
@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,12 +28,9 @@ const (
 // ErrNoPasskey: the login has no such passkey.
 var ErrNoPasskey = errors.New("webapp: no such passkey")
 
-// ErrLastOfLogin: a login keeps one passkey at least; remove the login instead.
-var ErrLastOfLogin = errors.New("webapp: the last passkey of a login is removed with the login")
-
 type sessionKey struct{}
 
-// SessionOf is the web session (its hash) a request ir_web forwarded came in, "" for none.
+// SessionOf is the device's login (its ID) a request ir_web forwarded came in, "" for none.
 func SessionOf(ctx context.Context) string {
 	s, _ := ctx.Value(sessionKey{}).(string)
 	return s
@@ -90,47 +86,8 @@ func (w *Web) passkeyDeviceLocked(login string, pk Passkey) string {
 	return deviceOfPlatform(pk.Platform)
 }
 
-// AddPasskeyLink makes a one-time link (valid InviteTTL) that adds a passkey to login: opened on
-// another device, it makes one there, and that device is login.
-func (w *Web) AddPasskeyLink(login string) (InviteLink, error) {
-	if !w.public {
-		return InviteLink{}, ErrNotPublic
-	}
-	if info, ok := w.core.Endpoint(login); !ok || info.Kind != gate.KindPanel {
-		return InviteLink{}, ErrNotFound
-	}
-	now := w.now()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	token := gate.NewSecret()
-	id := gate.NewID(5)
-	for w.st.invites[id].ID != "" {
-		id = gate.NewID(5)
-	}
-	inv := Invite{ID: id, Hash: gate.HashSecret(token), Login: login, CreatedAt: now, ExpiresAt: now.Add(InviteTTL)}
-	if err := w.commitLocked(Change{Invites: []Invite{inv}}); err != nil {
-		return InviteLink{}, err
-	}
-	w.log.Info("webapp: passkey link created", "invite", inv.ID, "endpoint", login)
-	return InviteLink{ID: inv.ID, URL: w.joinURL(token), ExpiresAt: inv.ExpiresAt}, nil
-}
-
-// PasskeyLinks are login's links to add a passkey not used yet.
-func (w *Web) PasskeyLinks(login string) []InviteInfo {
-	now := w.now()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	out := []InviteInfo{}
-	for _, inv := range w.st.state().Invites {
-		if inv.Login == login && now.Before(inv.ExpiresAt) {
-			out = append(out, InviteInfo{ID: inv.ID, CreatedAt: inv.CreatedAt, ExpiresAt: inv.ExpiresAt})
-		}
-	}
-	return out
-}
-
-// RemovePasskey takes passkey id (PasskeyID) from login; the browsers logged in with it are
-// logged out. Not the last one: ErrLastOfLogin.
+// RemovePasskey takes passkey id (PasskeyID) from login; the devices logged in with it are
+// logged out. A login may keep none (passkeys are optional: docs/web.md "通行密钥").
 func (w *Web) RemovePasskey(login, id string) error {
 	w.mu.Lock()
 	c, ok := w.st.creds[login]
@@ -139,16 +96,12 @@ func (w *Web) RemovePasskey(login, id string) error {
 		w.mu.Unlock()
 		return ErrNoPasskey
 	}
-	if len(c.Passkeys) == 1 {
-		w.mu.Unlock()
-		return ErrLastOfLogin
-	}
 	cred := c.Passkeys[i].Credential.ID
 	c.Passkeys = slices.Delete(slices.Clone(c.Passkeys), i, i+1)
 	ch := Change{Creds: []Cred{c}}
-	for h, s := range w.st.sessions {
+	for id, s := range w.st.sessions {
 		if s.Login == login && bytes.Equal(s.Passkey, cred) {
-			ch.DeleteSessions = append(ch.DeleteSessions, h)
+			ch.DeleteSessions = append(ch.DeleteSessions, id)
 		}
 	}
 	err := w.commitLocked(ch)
@@ -233,7 +186,7 @@ func (w *Web) LoginDevice(login string) string {
 	defer w.mu.Unlock()
 	var last Session
 	for _, s := range w.st.sessions {
-		if s.Login == login && (last.Hash == "" || s.LastSeenAt.After(last.LastSeenAt)) {
+		if s.Login == login && (last.ID == "" || s.LastSeenAt.After(last.LastSeenAt)) {
 			last = s
 		}
 	}

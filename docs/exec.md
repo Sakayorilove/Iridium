@@ -20,12 +20,13 @@
 ## 连接
 
 - 执行端主动连 `wss://<Iridium>/v1/internal/exec`（dsh 插件只接受 https，或到本机、内网地址的 http：公网的明文 http 拒绝），头 `Authorization: Bearer <TOKEN>`。执行端就是一个 Bot（提供机器的那种，见 `plan.md`“交互终端”）：用 Bot 的 TOKEN 接入，终端类型也显示“Bot”，名字就是机器名（≤12 字符）。Claude 和别的 agent 一样：用那台机器上的登录、原样跑（不加 `--bare`）。
-- 配对（用户，2026-11-08）：插件里只有服务器地址，没有 TOKEN，人人同一个包。第一次不带 TOKEN 连 `/v1/internal/pair`（门外不用登录的口，什么也不给），报机器名、系统、装了哪些 agent，两边显示同一个 4 位配对码；网页弹确认卡片“home-pc 请求接入（Windows · dsh 0.2.2）”，带 Passkey 的面板点允许后，TOKEN 经这条连接发给执行端，它存起来以后自己用。限速，同时最多几个待批，10 分钟没人管作废。插件和 `ir join` 用同一个口：`POST /v1/internal/pair` 带握手内容（同 `hello` 的 `name`、`os`、`arch`、`program`、`agents`、`noShell`、`agentShell`；卡片据此写“可执行命令”“可执行命令（含 agent）”或“仅 agent”），回 `{code, request}`；再轮询 `GET /v1/internal/pair/<request>`，等到允许（拿 TOKEN）或拒绝。不带 agent 的应用也用它（`ir pair`），见 `api.md`。应用管理里一个开关（`配对`，开着直到关上，存在配置里，重启不变）；关着时对方收到 403。
+- 配对（用户，2026-11-08）：插件里只有服务器地址，没有 TOKEN，人人同一个包。第一次不带 TOKEN 连 `/v1/internal/pair`（门外不用登录的口，什么也不给），报机器名、系统、装了哪些 agent，两边显示同一个 4 位配对码；网页弹确认卡片“home-pc 请求接入（Windows · dsh 0.2.2）”，带 Passkey 的面板点允许后，TOKEN 经这条连接发给执行端，它存起来以后自己用。限速，同时最多几个待批，10 分钟没人管作废。插件和 `ir join` 用同一个口：`POST /v1/internal/pair` 带握手内容（同 `hello` 的 `name`、`os`、`arch`、`program`、`agents`、`noShell`、`agentShell`；卡片据此写“可执行命令”“可执行命令（含 agent）”或“仅 agent”），回 `{code, request}`；再轮询 `GET /v1/internal/pair/<request>`，等到允许（拿 TOKEN）或拒绝。不带 agent 的应用也用它（`ir pair`），见 `api.md`。配对一直开着，没有开关（kumo，2026-12-02）；待批的太多时对方收到 403 `too_many_pending`，过一会儿再申请。
 - 接入是单向的（用户，2026-11-08）：批准的一方能用申请方的 agent 和文件；反过来要对方也申请一次。
 - 一个 TOKEN 同时只有一条连接，新连上的顶掉旧的。
 - 断了执行端自己重连，退避 1 秒起、最多 30 秒。断开期间它启动的进程照跑，输出照写盘。
 - 心跳（用户，2026-11-08）：两边每 25 秒发一次事件 `{"event":"ping"}`（不用回），免得 Cloudflare 这类代理把闲着的连接切掉（约 100 秒）；对方发过 ping、之后 70 秒什么都没收到，就断开重连。从不发 ping 的旧版对方不因为安静被断。这边还用 WebSocket 的 ping 量往返时间，网页上机器名后的灯（顶上的切换和它的菜单里）：绿，慢（超过 300 ms）或刚断开为黄，断开超过 10 秒为红。断开 10 秒内连回来，网页不显示“已断开”；`ir sh` 遇到刚断开的机器先等最多 10 秒。
 - 多个 Iridium（用户，2026-11-08）：执行端的 TOKEN 和托管进程按 Iridium 分开放，目录名是它的主机和端口（`ir.kumo.ltd`、`127.0.0.1-7811`，`ir join`、dsh 插件、开发脚本都照这个）。换到另一个 Iridium 再换回来，原来的 TOKEN 还在，不用重新配对；那边的 Bot 被移除了（连接被拒，401/403）才删掉 TOKEN 重新申请。同一个 Iridium 只跑一份（加锁）：同一个 TOKEN 的新连接会顶掉旧的，两份会互相顶。Bot 被移除时，这边立刻断开它的连接（`Hub.Drop`），不等它下次连。
+- 终端里的 `ir`（聊天）在电脑上（2026-12-03）：本机 socket 没有 Iridium 回应时，找这台电脑配对过的 Iridium（`<join 目录>/tokens/<主机-端口>` 的 TOKEN，地址在 `<主机-端口>/url`，执行端每次启动写；旧的没有就从目录名推），经 HTTPS 带这个 TOKEN 连（REST 和 `/v1/events`），以电脑的主人说话。配对了几个：`ir --server <名字或地址>` 选一个，`--server local` 是本机的。join 目录：Linux `$XDG_STATE_HOME/iridium-join`（默认 `~/.local/state/iridium-join`），macOS `~/Library/Application Support/iridium-join`，Windows `%LOCALAPPDATA%\iridium\join`。
 - 不睡（用户，2026-11-08）：macOS 上执行端手上有进程在跑时，每 30 秒起一次 `caffeinate -i -t 60`，挡住闲置睡眠（挡不住合盖）；都跑完了就照常睡。
 - 帧是 JSON 文本，一帧一个：
   - 请求 `{"id":7,"method":"hold.start","params":{…}}`，两边都能发。
@@ -175,7 +176,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 派出的会话：会话里用 `ir new` 开的（本机、远端都算）是拉起者所在频道的成员（`docs/channels.md`“成员”“拉起”，kumo，2026-11-15），侧栏不列，从频道顶栏的成员键进去（远端的带那台机器的头像）。移出频道后按自己的目录归组照常列出。
 - 会话列表（2026-11-10；2026-11-15 改）：子代理不列（kumo，2026-11-15），在父会话页里和成员键里（`docs/plan.md`）。为频道开的（邀请新开的、拉起的）不列。远端组只为人开的会话列出。
 - 归档里：本机的、人开的、列出来的组里的、有拉起者的；没人开的远端组里的（DSH Desktop 那边归档的）不进。跳转框、标题和图标上的未读数也不算没列出的。没列出的会话请求的确认（邀请、TOKEN）照样单独一行在最上面，免得 agent 卡住。
-- 配对就是授权，没有按文件夹、按提及给的授权。电脑的 TOKEN 只连 `/v1/internal/exec`（2026-11-30）。远端会话回头用 `ir` 操作这边，按那一回合的登录算（见下）。`ir sh` 要那台机器开着 `shell`。
+- 配对就是授权，没有按文件夹、按提及给的授权。电脑的 TOKEN 只连 `/v1/internal/exec`（2026-11-30）；有主人的电脑上，主人的 `ir cli`（聊天）也用它，按主人的登录算（2026-12-03，见 `gate.md`“电脑的 TOKEN”）。远端会话回头用 `ir` 操作这边，按那一回合的登录算（见下）。`ir sh` 要那台机器开着 `shell`。
 - 迁移：用 `at` 开的旧协调者回到它本机目录的组；组的 `hidden` 列不再用。
 
 ## 平台差异
@@ -197,7 +198,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 安装脚本只装程序，之后的参数交给 `ir`（`internal/joinscript` 的 `install.sh`、`install.ps1`）：
   - 推荐：`curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <地址>`；Windows `powershell -c "& ([scriptblock]::Create((irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1))) start --no-server --join <地址>"`（cmd、PowerShell 都能粘）。不带参数只安装，最后打印下一步的命令。
   - 一个 Iridium 也给同一份脚本：`<地址>/install`、`/install.ps1`，免登录，装那个 Iridium 的版本（不是发布版的装 latest）。下载照样从 GitHub；带 `?proxy` 时经那个 Iridium 下载，给连不上 GitHub 的电脑。
-- 应用管理 → 电脑的“+”：开关是常驻（`start`，关掉是 `serve`）、执行命令（`--no-shell`）、每个 agent（`--agents`）、文件夹（`--roots`）、经服务器下载（`?proxy` 和 `--proxy`）；下面两条命令：未装 ir 的（安装脚本加参数）、已装 ir 的（`ir join <地址> …`，不常驻时 `ir serve --no-server --join …`）。
+- 管理 › 自己的详情 › 添加电脑（kumo，2026-12-02，原来是电脑组的“+”）：开关是常驻（`start`，关掉是 `serve`）、执行命令（`--no-shell`）、每个 agent（`--agents`）、文件夹（`--roots`）、经服务器下载（`?proxy` 和 `--proxy`）；下面两条命令：未装 ir 的（安装脚本加参数）、已装 ir 的（`ir join <地址> …`，不常驻时 `ir serve --no-server --join …`）。
 - 脚本做的事：从 GitHub 下 `iridium-<系统>-<架构>.tar.gz` 和同一发布的 `SHA256SUMS`，校验后放到 `~/.local/opt/iridium/iridium`（Windows `%LOCALAPPDATA%\Iridium\iridium.exe`），`ir` 链到 `~/.local/bin`（Windows 旁边的 `ir.cmd`，那个目录加进用户 Path 和这次会话的 Path）；已装的替换（Windows 先把正在运行的改名为 `.old.<时间>`）。
   - Mac 有屏幕（不是 SSH）且发布里有应用时，改下 `iridium-app-darwin-<架构>.zip`，解到 `/Applications`（不可写就 `~/Applications`），`~/.local/opt/iridium/iridium` 链到 `Iridium.app` 里的程序，只有一份。`~/.local/bin` 不在 PATH 上时写进 `~/.zprofile`。
   - Linux 桌面（有 `DISPLAY` 或 `WAYLAND_DISPLAY`）：菜单里加 `iridium.desktop`，图标是压缩包里的 `icon.png`。Windows：开始菜单加 `Iridium.lnk`。
@@ -297,6 +298,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 那边的 `ir`：执行端握手声明 `irClient`，这边每次在那边启动 agent 时生成一个只属于这个会话的 TOKEN（前缀 `irs_`，托管目录只存它的哈希，重启一次换一个），经 `IRIDIUM_TOKEN` 给执行端；执行端在这个会话的托管目录里放一个 `ir`（`holds/<会话>/bin/`），排在它 PATH 的最前面，地址（自己连的那个，`IRIDIUM_URL` 给了就用它）和 TOKEN 直接写在里面：agent 跑的命令不一定拿得到它的环境变量（dsh 跑命令就不带 `IRIDIUM_*`，2026-11-08 实测）。dsh 插件的是 `ir.js`（`ir`、`ir.cmd` 用插件所在的 node 跑；DSH Desktop 里是它自己的程序，带 `ELECTRON_RUN_AS_NODE`）；`ir join` 的是这个二进制本身（脚本再执行 `bin/.ir/ir` 这个链接，按名字 `ir` 进命令行模式）。
 - 那边的 `ir` 只转发：把参数和当前目录发到 `POST /v1/internal/cli`，这边照常跑 `ir`，输出一行一行流回去，最后是退出码。请求算那台机器的 Bot 发的、代表这个会话：Bot 的规则照旧，算 agent 发的（消息并进对方当前回合，不能答应切换至手动审批的请求），信里写成来自这个会话。Bot 被删，它的会话 TOKEN 一起失效。
 - 那边能用的：`new`（不带前缀的目录是那边的，带前缀可开到别的机器）、`send`、`wait`、`read`、`ls`、`find`、`stop`、`archive`、`unarchive`、`rename`、`ws`、`apps`。不能用：`cp`、`files`、`sh`、`run`、`secret`、`bot`、`usage` 和管理命令，这些碰的是 Iridium 所在机器的文件、命令和秘密，留给本机的会话和面板。
+- 2026-11-11 起 `ir` 只剩 `ir api`、`ir run`；那边能用 `ir api`。2026-12-03 起（kumo）那边也能用 `ir sh <电脑>[:目录] -- 命令` 和 `ir cp <从> <到>`：就是 `ir api` 的 `machines/{id}/shell`（等到结束，边跑边出，退出码照搬）和 `files/copy` 的简写，权限不变。`files/copy` 在 HTTP 上只给别的电脑上 agent 的 `ir`（会话 TOKEN），要不是访客，跟它已经能 `ir sh host` 一样；网页、Bot 的 TOKEN 照旧 403。`ir run` 仍只在主机上。
 - 系统提示：执行端有 `ir` 的，给那边能用的命令（`irhelp.Remote`）；没有的，不提 `ir`。都不教文件链接（那边的 `ir` 没有 `attach`，文件网页取不到）。
 
 ## 暂不做

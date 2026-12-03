@@ -71,7 +71,7 @@ export function SettingsPage({ theme, setTheme, initial = "main", shown = true }
           <Item label={t("me.lang")}>
             <LangSwitch lang={lang} />
           </Item>
-          {/* 应用管理, 凭据 and 角色 in one window (kumo, 2026-11-27); a basic login's, its own login's
+          {/* 应用管理, 凭据 and 角色 in one window (kumo, 2026-11-27); a guest's, its own login's
               passkeys and GitHub (docs/api.md "身份"). */}
           {nav(
             t("manage.title"),

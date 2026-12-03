@@ -18,7 +18,7 @@ import { firstScreen, watchTurns } from "./chats";
 import { NewHere } from "./create";
 import { onCreateAt, type BrowseAt } from "./places";
 import { listFromDevice } from "./device/first";
-import { agentsQ, LOCAL_ME, manages, type Me, selfQ, useApps, useHome, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
+import { agentsQ, LOCAL_ME, manages, type Me, selfQ, useApps, useGuestFollow, useHome, useMe, useSettings, useUpdate, useWorkspaces } from "./data";
 import { FileWindow } from "./file-window";
 import { FileBrowserHandle, FileBrowserTrigger, loadFileBrowser } from "./filebrowser-trigger";
 import { t, useLang } from "./i18n";
@@ -99,7 +99,8 @@ const setsPageOf = (r: Route): SetsPage => (r.name === "cache" ? r.name : "setti
 /** The settings' dialog (the phone's 设置 page) is open: a route over the chat, but the usage and
  *  管理, windows of their own. */
 /** The phone sheet's head, px: the row of the sessions' keys, all of it a handle that sizes it. */
-const SHEET_HEAD = 44;
+// Its keys' row, low, no line under it (kumo, 2026-12-02): the keys keep a finger's size, over its edges.
+const SHEET_HEAD = 34;
 const inSets = (r: Route) => over(r) && r.name !== "usage" && r.name !== "manage";
 const Jump = part(() => import("./jump").then((m) => m.Jump));
 export const loadChat = ChatPage.load;
@@ -134,9 +135,11 @@ const loadPanels = () => {
 // minute; asked each minute only while the page is in front).
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => !document.hidden && void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
 opened.add(() => void queryClient.invalidateQueries({ queryKey: quotaQ.queryKey }));
-// The roles and the quota: a trusted person's (docs/api.md "身份"), not asked for a basic login.
-const trustedNow = () => manages(queryClient.getQueryData<Me>(["me"]));
-void settled().then(() => (trustedNow() && (prefetchRoles(), void queryClient.prefetchQuery(quotaQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPage.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 })));
+// The roles and the quota: a non-guest's (docs/api.md "身份"), not asked for a guest.
+const fullNow = () => manages(queryClient.getQueryData<Me>(["me"]));
+void settled().then(() => (fullNow() && (prefetchRoles(), void queryClient.prefetchQuery(quotaQ)), movesAhead(), void queryClient.prefetchQuery(agentsQ), void SettingsPage.load().catch(() => {}), void queryClient.prefetchQuery({ ...selfQ, staleTime: 30_000 })));
+// This device's cookie kept fresh by its key (devicekey.ts), from the start: it lasts minutes.
+void import("./devicekey").then((m) => m.keepFresh());
 // The device's own cache: its worker, its sweeps (device/boot.ts), after the first screen.
 void settled().then(() => import("./device/boot"));
 void prefetch().then((all) => {
@@ -233,16 +236,17 @@ export function App() {
   useTellLang(); // hosted agents are told the user's language
   useHome(); // paths show ~ for it
   useMe();
+  useGuestFollow(); // 访客模式 changed: who this is, and what was asked as the other, again
   useApps(); // a message's source shows its app's or login's avatar
   const confirms = useConfirms();
   const { expanded, toggle, more, showMore, foldBack } = useExpanded();
   // Each minute too: a subagent long quiet is let go.
   const minute = useMinute();
   const places = usePlaces();
-  // Trusted, or a basic login (docs/api.md "身份"): a basic one's list is its channels, flat
-  // (tree.ts flatTree); a trusted one's by its groups and folders.
-  const trusted = manages(useMe().data);
-  const flatOnly = !trusted;
+  // Non-guest, or a guest (docs/api.md "身份"): a guest's list is its channels, flat
+  // (tree.ts flatTree); a non-guest's by its groups and folders.
+  const full = manages(useMe().data);
+  const flatOnly = !full;
   const treeNow = useMemo(() => {
     const tree = buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places);
     return flatOnly ? flatTree(tree) : tree;
@@ -380,9 +384,9 @@ export function App() {
   // browser on each open, even if reopened mid-exit.
   const [filesHandle] = useState(() => Dialog.createHandle<BrowseAt>());
   const [filesRound, setFilesRound] = useState(0);
-  // The file browser and what is made from it (在此新建) are a trusted person's (docs/api.md
-  // "身份"): a basic login has neither key nor window.
-  const filesAllowed = trusted;
+  // The file browser and what is made from it (在此新建) are a non-guest's (docs/api.md
+  // "身份"): a guest has neither key nor window.
+  const filesAllowed = full;
   // A place no listed group holds, pressed (places.ts): the file browser there, 在此新建 in it.
   useEffect(() => onCreateAt((p) => filesAllowed && filesHandle.openWithPayload(p)), [filesAllowed, filesHandle]);
   const filesKey = filesAllowed ? (
@@ -432,7 +436,7 @@ export function App() {
       chatCode={chatCode}
       panelsCode={loadPanels}
       filesKey={filesKey}
-      wsPlus={(w, trigger, o, setO) => trusted && <NewHere key={w.key} w={{ id: w.id, name: w.name, path: w.root }} trigger={trigger} open={o} setOpen={setO} opened={(id) => openChat(id)} sub={filesAllowed ? (at) => filesHandle.openWithPayload(at) : undefined} />}
+      wsPlus={(w, trigger, o, setO) => full && <NewHere key={w.key} w={{ id: w.id, name: w.name, path: w.root }} trigger={trigger} open={o} setOpen={setO} opened={(id) => openChat(id)} sub={filesAllowed ? (at) => filesHandle.openWithPayload(at) : undefined} />}
       me={me}
       reveal={phone ? onSheet : undefined}
       shut={shut}
@@ -454,7 +458,7 @@ export function App() {
           {under.name === "chat" ? (
             <ChatPage key={`${under.id}:${under.record ? "r" : "c"}`} id={under.id} record={under.record} sheet={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} />
           ) : (
-            <Empty below={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} browse={trusted} />
+            <Empty below={below} onSheet={phone ? onSheet : undefined} onMe={phone || shut ? onMe : undefined} onSide={shut ? onUnshut : undefined} browse={full} />
           )}
         </Suspense>
       </FileBrowserHandle.Provider>
@@ -559,8 +563,8 @@ export function App() {
                   sheet (kumo, 2026-12-01: the one tab, 会话, gone, and the room it took). The list's
                   rows end 4px further right: its "+" in line with theirs (the user, 2026-11-08). */}
               <div className="absolute inset-0 flex flex-col">
-                <div className="flex shrink-0 items-center justify-end px-3 shadow-[0_0.5px_0_var(--edge)]" style={{ height: SHEET_HEAD }}>
-                  <span className="-mr-1 flex">
+                <div className="flex shrink-0 items-end justify-end px-3" style={{ height: SHEET_HEAD }}>
+                  <span className="-mr-1 -mb-1 flex">
                     <HeadKeys filesKey={filesKey} searching={jumping} onSearch={() => setJumping((j) => !j)} panelsCode={loadPanels} />
                   </span>
                 </div>
@@ -607,7 +611,7 @@ const PICK_KEY = "grid size-8 shrink-0 place-items-center text-ink-3 pointer-coa
 const PICK_WORDS = "min-w-0 flex-1 self-center truncate px-0.5 py-1 text-md leading-[21px] text-ink-4";
 
 /** The main pane with nothing open: the splash in its middle, a box where a chat's composer is. */
-/** browse: the box opens the file browser (a trusted person's); else a phone's is the sheet's alone
+/** browse: the box opens the file browser (a non-guest's); else a phone's is the sheet's alone
  *  and a computer has none. */
 function Empty({ below, onSheet, onMe, onSide, browse }: { below: number; onSheet?: () => void; onMe?: () => void; onSide?: () => void; browse: boolean }) {
   // What ⋯ has with no chat open (kumo, 2026-11-25): the list, the settings, the usage.

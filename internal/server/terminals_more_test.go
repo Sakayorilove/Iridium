@@ -27,7 +27,7 @@ func TestAppSessionsAndAgents(t *testing.T) {
 	l.waitReply(bot, sid, "ok: hi")
 	page := l.page(bot, sid)
 	// As its login (an app speaks Satori as one): app·login.
-	if b := page.Blocks[0]; b.From != "bot·bot" || b.FromLogin != "main" || b.FromTerminal != botID || b.Text != "hi" {
+	if b := page.Blocks[0]; b.From != "bot" || b.FromLogin != "main" || b.FromTerminal != botID || b.Text != "hi" {
 		t.Fatalf("the app's message: %+v", page.Blocks[0])
 	}
 	meta, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", sid, "session.json"))

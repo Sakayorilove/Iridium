@@ -209,7 +209,6 @@ type Hosted struct {
 	rel           *released  // manual mode for a while, a person approved (release.go)
 	manual        *manualAsk // the latest ask for it (manual.go)
 	turnAt        time.Time  // when the running or last turn began
-	turnDenied    int        // calls auto mode denied in this turn
 	turnFailed    string     // why this turn failed, as its agent said (agent.TurnFailed); "" it did not
 
 	hadTurn  bool // the agent has the running turn: its end is told when the process ends
@@ -912,7 +911,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		}
 		if !replay {
 			h.turnAt = time.Now()
-			h.turnDenied, h.turnFailed = 0, ""
+			h.turnFailed = ""
 		}
 		if hid := h.hidProc.Load(); !replay && (hid == 0 || hid != int64(proc)) {
 			h.shownLater() // activity: out of the archive
@@ -926,14 +925,6 @@ func (h *Hosted) onEvent(e agent.Event) {
 			if from, tag, ok := h.m.o.Store.Source(e.InputID); ok {
 				h.turnFrom, h.turnVia = from, viaOf(tag)
 			}
-		}
-	case agent.ToolDone:
-		if replay {
-			break
-		}
-		// A call auto mode denied is a failed call: only counted, for the turn's end.
-		if e.Denied != "" {
-			h.turnDenied++
 		}
 	case agent.StateChange:
 		if h.turn != e.State {
@@ -988,7 +979,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		}
 		failed := h.turnFailed
 		h.turnFailed = ""
-		note(Notice{Kind: NoticeTurnEnd, Text: transcript.WithoutNameLines(e.Reply), Background: e.Background, Denied: h.turnDenied, Waiting: h.waitingLocked(), Failed: failed})
+		note(Notice{Kind: NoticeTurnEnd, Text: transcript.WithoutNameLines(e.Reply), Background: e.Background, Waiting: h.waitingLocked(), Failed: failed})
 		h.takenLocked(note) // given after its last words: the next turn's
 	case agent.TurnFailed:
 		h.logf("turn failed: %s", e.Why)

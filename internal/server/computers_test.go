@@ -85,7 +85,6 @@ func TestComputers(t *testing.T) {
 
 	// The kind a pairing says.
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
-	l.s.SetPairing(true)
 	for _, c := range []struct {
 		req  api.PairRequest
 		want string

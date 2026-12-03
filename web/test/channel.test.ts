@@ -109,6 +109,9 @@ describe("@nick", () => {
   test("a person's member string as a user id: a login's own, an app's for all of it", () => {
     expect(userOf("ir_web/u1")).toBe("u1");
     expect(userOf("bot/*")).toBe("bot");
+    // Another app's login: the member itself (kumo #270: two bots were both "bot").
+    expect(userOf("koishi/bot")).toBe("koishi/bot");
+    expect(userOf("local/*")).toBe("local");
   });
   test("cut into parts, and linked in Markdown", () => {
     expect(nickParts("@pi2 回一个字，@nobody", nicks)).toEqual([{ nick: "pi2" }, " 回一个字，@nobody"]);

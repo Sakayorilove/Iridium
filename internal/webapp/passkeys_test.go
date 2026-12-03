@@ -4,8 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"testing"
-
-	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
 const (
@@ -13,49 +11,38 @@ const (
 	uaWindows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
 )
 
-// joinAs is harness.join from a browser that says ua.
-func (h *harness) joinAs(a *authenticator, token, ua string, name *string) *http.Response {
-	h.t.Helper()
-	hd := map[string]string{"User-Agent": ua}
-	w := h.do(req{method: "POST", path: "/_ir/api/join/options", body: joinRequest{Token: token, Name: name}, header: hd})
-	wantStatus(h.t, w, http.StatusOK)
-	c := decode[ceremonyReply](h.t, w)
-	return h.do(req{method: "POST", path: "/_ir/api/join/verify", body: verifyRequest{Flow: c.Flow, Response: a.create(c.Options)}, header: hd}).Result()
-}
-
-func TestAddPasskeyToLogin(t *testing.T) {
+// 签发 again for a login there: the browser that opens it is that login; each browser binds its
+// own passkey, on its own device.
+func TestIssueAgainAndPasskeys(t *testing.T) {
 	h := newHarness(t, testOrigin)
 	phone := &authenticator{t: t, origin: testOrigin}
 	pc := &authenticator{t: t, origin: testOrigin}
 
-	if r := h.joinAs(phone, h.setupToken(), uaIPhone, ptr("kumo")); r.StatusCode != http.StatusOK {
-		t.Fatalf("join: %d", r.StatusCode)
-	}
+	h.ua = uaIPhone
+	wantStatus(t, h.join(phone, h.setupToken(), ptr("kumo")), http.StatusOK)
 	me, _ := h.whoami()
 	login, onPhone := me.ID, h.cookie
 
-	link, err := h.w.AddPasskeyLink(login)
+	link, err := h.w.IssueLink(login)
 	if err != nil {
 		t.Fatal(err)
 	}
 	token := tokenOf(t, link.URL)
 	h.secrets = append(h.secrets, token)
 	if inv := h.w.Invites(); len(inv) != 0 {
-		t.Fatalf("a passkey link listed as an invite: %+v", inv)
+		t.Fatalf("a login's link listed as an invite: %+v", inv)
 	}
-	if l := h.w.PasskeyLinks(login); len(l) != 1 || l[0].ID != link.ID {
-		t.Fatalf("passkey links: %+v", l)
+	if l := h.w.IssuedLinks(login); len(l) != 1 || l[0].ID != link.ID {
+		t.Fatalf("issued links: %+v", l)
 	}
 
-	// Another browser opens it: no name to choose, the login's.
-	h.cookie = ""
+	// Another browser opens it: no name to choose, the login's; no passkey needed.
+	h.cookie, h.ua = "", uaWindows
 	reply := decode[joinReply](t, h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: token}}))
 	if !reply.Add || reply.Name != "kumo" {
-		t.Fatalf("check of a passkey link: %+v", reply)
+		t.Fatalf("check of a login's link: %+v", reply)
 	}
-	if r := h.joinAs(pc, token, uaWindows, nil); r.StatusCode != http.StatusOK {
-		t.Fatalf("add: %d", r.StatusCode)
-	}
+	wantStatus(t, h.join(pc, token, nil), http.StatusOK)
 	onPC := h.cookie
 	if me, _ := h.whoami(); me.ID != login {
 		t.Fatalf("the new device is %q, want %q", me.ID, login)
@@ -63,30 +50,35 @@ func TestAddPasskeyToLogin(t *testing.T) {
 	if n := len(h.g.Access().Endpoints); n != 1 { // kumo alone
 		t.Fatalf("endpoints: %d", n)
 	}
-	if p, _ := h.w.Counts(login); p != 2 {
-		t.Fatalf("passkeys: %d", p)
+	if p, n := h.w.Counts(login); p != 2 || n != 2 {
+		t.Fatalf("passkeys %d, devices %d", p, n)
 	}
-	if l := h.w.PasskeyLinks(login); len(l) != 0 {
+	if l := h.w.IssuedLinks(login); len(l) != 0 {
 		t.Fatalf("link not used up: %+v", l)
 	}
 	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/join/check", body: joinRequest{Token: token}}), http.StatusForbidden)
 
-	// Each browser is on its own device; the login on the one seen last.
-	hashOf := gate.HashSecret
-	if d := h.w.SessionDevice(hashOf(onPhone)); d != DevicePhone {
-		t.Fatalf("phone's device %q", d)
-	}
-	if d := h.w.SessionDevice(hashOf(onPC)); d != DeviceComputer {
+	// A passkey bound on the pc, logged in with: on its device.
+	h.cookie = ""
+	wantStatus(t, h.login(pc, pc.creds[0]), http.StatusOK)
+	byPC := h.cookie
+	if d := h.w.SessionDevice(h.sessionID(byPC)); d != DeviceComputer {
 		t.Fatalf("pc's device %q", d)
 	}
+	h.cookie = ""
+	h.ua = uaIPhone
+	wantStatus(t, h.login(phone, phone.creds[0]), http.StatusOK)
+	byPhone := h.cookie
+	if d := h.w.SessionDevice(h.sessionID(byPhone)); d != DevicePhone {
+		t.Fatalf("phone's device %q", d)
+	}
 	h.clock.Advance(2 * touchEvery)
-	h.cookie = onPhone
 	h.whoami()
 	if d := h.w.LoginDevice(login); d != DevicePhone {
 		t.Fatalf("login's device %q, want the phone's", d)
 	}
 
-	list := h.w.Passkeys(login, hashOf(onPC))
+	list := h.w.Passkeys(login, h.sessionID(byPC))
 	if len(list) != 2 || list[0].Current || !list[1].Current || !list[1].Auto || list[1].Name != "Windows · Edge" {
 		t.Fatalf("passkeys: %+v", list)
 	}
@@ -96,44 +88,36 @@ func TestAddPasskeyToLogin(t *testing.T) {
 	if err := h.w.SetPasskeyDevice(login, pcKey, DeviceLaptop); err != nil {
 		t.Fatal(err)
 	}
-	if d := h.w.SessionDevice(hashOf(onPC)); d != DeviceLaptop {
+	if d := h.w.SessionDevice(h.sessionID(byPC)); d != DeviceLaptop {
 		t.Fatalf("pc's device %q after set", d)
 	}
 	if err := h.w.SetPasskeyDevice(login, pcKey, "tablet"); !errors.Is(err, ErrBadDevice) {
 		t.Fatalf("bad device: %v", err)
 	}
 
-	// Its login on the phone's passkey goes on; removing the pc's logs that browser out.
+	// Removing the pc's passkey logs out the device logged in with it, not the others.
 	if err := h.w.RemovePasskey(login, pcKey); err != nil {
 		t.Fatal(err)
 	}
-	h.cookie = onPC
-	if _, code := h.whoami(); code != http.StatusUnauthorized {
-		t.Fatalf("pc after its passkey went: %d", code)
+	for c, want := range map[string]int{byPC: http.StatusUnauthorized, onPC: http.StatusOK, onPhone: http.StatusOK} {
+		h.cookie = c
+		if _, code := h.whoami(); code != want {
+			t.Fatalf("after the pc's passkey went: %d, want %d", code, want)
+		}
 	}
 	h.cookie = ""
 	wantStatus(t, h.login(pc, pc.creds[0]), http.StatusForbidden)
-	h.cookie = onPhone
-	if me, code := h.whoami(); code != http.StatusOK || me.ID != login {
-		t.Fatalf("phone after the pc's passkey went: %d", code)
-	}
-	if err := h.w.RemovePasskey(login, list[0].ID); !errors.Is(err, ErrLastOfLogin) {
+	// Passkeys are optional: the last one goes too.
+	if err := h.w.RemovePasskey(login, list[0].ID); err != nil {
 		t.Fatalf("last passkey: %v", err)
 	}
 
-	// The phone logs in again with its own passkey (its own user handle).
-	h.cookie = ""
-	wantStatus(t, h.login(phone, phone.creds[0]), http.StatusOK)
-	if me, _ := h.whoami(); me.ID != login {
-		t.Fatalf("logged in as %q", me.ID)
-	}
-
 	// The login gone, its links go too.
-	if _, err := h.w.AddPasskeyLink(login); err != nil {
+	if _, err := h.w.IssueLink(login); err != nil {
 		t.Fatal(err)
 	}
 	h.w.Forget(login)
-	if l := h.w.PasskeyLinks(login); len(l) != 0 {
+	if l := h.w.IssuedLinks(login); len(l) != 0 {
 		t.Fatalf("links of a login gone: %+v", l)
 	}
 	h.noSecretsLogged()

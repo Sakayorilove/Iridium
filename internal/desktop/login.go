@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kumoSleeping/iridium/internal/machineid"
 )
 
 // The app's login (docs/app.md "登录", internal/webapp/applogin.go): its web view has no passkey,
@@ -76,7 +78,10 @@ func loginFlow(ctx context.Context, server, name string, open func(string) error
 	secret := base64.RawURLEncoding.EncodeToString(raw)
 	sum := sha256.Sum256([]byte(secret))
 	var st loginStart
-	if err := post(ctx, server+"/_ir/api/app/start", map[string]string{"name": name, "verifier": base64.RawURLEncoding.EncodeToString(sum[:])}, &st); err != nil {
+	// machine: this computer as its executor's hello says it: the computer it joins there as is
+	// the login's that allows this (kumo, 2026-12-02).
+	start := map[string]string{"name": name, "verifier": base64.RawURLEncoding.EncodeToString(sum[:]), "machine": machineid.Hash()}
+	if err := post(ctx, server+"/_ir/api/app/start", start, &st); err != nil {
 		var se statusError
 		if errors.As(err, &se) && (se == http.StatusNotFound || se == http.StatusMethodNotAllowed || se == http.StatusForbidden) {
 			// An Iridium from before: no such route (a page's POST there, 403 for its Origin).

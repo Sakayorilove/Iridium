@@ -68,8 +68,8 @@ func (s *Server) mayAnswerAsk(c caller, id, request string) error {
 	if c.byAgent() && s.m.AskKind(id, request) == session.AskManual {
 		return errManualByAgent
 	}
-	if !s.trusted(c) {
-		return s.mayAnswerUntrusted(c, id, request)
+	if !s.nonGuest(c) {
+		return s.mayAnswerAsGuest(c, id, request)
 	}
 	return s.mayAnswer(c, id)
 }

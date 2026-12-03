@@ -56,10 +56,10 @@ func (w *Web) NameTaken(name string) bool {
 	return w.inviteNamedLocked(name, "")
 }
 
-// CreateInvite makes a slot for a new login of ir_web, approved beforehand: a one-time link
-// (valid InviteTTL), `ir invite [名字]`. A name, if given, is reserved for the invite and offered
-// to the joiner, who may change it. perms: what the login may do (the server's JSON), handed back
-// in Joined.
+// CreateInvite issues (签发) a slot for a new login of ir_web: a one-time link (valid InviteTTL)
+// that logs in the one device that opens it. A name, if given, is reserved for the invite and
+// offered to the joiner, who may change it. perms: what the login may do (the server's JSON),
+// handed back in Joined.
 func (w *Web) CreateInvite(name string, perms []byte) (InviteLink, error) {
 	if !w.public {
 		return InviteLink{}, ErrNotPublic
@@ -88,7 +88,7 @@ func (w *Web) CreateInvite(name string, perms []byte) (InviteLink, error) {
 }
 
 // Invites are the pending invites for new logins (the setup link only while ir_web has no login);
-// not the links to add a passkey (PasskeyLinks).
+// not the links issued for a login there (IssuedLinks).
 func (w *Web) Invites() []InviteInfo {
 	now := w.now()
 	login := w.core.HasWebLogin()
@@ -149,7 +149,7 @@ func (w *Web) MayRemove(login string) error {
 }
 
 // Forget drops what ir_web kept of a login the core removed (its row, passkeys in it, is gone):
-// its web sessions end, and their requests with them; its links to add a passkey go.
+// its devices' logins end, and their requests with them; its issued links go.
 func (w *Web) Forget(login string) {
 	w.mu.Lock()
 	var ch Change
@@ -169,7 +169,7 @@ func (w *Web) Forget(login string) {
 	w.cancel(func(f *inFlight) bool { return f.login == login })
 }
 
-// Counts is how many passkeys login has and how many browsers are logged in as it.
+// Counts is how many passkeys login has and how many devices are logged in as it.
 func (w *Web) Counts(login string) (passkeys, sessions int) {
 	now := w.now()
 	w.mu.Lock()

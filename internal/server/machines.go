@@ -124,8 +124,61 @@ func (s *Server) machineSeen(id string) {
 				s.logf("server: keeping machine %s: %v", id, err)
 			}
 		}
+		if strings.HasPrefix(hi.Program, desktopProgram) {
+			s.ownByApp(id, hi.MachineID)
+		}
 	}
 	s.terminalsChanged()
+}
+
+// desktopProgram is how the desktop app's executor says itself in its hello, before its version
+// (desktop.prog).
+const desktopProgram = "ir-app "
+
+// ownByApp makes computer id, the desktop app's on machine, the login that app is logged in as
+// (webapp.Web.AppOn), whoever allowed its pairing: a computer belongs to a person, not a guest or
+// guest (kumo, 2026-12-02). With none logged in there, it stays whose it was.
+func (s *Server) ownByApp(id, machine string) bool {
+	w := s.web()
+	if w == nil || machine == "" {
+		return false
+	}
+	login := w.AppOn(machine)
+	if login == "" {
+		return false
+	}
+	if info, ok := s.gate().Endpoint(id); !ok || info.Owner == login {
+		return false
+	}
+	if _, err := s.gate().SetOwner(id, login); err != nil {
+		s.logf("server: %s's owner, the desktop app's login %s: %v", id, login, err)
+		return false
+	}
+	s.logf("server: %s is %s's, the login its desktop app is on", id, login)
+	return true
+}
+
+// appLoggedIn: the desktop app on machine logged in as login (webapp.Config.OnAppDevice): the
+// computer it joined as already is that login's.
+func (s *Server) appLoggedIn(login, machine string) {
+	if s.st == nil {
+		return
+	}
+	rows, err := s.st.Machines()
+	if err != nil {
+		s.logf("server: machines: %v", err)
+		return
+	}
+	changed := false
+	for _, r := range rows {
+		var k keptComputer
+		if json.Unmarshal(r.Info, &k) == nil && k.MachineID == machine && strings.HasPrefix(k.Program, desktopProgram) && s.ownByApp(r.Terminal, machine) {
+			changed = true
+		}
+	}
+	if changed {
+		s.terminalsChanged()
+	}
 }
 
 // keptComputer is what the store keeps of an executor: the API's Computer and the machine its
@@ -320,10 +373,10 @@ func (s *Server) agentOff(id string, a api.Agent) error {
 
 func (s *Server) machineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/internal/apps/{id}/agents", s.approver(s.putAgents))
-	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approver(s.putOwner))
-	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approver(s.postGrant))
-	mux.HandleFunc("GET /v1/internal/computers/{id}/{agent}/workspaces", s.trustedOnly(s.agentWorkspaces))
-	mux.HandleFunc("POST /v1/internal/computers/{id}/{agent}/sync", s.trustedOnly(s.agentSync))
+	mux.HandleFunc("PUT /v1/internal/apps/{id}/owner", s.approverOr(s.owns("id"), s.putOwner))
+	mux.HandleFunc("POST /v1/internal/computers/{id}/grant", s.approverOr(s.owns("id"), s.postGrant))
+	mux.HandleFunc("GET /v1/internal/computers/{id}/{agent}/workspaces", s.nonGuestOnly(s.agentWorkspaces))
+	mux.HandleFunc("POST /v1/internal/computers/{id}/{agent}/sync", s.nonGuestOnly(s.agentSync))
 	mux.HandleFunc("PUT /v1/internal/computers/{id}/{agent}/config", s.approver(s.putAgentConfig))
 	mux.HandleFunc("GET /v1/internal/external/sessions", s.panelOnly(s.searchExternal))
 	mux.HandleFunc("POST /v1/internal/external/adopt", s.panelOnly(s.adoptExternal))
@@ -339,7 +392,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux) {
 // putOwner is PUT /v1/internal/apps/{id}/owner: whose computer app {id} is (api.SetOwner).
 func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.gate().Find(r.PathValue("id"))
-	if !ok || info.Kind != gate.KindChannel || info.Host() || s.computerOf(info.ID) == nil {
+	if !ok || !s.isComputer(info) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
 		return
 	}
@@ -359,6 +412,11 @@ func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) {
 		}
 		if login == "" {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
+			return
+		}
+		// One who keeps its own computer only (ownComputer) gives it to nobody else.
+		if !s.mayApprove(c) && login != c.Login {
+			forbid(w, errApprove)
 			return
 		}
 	case c.Web():

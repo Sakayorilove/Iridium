@@ -55,8 +55,6 @@ type Notice struct {
 	Before, After int64
 	// Asked: a compaction you asked for (/compact), not the agent's own as its context ran full.
 	Asked bool
-	// Denied: at a turn's end, how many of its calls auto mode denied.
-	Denied int
 	// Failed, at a turn's end: why it failed, as its agent said (agent.TurnFailed); "" it did not.
 	Failed string
 	// Waiting, at a turn's end: the inputs that still wait in the queue, which the turn did not

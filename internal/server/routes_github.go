@@ -69,10 +69,10 @@ func (s *Server) listGitHub(w http.ResponseWriter, r *http.Request) {
 	if c.session != "" {
 		turn = s.turnMember(c.session)
 	}
-	trusted := s.trusted(c)
+	nonGuest := s.nonGuest(c)
 	for _, g := range all {
-		if !trusted && g.Member != githubMember(c) && g.Member != turn {
-			continue // one not trusted: its own alone (basic.go)
+		if !nonGuest && g.Member != githubMember(c) && g.Member != turn {
+			continue // a guest: its own alone (guest.go)
 		}
 		out.Bindings = append(out.Bindings, api.GitHubBinding{Member: g.Member, Name: s.terminalName(g.Member), Login: g.Login, ID: g.ID, Avatar: g.Avatar, At: g.At})
 		if g.Member == turn {
@@ -107,7 +107,7 @@ func (s *Server) bindGitHub(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, b)
 }
 
-// unbindGitHub: one's own, in person; another's, a trusted person (docs/api.md "身份").
+// unbindGitHub: one's own, in person; another's, one not a guest (docs/api.md "身份").
 func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	if !c.person() {
@@ -119,7 +119,7 @@ func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 		member = githubMember(c)
 	}
 	if member != githubMember(c) && !s.panel(c) {
-		forbid(w, errors.New("only a trusted person unbinds another's GitHub"))
+		forbid(w, errors.New("only one not a guest unbinds another's GitHub"))
 		return
 	}
 	if err := s.st.DeleteGitHub(member); err != nil {
@@ -131,7 +131,7 @@ func (s *Server) unbindGitHub(w http.ResponseWriter, r *http.Request) {
 }
 
 // githubToken: the token an agent's git or gh is to use now: user's when it names one (its
-// member ID, name or GitHub login; another's only in a trusted one's turn), else the person's its
+// member ID, name or GitHub login; another's only in a non-guest's turn), else the person's its
 // turn runs for; none: 204 (git and gh go on as the machine's own).
 func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
@@ -161,9 +161,9 @@ func (s *Server) githubToken(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusUnprocessableEntity, "no_github", fmt.Sprintf("no GitHub bound for %q; bound: %s", u, strings.Join(names, ", ")))
 			return
 		}
-		// Another's only for a turn of a trusted one's (docs/api.md "身份").
-		if member != own && !s.trusted(c) {
-			forbid(w, errors.New("only a turn of a trusted login uses another's GitHub"))
+		// Another's only for a turn of a non-guest's (docs/api.md "身份").
+		if member != own && !s.nonGuest(c) {
+			forbid(w, errors.New("only a turn of a login not a guest uses another's GitHub"))
 			return
 		}
 	}

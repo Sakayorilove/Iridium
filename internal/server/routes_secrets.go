@@ -143,7 +143,7 @@ func (s *Server) secretUse(u store.SecretUse) api.SecretUse {
 // listSecrets: names, notes, scopes, who stored them, their uses; never a value. For every
 // terminal, ir too (an agent's: it learns which names there are).
 func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
-	// Credentials are the host's and a trusted person's (docs/api.md "凭据"): to list and set; to
+	// Credentials are the host's and a non-guest's (docs/api.md "凭据"): to list and set; to
 	// delete, the host's alone.
 	if c := callerOf(r); !c.Host() && !s.panel(c) {
 		forbid(w, errHostSecrets)
@@ -174,7 +174,7 @@ func (s *Server) listSecrets(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-var errHostSecrets = errors.New("credentials are the host's and a trusted person's alone")
+var errHostSecrets = errors.New("credentials are the host's and a non-guest's alone")
 
 func validScope(sc api.SecretScope) bool {
 	return sc == "" || sc == api.ScopeAll || sc == api.ScopeWorkspaces
@@ -221,7 +221,7 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusAccepted, api.Pending{Need: cf})
 		return
 	}
-	// A trusted person in person as well as the host: one answering an agent's secret_set already
+	// One not a guest in person as well as the host: one answering an agent's secret_set already
 	// stores a value (the composer's 存, chat/savesecret.tsx, failed on every web login).
 	if !c.Host() && !s.panel(c) {
 		forbid(w, errHostSecrets)
@@ -328,8 +328,8 @@ func (s *Server) knownSession(c caller, session string) bool {
 	if c.machine() {
 		return true
 	}
-	if !s.trusted(c) {
-		return false // a turn of one not trusted: a trusted person allows each use (basic.go)
+	if !s.nonGuest(c) {
+		return false // a turn of a guest: one not a guest allows each use (guest.go)
 	}
 	id := ""
 	if session != "" {
@@ -399,10 +399,10 @@ func (s *Server) useSecrets(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			untrusted := !s.trusted(c)
-			if sec.Always || untrusted || (!own && !s.vault.allowed(s, session, n)) {
+			guestApp := !s.nonGuest(c)
+			if sec.Always || guestApp || (!own && !s.vault.allowed(s, session, n)) {
 				need = append(need, n)
-				always = always || sec.Always || untrusted // no "this session" for it
+				always = always || sec.Always || guestApp // no "this session" for it
 			}
 		}
 	}

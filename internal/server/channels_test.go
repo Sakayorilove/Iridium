@@ -1357,7 +1357,7 @@ func TestLineupMemberFails(t *testing.T) {
 	}
 }
 
-// An agent whose app is not trusted and not named in the channel (one at another computer, kumo,
+// An agent whose app is a guest and not named in the channel (one at another computer, kumo,
 // 2026-11-18): it sees the channel it is in and the agents in it with it, and no more; it uses none
 // of their sessions.
 func TestMemberSeesItsChannel(t *testing.T) {
@@ -1384,7 +1384,7 @@ func TestMemberSeesItsChannel(t *testing.T) {
 		t.Fatalf("members: %+v", ms)
 	}
 	app := l.newApp("far")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/far/trusted", api.AppTrust{Trusted: false}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/far/guest", api.AppGuest{Guest: true}, nil)
 	state := func(id string) api.Session {
 		st, err := l.s.m.State(id)
 		if err != nil {

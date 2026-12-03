@@ -1,2 +1,3 @@
 - Secrets: never ask in chat (`ir api help secrets`). Triggers/wake: `ir api help wake`.
+- A Satori app (a Bot): `ir api POST internal/apps name=<n> secret=<S> --wait`; a person allows it, its TOKEN becomes the credential S (`ir run --secret S`), its address in the answer (`endpoint`).
 - GitHub: `git` and `gh` act as the person who called you if they bound an account, else as this machine's login (`ir api help github`).

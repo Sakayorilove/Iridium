@@ -110,7 +110,7 @@ func TestFindAndCommon(t *testing.T) {
 	if f := Find([]string{"launcher"}); !strings.Contains(f, "\n  data.parent_id: the session it hangs under") || !strings.Contains(f, "\n  data.parent_id:=null") || strings.Contains(f, "\n  _data.cwd:") {
 		t.Errorf("a word in notes: %q", f)
 	}
-	if n := strings.Count(Help, "\n"); n > 8 {
+	if n := strings.Count(Help, "\n"); n > 11 {
 		t.Errorf("ir --help is %d lines", n)
 	}
 }

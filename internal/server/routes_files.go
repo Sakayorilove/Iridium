@@ -47,7 +47,7 @@ func (a sessionsOf) After(id string, at int64) (api.MessagePage, error) {
 }
 
 // fileRoutes are the files a session names, uploads, and (local: the unix socket only)
-// attaching, listing and copying by path; on HTTP, read-only browsing for a trusted one.
+// attaching, listing and copying by path; on HTTP, read-only browsing for one not a guest.
 func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 	// Every terminal reads every session's files; one goes into a session only from a terminal
 	// that may use it (one that sees it). The files service guards the paths.
@@ -62,9 +62,12 @@ func (s *Server) fileRoutes(mux *http.ServeMux, local bool) {
 	if local {
 		mux.HandleFunc("POST /v1/internal/sessions/{id}/attach", s.use(s.attachPath))
 		mux.HandleFunc("POST /v1/internal/links", s.linkPath)
-		mux.HandleFunc("GET /v1/internal/files", s.trustedOnly(s.listDir))
-		mux.HandleFunc("POST /v1/internal/files/copy", s.trustedOnly(s.copyFile))
+		mux.HandleFunc("GET /v1/internal/files", s.nonGuestOnly(s.listDir))
+		mux.HandleFunc("POST /v1/internal/files/copy", s.nonGuestOnly(s.copyFile))
 	} else {
+		// ir cp of an agent at another computer (kumo, 2026-12-03): as its ir sh host reaches the
+		// host's files already, one not a guest; no one else on HTTP.
+		mux.HandleFunc("POST /v1/internal/files/copy", s.farAgentOnly(s.nonGuestOnly(s.copyFile)))
 		mux.HandleFunc("GET /v1/internal/web/files", s.panelOnly(s.browseFiles))
 		mux.HandleFunc("GET /v1/internal/web/files/content", s.panelOnly(s.browseFile))
 	}
@@ -335,5 +338,16 @@ func (s *Server) fileError(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, err.Error())
 	default:
 		s.error(w, err)
+	}
+}
+
+// farAgentOnly lets h through for an agent's ir at another computer (its session's TOKEN), alone.
+func (s *Server) farAgentOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c := callerOf(r); c.far == "" || c.session == "" {
+			refuse(w, http.StatusForbidden, "no_permission", "files/copy: ir on the host, or an agent's ir at another computer")
+			return
+		}
+		h(w, r)
 	}
 }

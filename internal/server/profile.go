@@ -40,13 +40,13 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/self", s.selfGet)
 	mux.HandleFunc("PATCH /v1/internal/self", s.selfPatch)
 	mux.HandleFunc("GET /v1/internal/members/{who}", s.memberCardGet)
-	mux.HandleFunc("PATCH /v1/internal/members/{who}", s.trustedOr(s.itself("who"), s.memberCardPatch))
+	mux.HandleFunc("PATCH /v1/internal/members/{who}", s.nonGuestOr(s.itself("who"), s.memberCardPatch))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/profile", s.channelProfileGet)
-	mux.HandleFunc("PATCH /v1/internal/channels/{id}", s.trustedOr(s.itself("id"), s.channelProfilePatch))
+	mux.HandleFunc("PATCH /v1/internal/channels/{id}", s.nonGuestOr(s.itself("id"), s.channelProfilePatch))
 	mux.HandleFunc("POST /v1/internal/recall", s.recall)
 	mux.HandleFunc("POST /v1/internal/remember", s.remember)
-	mux.HandleFunc("GET /v1/internal/memory", s.trustedOr(s.ownMemory, s.memoryGet))
-	mux.HandleFunc("DELETE /v1/internal/memory/{id}", s.trustedOr(s.anAgent, s.memoryDelete))
+	mux.HandleFunc("GET /v1/internal/memory", s.nonGuestOr(s.ownMemory, s.memoryGet))
+	mux.HandleFunc("DELETE /v1/internal/memory/{id}", s.nonGuestOr(s.anAgent, s.memoryDelete))
 	s.roleRoutes(mux)
 }
 
@@ -329,7 +329,7 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 		return "", "", err
 	}
 	st, err := s.m.State(id)
-	// An agent of a channel one not trusted enters: its card, not its session (basic.go).
+	// An agent of a channel a guest enters: its card, not its session (guest.go).
 	if err != nil || st.Bare || !s.seenBy(c, st.Session) && !s.seesUser(c, store.AgentMember(id)) {
 		return "", "", fmt.Errorf("%w: no member %q (an agent's nick, a session's id, a login's name)", errNoSession, name)
 	}
@@ -587,8 +587,8 @@ func (s *Server) memberCardGet(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	// One not trusted: a card of who shares a channel with it alone (basic.go).
-	if who := cmp.Or(person, store.AgentMember(id)); !s.trusted(c) && !s.seesUser(c, who) {
+	// A guest: a card of who shares a channel with it alone (guest.go).
+	if who := cmp.Or(person, store.AgentMember(id)); !s.nonGuest(c) && !s.seesUser(c, who) {
 		s.error(w, errNoSession)
 		return
 	}

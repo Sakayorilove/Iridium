@@ -115,8 +115,8 @@ func TestLoginJoin(t *testing.T) {
 	}
 }
 
-// Who approves (decision 15): a person at the host, or on a trusted login of ir_web. Never an
-// agent's ir, an app, or a basic login.
+// Who approves (decision 15): a person at the host, or on a login of ir_web not a guest. Never an
+// agent's ir, an app, or a guest.
 func TestApprovers(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -130,7 +130,7 @@ func TestApprovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"class":"trusted"}`)})
+	l.s.joined(webapp.Joined{Endpoint: guest, Perms: []byte(`{"guest":false}`)})
 	web := func(id string) caller { return caller{Identity: gate.Identity{App: gate.WebApp, Login: id, Name: id}} }
 	for name, c := range map[string]struct {
 		c    caller
@@ -163,19 +163,19 @@ func TestApprovers(t *testing.T) {
 	l.want(403, "agent", "GET", "/v1/internal/needs", nil, nil)
 	l.want(403, app.Token, "DELETE", "/v1/internal/apps/bot", nil, nil)
 	l.want(403, "agent", "DELETE", "/v1/internal/apps/bot", nil, nil)
-	// Whether an app is trusted: set by whoever approves; never by an agent or an app. Not the
+	// Whether an app is not a guest: set by whoever approves; never by an agent or an app. Not the
 	// host's.
-	l.want(403, "agent", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{}, nil)
-	l.want(403, app.Token, "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{}, nil)
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
-	if l.s.appTrusted(app.App.ID) {
-		t.Fatal("still trusted")
+	l.want(403, "agent", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{}, nil)
+	l.want(403, app.Token, "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
+	if l.s.appNonGuest(app.App.ID) {
+		t.Fatal("still not a guest")
 	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: true}, nil)
-	if !l.s.appTrusted(app.App.ID) {
-		t.Fatal("not trusted again")
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: false}, nil)
+	if !l.s.appNonGuest(app.App.ID) {
+		t.Fatal("a guest again")
 	}
-	l.want(422, "socket", "PUT", "/v1/internal/apps/主机/trusted", api.AppTrust{}, nil)
+	l.want(422, "socket", "PUT", "/v1/internal/apps/主机/guest", api.AppGuest{}, nil)
 	if l.want(422, "socket", "POST", "/v1/internal/needs/x", api.NeedAnswer{}, &e); e.Code != "no_such_need" {
 		t.Fatalf("no such need: %+v", e)
 	}

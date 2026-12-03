@@ -88,9 +88,9 @@ describe("the new session's chips", () => {
   });
 });
 
-// A basic login is in a channel by its own name alone (docs/api.md "身份"): 全部 does not bring it
+// A guest is in a channel by its own name alone (docs/api.md "身份"): 全部 does not bring it
 // in, and naming everyone else does not gather it into 全部.
-describe("a login apart (basic)", () => {
+describe("a login apart (a guest)", () => {
   const apart = (m: string) => m === "ir_web/mika";
   const loginsOf = (app: string) => (app === "ir_web" ? ["kumo", "mika"] : []);
   test("checked only when named", () => {

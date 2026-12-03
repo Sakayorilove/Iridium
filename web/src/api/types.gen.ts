@@ -153,8 +153,8 @@ export interface Session {
    */
   bare?: boolean;
   /**
-   * DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a basic login may be
-   * given (PUT …/class takes these alone): a channel of its own, not two people's.
+   * DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a guest may be
+   * given (PUT …/guest takes these alone): a channel of its own, not two people's.
    */
   dm?: boolean;
   grantable?: boolean;
@@ -708,7 +708,7 @@ export interface Answer {
 /**
  * Error is every failed request's body: Message for a person; Code, what went wrong, for a
  * program (decision 8: 401 only for a TOKEN that is not valid; any other refusal 403 with its
- * code, such as pair_closed, login_pending, no_permission; decision 28: 422 for what is not
+ * code, such as too_many_pending, login_pending, no_permission; decision 28: 422 for what is not
  * there, such as no_such_need). NameError: bad_name's, which rule the name broke.
  */
 export interface Error {
@@ -839,10 +839,10 @@ export interface App {
   createdAt?: number /* int64 */;
   lastSeenAt?: number /* int64 */;
   /**
-   * Trusted: the app and its logins see every channel (docs/api.md "身份"); else only those
-   * whose people name it or its logins. Not the host's or ir_web's.
+   * Guest: 访客模式, the app and its logins see only the channels whose people name it or its
+   * logins (docs/api.md "身份"); else every channel. Not the host's, ir_web's or a computer's.
    */
-  trusted?: boolean;
+  guest?: boolean;
   usedToday: number /* int64 */; // tokens of the turns it started today
   /**
    * Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
@@ -968,49 +968,55 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
-   * their app is. Channels: a basic one's, the channels it enters (to who manages only).
+   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's are what their app
+   * is. Guilds: a guest's folder groups, each channel in which it enters; Channels: those it was
+   * given one by one (to who manages only).
    */
-  class?: Class;
+  guest?: boolean;
+  guilds?: number /* int64 */[];
+  channels?: string[];
+  /**
+   * Of a login of ir_web: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
+   * some device of it from renewing (for an hour, or till one not a guest unlocks it:
+   * …/devices/{device}/unlock).
+   */
+  authenticator?: boolean;
+  renewLocked?: boolean;
+}
+/**
+ * SetGuest is PUT /v1/internal/apps/ir_web/logins/{login}/guest: the login out of 访客模式, or in
+ * it with the folder groups it is given (Guilds: it enters every channel of its own in them,
+ * those made there later too). Channels: of those it was given one by one before, the ones it
+ * keeps; none is given this way any more (kumo, 2026-12-02).
+ */
+export interface SetGuest {
+  guest: boolean;
+  guilds?: number /* int64 */[];
   channels?: string[];
 }
 /**
- * SetClass is PUT /v1/internal/apps/ir_web/logins/{login}/class: the login trusted, or basic with
- * the channels it enters (each a channel of its own, not an agent's session nor two people's).
+ * GuestState answers PUT …/guest: whether the login is a guest, its folder groups and channels
+ * now. Warn: each agent of a channel it enters that runs unattended (an approval mode that asks
+ * nobody): what a guest asks of it there it does with no one asked.
  */
-export interface SetClass {
-  class: Class;
-  channels?: string[];
-}
-/**
- * ClassState answers PUT …/class: the login's class and channels now. Warn: each agent of a
- * channel given that runs unattended (an approval mode that asks nobody): what a basic login
- * asks of it there it does with no one asked.
- */
-export interface ClassState {
-  class: Class;
+export interface GuestState {
+  guest: boolean;
+  guilds: number /* int64 */[];
   channels: string[];
-  warn?: ClassWarn[];
+  warn?: GuestWarn[];
 }
 /**
- * ClassWarn is an agent that runs unattended in a channel a basic login is given: the channel
- * (its id, its name), the agent's kind, its nick there, its approval mode (the agent's own id
- * for it: auto, dontAsk, bypassPermissions, danger-full-access).
+ * GuestWarn is an agent that runs unattended in a channel a guest is given: the channel (its id,
+ * its name), the agent's kind, its nick there, its approval mode (the agent's own id for it:
+ * auto, dontAsk, bypassPermissions, danger-full-access).
  */
-export interface ClassWarn {
+export interface GuestWarn {
   channel: string;
   name?: string;
   agent: Agent;
   nick: string;
   mode: string;
 }
-/**
- * Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
- * channels it was given.
- */
-export const ClassTrusted = "trusted";
-export const ClassBasic = "basic";
-export type Class = typeof ClassTrusted | typeof ClassBasic;
 /**
  * Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
  * device): a computer, the default, a laptop, a phone, or none shown (no badge).
@@ -1043,20 +1049,94 @@ export interface Passkey {
   lastUsedAt: number /* int64 */;
 }
 /**
- * Passkeys is GET /v1/internal/apps/ir_web/logins/{login}/passkeys: its passkeys, oldest first,
- * and its links to add one not used yet.
+ * Passkeys is GET /v1/internal/apps/ir_web/logins/{login}/passkeys: its passkeys, oldest first.
  */
 export interface Passkeys {
   passkeys: Passkey[];
-  links: PasskeyLink[];
 }
 /**
- * PasskeyLink is a link to add a passkey to a login, not used yet (its secret is not listed).
+ * IssuedLink is a link issued for a login (签发), not used yet (its secret is not listed).
  */
-export interface PasskeyLink {
+export interface IssuedLink {
   id: string;
   createdAt: number /* int64 */;
   expiresAt: number /* int64 */;
+}
+/**
+ * PasskeyCeremony is POST …/passkeys/options: the creation options for
+ * navigator.credentials.create (publicKey), and the ceremony's ID to bind it with.
+ */
+export interface PasskeyCeremony {
+  flow: string;
+  options: any;
+}
+/**
+ * BindPasskey is POST …/passkeys: the ceremony's ID and the browser's response.
+ */
+export interface BindPasskey {
+  flow: string;
+  response: unknown;
+}
+/**
+ * DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
+ * 续期 (renew); "" from before.
+ */
+export type DeviceVia = string;
+export const ViaIssue: DeviceVia = "issue";
+export const ViaDevice: DeviceVia = "device";
+export const ViaPasskey: DeviceVia = "passkey";
+export const ViaRenew: DeviceVia = "renew";
+/**
+ * DeviceLogin is a device's login (设备登录) of a login of ir_web, as listed: 180 days from when it
+ * was made (Bound: its device holds a key of its own; not: 未绑定, the browser's session only;
+ * Legacy: from before device keys, bound as it is next used).
+ */
+export interface DeviceLogin {
+  id: string;
+  platform?: string; // its browser ("Mac · Chrome"), or the desktop app's computer
+  device?: Device;
+  via?: DeviceVia;
+  app?: boolean; // the desktop app
+  place?: string; // its country as it came (ISO 3166 code), "" not known
+  bound: boolean;
+  legacy?: boolean;
+  current?: boolean; // the one asking
+  expired?: boolean; // its 180 days are over: kept for 续期
+  /**
+   * RenewLockedUntil: wrong codes stopped its renewal till then (ms; 0 not).
+   */
+  renewLockedUntil?: number /* int64 */;
+  createdAt: number /* int64 */;
+  lastSeenAt: number /* int64 */;
+  expiresAt: number /* int64 */;
+}
+/**
+ * Devices is GET /v1/internal/apps/ir_web/logins/{login}/devices: its devices' logins (newest
+ * first), the links issued for it not used yet, its authenticator, whether it may bind a passkey
+ * and an authenticator (MayBind: it is the one asking, in person).
+ */
+export interface Devices {
+  devices: DeviceLogin[];
+  links: IssuedLink[];
+  authenticator: boolean;
+  authenticatorAt?: number /* int64 */;
+  mayBind?: boolean;
+}
+/**
+ * AuthenticatorSetup answers POST …/authenticator: a new secret to bind, shown this once (its
+ * text, its otpauth:// URI and that as a QR code); bound as a code from it is given (PUT).
+ */
+export interface AuthenticatorSetup {
+  secret: string;
+  uri: string;
+  qr?: string;
+  expiresAt: number /* int64 */;
+}
+/**
+ * AuthenticatorCode is PUT …/authenticator: a code from the secret just shown.
+ */
+export interface AuthenticatorCode {
+  code: string;
 }
 /**
  * PasskeyDevice is PUT …/passkeys/{id}/device: a device, or "" by the browser it is used in.
@@ -1077,7 +1157,7 @@ export interface PendingInvite {
 /**
  * Apps is GET /v1/internal/apps (ir apps): the host first, ir_web (with a public origin), the apps; the
  * logins of ir_web; the invites not taken. Public (draft 二「消息」): any caller gets the apps
- * (names, types, avatars, online, computers) and the approved logins; their classes and
+ * (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
  * usage, the logins waiting and the invites only one that manages (Full).
  */
 export interface Apps {
@@ -1104,28 +1184,36 @@ export interface Me {
   named?: boolean;
   web?: boolean; // a login of ir_web
   /**
-   * Trusted: it sees every channel and manages (docs/api.md "身份"); the host always.
+   * Guest: 访客模式, it sees only the channels it is given and manages nothing (docs/api.md
+   * "身份"); the host never.
    */
-  trusted?: boolean;
+  guest?: boolean;
   usedToday: number /* int64 */;
   device?: Device;
   public: boolean; // a public origin is set: passkeys are on
 }
 /**
- * NewInvite asks for a slot for a new login of ir_web: trusted (the default), or basic with the
- * channels it is to enter. An agent's goes to a confirmation that a trusted person (or the host)
- * allows, who picks its class and channels there (NeedAnswer).
+ * NewInvite asks for a slot for a new login of ir_web: not a guest (the default), or a guest with
+ * the folder groups it is given (Guilds). An agent's goes to a confirmation that one not a guest
+ * (or the host) allows, who says there whether it is a guest and its channels (NeedAnswer). Channels: refused, but
+ * for none (one channel is given by naming the login among its people, or by an agent's invite).
  */
 export interface NewInvite {
   name?: string;
-  class?: Class;
+  guest?: boolean;
+  guilds?: number /* int64 */[];
   channels?: string[];
+  /**
+   * Login: 签发 again for this login there (its ID or name): the link logs in one more device
+   * of it; Name, Guest, Guilds and Channels are not read then.
+   */
+  login?: string;
 }
 /**
- * AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
+ * AppGuest is PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not.
  */
-export interface AppTrust {
-  trusted: boolean;
+export interface AppGuest {
+  guest: boolean;
 }
 /**
  * Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
@@ -1136,13 +1224,36 @@ export interface Invite {
   name?: string;
   url: string;
   expiresAt: number /* int64 */;
-  /**
-   * QR is URL as a QR code, an SVG data URL for <img src>.
-   */
-  qr?: string;
 }
 /**
- * Token is an app's new TOKEN, as a pairing allowed gives it to the app alone.
+ * NewApp is POST /v1/internal/apps: an app made by hand (a Bot connecting the standard Satori
+ * way, its TOKEN filled in there; kumo, 2026-12-02), answered with its Token, shown this once.
+ */
+export interface NewApp {
+  name: string;
+  /**
+   * Secret: an agent's call (202, a need a person allows): the credential its TOKEN is stored
+   * as, never shown to it (ir run --secret); none said: <NAME>_TOKEN.
+   */
+  secret?: string;
+}
+/**
+ * RenewAppToken is POST /v1/internal/apps/{id}/token's body, an agent's alone: the credential the
+ * new TOKEN is stored as (NewApp.Secret).
+ */
+export interface RenewAppToken {
+  secret?: string;
+}
+/**
+ * AppToken answers POST /v1/internal/apps/{id}/token: the app's new TOKEN, shown this once; the
+ * old one is void and its connections are closed.
+ */
+export interface AppToken {
+  token: string;
+}
+/**
+ * Token is an app's new TOKEN, as a pairing allowed gives it to the app alone, or as an app made
+ * by hand is answered (NewApp).
  */
 export interface Token {
   app: App;
@@ -1159,6 +1270,12 @@ export const NeedInvite: NeedKind = "invite"; // an agent's ir invite
 export const NeedSecretSet: NeedKind = "secret_set"; // an agent's ir secret set: a person types the value
 export const NeedSecretUse: NeedKind = "secret_use"; // an agent's ir run with credentials
 /**
+ * An agent's app made by hand, or its new TOKEN: the TOKEN stored as the credential
+ * Need.Secrets[0], never shown to it (kumo, 2026-12-02). Need.App: app_token's app.
+ */
+export const NeedAppMake: NeedKind = "app_make";
+export const NeedAppToken: NeedKind = "app_token";
+/**
  * NeedMachineGrant: a computer turned down an agent's request (command lines off there, a
  * path outside its folders): allowed, the computer asks the person at its terminal.
  */
@@ -1171,7 +1288,7 @@ export const NeedAsk: NeedKind = "ask";
 /**
  * Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
  * or what an agent's ir asked for that only a person may give. It waits in the carried state
- * "needs" till the host or a trusted login of ir_web answers it. No secrets.
+ * "needs" till the host or a login of ir_web not a guest answers it. No secrets.
  */
 export interface Need {
   id: string;
@@ -1226,7 +1343,7 @@ export interface Need {
   card?: Card;
   origin?: string;
   /**
-   * Channels: invite, the channels the asking agent was called in, which a basic login it
+   * Channels: invite, the channels the asking agent was called in, which a guest it
    * makes enters unless the answer says other ones.
    */
   channels?: string[];
@@ -1270,9 +1387,9 @@ export interface NeedAnswer {
    */
   agentsOff?: string[];
   /**
-   * Class, Channels: invite, the login it makes (none said: basic, with Need.Channels).
+   * Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
    */
-  class?: Class;
+  guest?: boolean;
   channels?: string[];
 }
 /**
@@ -1384,13 +1501,6 @@ export interface PairState {
   token?: string;
 }
 /**
- * PairWindow is whether apps may ask to pair now (GET /v1/internal/pairing, the carried state "pairing"):
- * a switch, on till turned off (PUT /v1/internal/pairing), kept across restarts.
- */
-export interface PairWindow {
-  open: boolean;
-}
-/**
  * NeedState is how a Need went, as the asker sees it: never a secret.
  */
 export interface NeedState {
@@ -1400,6 +1510,13 @@ export interface NeedState {
   name?: string;
   expiresAt?: number /* int64 */; // allowed invite: until when the link works
   error?: string;
+  /**
+   * App, Secret, Endpoint: an allowed app_make or app_token: the app's ID, the credential its
+   * TOKEN is stored as, the Satori address to connect at. Never the TOKEN.
+   */
+  app?: string;
+  secret?: string;
+  endpoint?: string;
 }
 /**
  * NeedReply answers the one that allowed a Need: the secret is for it alone.

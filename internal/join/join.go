@@ -301,6 +301,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if err := os.MkdirAll(o.stateDir(), 0o700); err != nil {
 		return err
 	}
+	o.keepURL()
 	// One left from when it ran at login may take a moment to end (removeOld).
 	var unlock func()
 	var err error
@@ -396,11 +397,11 @@ func (o *Options) token(ctx context.Context) (string, error) {
 var errDenied = errors.New("配对被拒绝")
 
 // pairWait is how long it waits between asks after the Iridium could not be reached, and between
-// looks at a pending request; pairClosedWait, between asks while that Iridium takes none.
-var pairWait, pairPoll, pairClosedWait = 30 * time.Second, 2 * time.Second, 5 * time.Second
+// looks at a pending request; pairFullWait, between asks while that Iridium has too many waiting.
+var pairWait, pairPoll, pairFullWait = 30 * time.Second, 2 * time.Second, 5 * time.Second
 
 // pair asks the Iridium to pair until a person allows it (the TOKEN) or declines it. While it
-// takes no requests (pair_closed, or too many waiting) it asks again.
+// takes no more requests (too many waiting) it asks again.
 func (o *Options) pair(ctx context.Context) (string, error) {
 	name := o.Name
 	if name == "" {
@@ -425,21 +426,21 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 			who.Agents = append(who.Agents, api.ExecAgent{Agent: a.Agent, Version: a.Version})
 		}
 	}
-	closed := false
+	full := false
 	for {
 		var p api.Pairing
 		code, refusal, err := o.call(ctx, http.MethodPost, path, who, &p)
-		if err == nil && code == http.StatusForbidden && (refusal.Code == "pair_closed" || refusal.Code == "too_many_pending") {
-			if !closed {
-				o.say("%s 没开配对：在那边的应用管理里打开配对；等待中", o.where())
-				closed = true
+		if err == nil && code == http.StatusForbidden && refusal.Code == "too_many_pending" {
+			if !full {
+				o.say("%s 待批的配对太多：等待中", o.where())
+				full = true
 			}
-			if !sleep(ctx, pairClosedWait) {
+			if !sleep(ctx, pairFullWait) {
 				return "", ctx.Err()
 			}
 			continue
 		}
-		closed = false
+		full = false
 		if err == nil && code == http.StatusUnprocessableEntity && refusal.Code == "bad_name" {
 			return "", fmt.Errorf("名字 %q 不能用（%s）：用 --name 换一个", name, refusal.NameError)
 		}

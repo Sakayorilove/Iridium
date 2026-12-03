@@ -729,22 +729,22 @@ func errorWords(text string) string {
 func (s *Server) channelRoutes(mux *http.ServeMux) {
 	s.scriptRoutes(mux)
 	mux.HandleFunc("GET /v1/internal/channels/{id}/members", s.membersGet)
-	mux.HandleFunc("POST /v1/internal/channels/{id}/members", s.trustedOr(s.launching, s.memberAdd))
-	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member}", s.trustedOr(s.itself("member"), s.memberPatch))
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member}", s.trustedOnly(s.memberRemove))
-	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member}", s.trustedOnly(s.memberRestore))
-	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.trustedOnly(s.peoplePut))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/members", s.nonGuestOr(s.launching, s.memberAdd))
+	mux.HandleFunc("PATCH /v1/internal/channels/{id}/members/{member}", s.nonGuestOr(s.itself("member"), s.memberPatch))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/members/{member}", s.nonGuestOnly(s.memberRemove))
+	mux.HandleFunc("POST /v1/internal/channels/{id}/archived/{member}", s.nonGuestOnly(s.memberRestore))
+	mux.HandleFunc("PUT /v1/internal/channels/{id}/people", s.nonGuestOnly(s.peoplePut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/avatar", s.avatarGet)
-	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.trustedOnly(s.avatarPut))
-	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.trustedOnly(s.avatarPut))
+	mux.HandleFunc("PUT /v1/internal/channels/{id}/avatar", s.nonGuestOnly(s.avatarPut))
+	mux.HandleFunc("DELETE /v1/internal/channels/{id}/avatar", s.nonGuestOnly(s.avatarPut))
 	mux.HandleFunc("GET /v1/internal/channels/{id}/reads", s.readsGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/read", s.readPost)
 	mux.HandleFunc("POST /v1/internal/reads", s.readsPost)
 	mux.HandleFunc("GET /v1/internal/unread", s.unreadGet)
 	mux.HandleFunc("POST /v1/internal/channels/{id}/continue", s.goOn)
 	mux.HandleFunc("GET /v1/internal/ats", s.atsGet)
-	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.trustedOnly(s.agentChoices))
-	mux.HandleFunc("POST /v1/internal/dm", s.trustedOnly(s.dmPost))
+	mux.HandleFunc("GET /v1/internal/agents/{agent}/choices", s.nonGuestOnly(s.agentChoices))
+	mux.HandleFunc("POST /v1/internal/dm", s.nonGuestOnly(s.dmPost))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/injections", s.use(s.injections))
 	s.profileRoutes(mux)
 }
@@ -789,6 +789,11 @@ func (s *Server) inChannel(c caller, ch string) error {
 	if s.ch.Has(ch, c.App, c.Login) {
 		return nil
 	}
+	// A guest given the channel's folder group is one of its people, whoever they name
+	// (kumo, 2026-12-02: worked out, not written in).
+	if c.Web() && !c.byAgent() && !s.nonGuest(c) && s.entersHere(c, ch) {
+		return nil
+	}
 	return errNotMember
 }
 
@@ -811,8 +816,8 @@ func (s *Server) answersIn(c caller, id string) bool {
 	if c.byAgent() {
 		return false // people and apps answer; an agent, only where it may use the session
 	}
-	if !s.trusted(c) {
-		// The asks of its own turns alone, in a channel it enters (mayAnswerUntrusted).
+	if !s.nonGuest(c) {
+		// The asks of its own turns alone, in a channel it enters (mayAnswerAsGuest).
 		st, err := s.m.State(id)
 		if err != nil || !slices.ContainsFunc(st.Asks, func(a api.Ask) bool {
 			o, ok := s.askOriginOf(id, a.RequestID)
@@ -959,9 +964,9 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	// One not trusted: only its turn's agent, a new one into the channel it works for (basic.go).
-	if !s.trusted(c) && (req.Session != "" || req.Cwd != "" || !s.launchIn(c, ch, req.Machine)) {
-		s.error(w, errBasic)
+	// A guest: only its turn's agent, a new one into the channel it works for (guest.go).
+	if !s.nonGuest(c) && (req.Session != "" || req.Cwd != "" || !s.launchIn(c, ch, req.Machine)) {
+		s.error(w, errGuest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -1179,7 +1184,7 @@ func (s *Server) bareChannel(id string) (api.Session, bool) {
 func (s *Server) bareRow(c store.Channel) api.Session {
 	row := api.Session{ID: c.ID, Cwd: c.Cwd, Machine: c.Machine, Title: c.Name, Status: api.StatusIdle, Bare: true,
 		UpdatedAt: max(c.Created, s.st.ChannelTouched(c.ID)), DM: s.isDM(c.ID)}
-	row.Grantable = s.grantable(c.ID) // the class route's own test (basic.go)
+	row.Grantable = s.grantable(c.ID) // the guest route's own test (guest.go)
 	// Its last words under its name in the list, as a session's are (kumo, 2026-11-16: an
 	// agent's reply there was not shown): who said them, what.
 	if m, ok := s.ch.Latest(c.ID); ok {
@@ -1204,8 +1209,8 @@ func (s *Server) lastSaid(m channel.Message) *api.LastSaid {
 	last := &api.LastSaid{Role: "user", Text: head(text, 200), From: m.Name, At: m.At}
 	if id, agent := store.SessionOfMember(m.Author); agent {
 		last.Role, last.From, last.Nick = "assistant", "", cmp.Or(s.ch.Nick(id), m.Name)
-	} else if _, login, ok := strings.Cut(m.Author, "/"); ok {
-		last.FromTerminal = login
+	} else if app, login, ok := strings.Cut(m.Author, "/"); ok {
+		last.FromTerminal = botUser(app, login) // another app's login: "<app>/<login>" (kumo #270)
 	} else {
 		last.FromTerminal = m.Author
 	}
@@ -1312,7 +1317,7 @@ func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession
 // createChannelAs is createChannel under the id given; made: the channel is there, whatever
 // came of setting it up.
 func (s *Server) createChannelAs(ctx context.Context, c caller, req api.NewSession, id string) (made bool, err error) {
-	if err := s.needTrust(c); err != nil {
+	if err := s.needNonGuest(c); err != nil {
 		return false, err
 	}
 	setup := api.ChannelSetup{}
@@ -1791,7 +1796,7 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 	if err := s.ch.SetPeople(ch, people, s.harnessOf); err != nil {
 		return err
 	}
-	// Set by a trusted person in person: the basic logins named enter it (basic.go).
+	// Set by one not a guest in person: the guests named enter it (guest.go).
 	if s.panel(c) {
 		s.entriesFollow(ch, before, s.ch.People(ch))
 	}
@@ -1800,14 +1805,39 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 
 // setNewPeople makes the people of channel ch, just made by c, people; none named, the
 // DefaultPeople and c's app (a Bot that makes one speaks in it, as any of its logins).
+// An app's login that makes a channel is one of its people from the start, so that it hears the
+// channel it made (kumo, 2026-12-02: an app hears the channels it is in; everyone is no one's):
+// "everyone" asked by it is the DefaultPeople and it.
 func (s *Server) setNewPeople(c caller, ch string, people []string) error {
-	if len(people) == 0 {
-		people = slices.Clone(DefaultPeople)
-		if app := channel.AppMember(c.App); !c.Host() && c.App != "" && !slices.Contains(people, app) {
-			people = append(people, app)
+	app := !c.Host() && c.App != "" && c.App != gate.WebApp
+	if len(people) == 0 || app && slices.Contains(people, channel.Everyone) {
+		people = slices.DeleteFunc(slices.Clone(people), func(p string) bool { return p == channel.Everyone })
+		for _, p := range DefaultPeople {
+			if !slices.Contains(people, p) {
+				people = append(people, p)
+			}
+		}
+		if m := channel.AppMember(c.App); app && !slices.Contains(people, m) {
+			people = append(people, m)
 		}
 	}
 	return s.setPeople(c, ch, people)
+}
+
+// appFirstWords makes app login c one of channel id's people when its words are the channel's first
+// (kumo, 2026-12-02): it hears what answers them; "everyone" there is the DefaultPeople and it.
+func (s *Server) appFirstWords(c caller, id string) {
+	if c.Host() || c.App == "" || c.App == gate.WebApp || s.ch == nil || s.ch.End(id) > 0 || s.enters(c, id, func() (int64, bool) { return 0, false }) {
+		return
+	}
+	people := slices.DeleteFunc(s.ch.People(id), func(p string) bool { return p == channel.Everyone })
+	if len(people) == 0 {
+		people = slices.Clone(DefaultPeople)
+	}
+	people = append(people, memberOf(c))
+	if err := s.ch.SetPeople(id, people, s.harnessOf); err != nil {
+		s.logf("server: %s, its first words' app %s: %v", id, memberOf(c), err)
+	}
 }
 
 func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
@@ -1946,7 +1976,7 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	ch, st, err := s.seeingChannel(c, r.PathValue("id"))
 	if errors.Is(err, errNoSession) {
-		// An agent of a channel one not trusted enters: its face alone, not its session (basic.go).
+		// An agent of a channel a guest enters: its face alone, not its session (guest.go).
 		if id := r.PathValue("id"); s.seesUser(c, store.AgentMember(id)) { // its whole id
 			if x, e := s.m.State(id); e == nil {
 				ch, st, err = id, x, nil
@@ -3470,7 +3500,7 @@ func (s *Server) dmPost(w http.ResponseWriter, r *http.Request) {
 		them, name = channel.AppMember(gate.HostID), s.Tag(gate.HostID)
 	} else if ls, err := s.st.Logins(); err == nil {
 		for _, l := range ls {
-			if l.ID == req.User && !l.ApprovedAt.IsZero() {
+			if (l.ID == req.User || botUser(l.App, l.ID) == req.User) && !l.ApprovedAt.IsZero() {
 				them, name = channel.PersonMember(l.App, l.ID), l.Name
 				break
 			}

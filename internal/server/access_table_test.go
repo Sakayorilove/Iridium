@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -26,19 +27,19 @@ import (
 )
 
 // Who may do what (docs/api.md "身份"), every route and Satori method by every kind of caller:
-// H the host's socket, T a trusted login of ir_web, B a basic login in channel A (not B), A an
-// agent in a turn B started, P an app not trusted named in A, C a computer's own TOKEN. A row
+// H the host's socket, T a login of ir_web not a guest, B a guest in channel A (not B), A an
+// agent in a turn B started, P an app in 访客模式 named in A, C a computer's own TOKEN. A row
 // says who gets past (its letters); one not there is refused (401, 403) or does not find what
 // it asks for (404, or 422 of a session, user or guild it does not see). Where a route names a
-// channel ({id}, $CH), the callers not trusted ask of A, then of B, which none of them gets; the
-// trusted ones of a third, C, so that what they change is not A or B.
+// channel ({id}, $CH), the callers a guest ask of A, then of B, which none of them gets; the
+// those not guests of a third, C, so that what they change is not A or B.
 //
 // The routes are irhelp's (TestAPICoversRoutes holds it to the server's) and the passkeys': one
 // with no row fails, so that a route added later is thought of here. A row is one line.
 
-type trustRow struct {
+type accessRow struct {
 	who  string // H T B A P C: who gets past
-	body string // the body ($CH the channel, $WORK the work folder, $KUMO the trusted login); "" {}
+	body string // the body ($CH the channel, $WORK the work folder, $KUMO the login not a guest); "" {}
 	// skip: the callers let past are not called (it would update Iridium, reach the network,
 	// end the test's own way in); the others are.
 	skip bool
@@ -48,12 +49,12 @@ type trustRow struct {
 	nf bool
 	// id: what an app's {id} is ($KUMO a login there; else none there).
 	id string
-	// agents: of a channel's route, those not trusted that may also ask of an agent of A (its
+	// agents: of a channel's route, guests that may also ask of an agent of A (its
 	// whole session id), never of B's; they ask of both.
 	agents string
 }
 
-var trustTable = map[string]trustRow{
+var accessTable = map[string]accessRow{
 	// Satori.
 	"POST channel.create":         {who: "HT", body: `{"_data":{"cwd":"$WORK"}}`},
 	"POST channel.list":           {who: "HTBAP"},
@@ -130,7 +131,7 @@ var trustTable = map[string]trustRow{
 	"GET internal/guilds/{id}/voice":                 {who: "HT", skip: true}, // no folder group here to see
 	"GET internal/guilds/{id}/voice/members":         {who: "HT", skip: true},
 
-	// Sessions, by a channel's id: one not trusted reads the channel it enters and adds a file.
+	// Sessions, by a channel's id: a guest reads the channel it enters and adds a file.
 	"GET internal/sessions/{id}":                      {who: "HTBAP"},
 	"GET internal/sessions/{id}/first":                {who: "HTBAP"},
 	"GET internal/sessions/{id}/image":                {who: "HTBAP"},
@@ -151,7 +152,7 @@ var trustTable = map[string]trustRow{
 	"PUT internal/sessions/{id}/effort":               {who: "HT", body: `{"effort":"x"}`},
 	"PUT internal/sessions/{id}/ultracode":            {who: "HT"},
 	"PUT internal/sessions/{id}/preset":               {who: "HT"},
-	"PUT internal/sessions/{id}/attach/{place}":       {who: ""}, // a trusted app's: none of these
+	"PUT internal/sessions/{id}/attach/{place}":       {who: ""}, // a non-guest app's: none of these
 	"DELETE internal/sessions/{id}/attach/{place}":    {who: ""},
 	"POST internal/sessions/{id}/queue/{input}/steer": {who: "HT"},
 	"POST internal/sessions/{id}/continue":            {who: "HT"},
@@ -209,8 +210,10 @@ var trustTable = map[string]trustRow{
 	"PUT internal/apps/{id}/device":                   {who: "HT", body: `{"device":"phone"}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/agents":                   {who: "HT", body: `{"off":[]}`},
 	"PUT internal/apps/{id}/owner":                    {who: "HT", body: `{"clear":true}`},
-	"PUT internal/apps/{id}/trusted":                  {who: "HT", body: `{"trusted":true}`},
-	"PUT internal/apps/ir_web/logins/{login}/class":   {who: "HT", body: `{"class":"trusted"}`},
+	"PUT internal/apps/{id}/guest":                    {who: "HT", body: `{"guest":false}`},
+	"PUT internal/apps/ir_web/logins/{login}/guest":   {who: "HT", body: `{"guest":false}`},
+	"POST internal/apps":                              {who: "HTA", body: `{"name":""}`}, // an agent: a need
+	"POST internal/apps/{id}/token":                   {who: "HTA"},
 	"DELETE internal/apps/{id}":                       {who: "HT"},
 	"DELETE internal/apps/{id}/logins/{login}":        {who: "HT"},
 	"GET internal/apps/{id}/logins/{login}/avatar":    {who: "HTBAP", nf: true},
@@ -223,9 +226,7 @@ var trustTable = map[string]trustRow{
 	"GET internal/needs":                              {who: "HTBP"},
 	"GET internal/needs/{id}":                         {who: "HTA"},
 	"POST internal/needs/{id}":                        {who: "HT", body: `{"allow":false}`},
-	"GET internal/pairing":                            {who: "HT"},
-	"PUT internal/pairing":                            {who: "HT", body: `{"open":false}`},
-	"POST internal/pair":                              {who: "HA", body: `{"name":""}`}, // pairing off: the socket alone
+	"POST internal/pair":                              {who: "HTBAP", body: `{"name":""}`}, // always open (kumo, 2026-12-02): past the guards, a bad name
 	"GET internal/pair/{request}":                     {who: "HTBAP"},
 	"GET internal/settings":                           {who: "HT"},
 	"PUT internal/settings":                           {who: "HT", skip: true},
@@ -244,40 +245,57 @@ var trustTable = map[string]trustRow{
 	"PUT internal/face":                               {who: "HT"},
 	"DELETE internal/face":                            {who: "HT"},
 
-	// The passkeys (not in irhelp): one's own, or a trusted person's (the host's too).
+	// The passkeys (not in irhelp): one's own, or a non-guest's (the host's too); bound by
+	// the login itself in person, not a guest or allowed to (the guest here is not).
 	"GET internal/apps/ir_web/logins/{login}/passkeys":                  {who: "HTB", own: true},
-	"POST internal/apps/ir_web/logins/{login}/passkeys":                 {who: "HTB", own: true},
+	"POST internal/apps/ir_web/logins/{login}/passkeys/options":         {who: "TB", own: true},
+	"POST internal/apps/ir_web/logins/{login}/passkeys":                 {who: "TB", own: true, body: `{"flow":"nosuch","response":{}}`},
 	"PUT internal/apps/ir_web/logins/{login}/passkeys/{passkey}/device": {who: "HTB", own: true, body: `{"device":""}`},
 	"DELETE internal/apps/ir_web/logins/{login}/passkeys/{passkey}":     {who: "HTB", own: true},
-	"DELETE internal/apps/ir_web/logins/{login}/passkeys/links/{link}":  {who: "HTB", own: true},
+
+	// A login's devices and authenticator (docs/web.md "设备"): its own, or a non-guest's;
+	// bound by itself (as the passkeys); renewal unlocked by one not a guest.
+	"GET internal/apps/ir_web/logins/{login}/devices":                  {who: "HTB", own: true},
+	"DELETE internal/apps/ir_web/logins/{login}/devices/{device}":      {who: "HTB", own: true}, // no such device: a 422 of its own
+	"POST internal/apps/ir_web/logins/{login}/devices/{device}/unlock": {who: "HT", own: true},
+	"POST internal/apps/ir_web/logins/{login}/authenticator":           {who: "TB", own: true},
+	"PUT internal/apps/ir_web/logins/{login}/authenticator":            {who: "TB", own: true, body: `{"code":"000000"}`},
+	"DELETE internal/apps/ir_web/logins/{login}/authenticator":         {who: "HTB", own: true},
 }
 
 // passkeyRoutes are the passkeys' routes, built from a base in routes_passkeys.go (irhelp has
 // them not).
 var passkeyRoutes = []string{
 	"GET internal/apps/ir_web/logins/{login}/passkeys",
+	"POST internal/apps/ir_web/logins/{login}/passkeys/options",
 	"POST internal/apps/ir_web/logins/{login}/passkeys",
 	"PUT internal/apps/ir_web/logins/{login}/passkeys/{passkey}/device",
 	"DELETE internal/apps/ir_web/logins/{login}/passkeys/{passkey}",
-	"DELETE internal/apps/ir_web/logins/{login}/passkeys/links/{link}",
 }
 
-// trustWorld is the test's Iridium: the channels, who calls, how.
-type trustWorld struct {
+// accessWorld is the test's Iridium: the channels, who calls, how.
+type accessWorld struct {
 	l                   *live
-	a, b, c             string // channels: A (B's), B (no one not trusted's), C (the trusted callers')
+	a, b, c             string // channels: A (B's), B (a guest's), C (the non-guest callers')
 	helperA, helperB    string // an agent of A, of B
 	helperC, otherAgent string
-	delH, delT          string // channels the trusted callers archive (channel.delete)
-	kumo, guest         string // a trusted login, the basic one
+	delH, delT          string // channels the non-guest callers archive (channel.delete)
+	kumo, guest         string // a login not a guest, the guest
 	bot, pc             api.Token
 	webTok              string
 	meta                map[string]http.Header
+	// groupA, groupB: with folders, the folder groups A (and its agent) and B (and its) are in.
+	groupA, groupB int64
 }
 
-func newTrustWorld(t *testing.T) *trustWorld {
+func newAccessWorld(t *testing.T) *accessWorld { return newAccessWorldAs(t, false) }
+
+// newAccessWorldAs is the world, the guest given A by itself (as before folder groups), or
+// with folders given A's folder group, A and its agent in it, B and its in another, and A's people
+// not naming it (it speaks there as given the group: worked out, not written in).
+func newAccessWorldAs(t *testing.T, folders bool) *accessWorld {
 	l := startWith(t, func(s *Server, _ config.Config, _ string) { s.Remote = &remote.Hub{}; s.WatchMachines() })
-	w := &trustWorld{l: l, meta: map[string]http.Header{}}
+	w := &accessWorld{l: l, meta: map[string]http.Header{}}
 	own := func() (string, string) {
 		ch := l.create(200, "socket", api.NewSession{Cwd: l.work})
 		var ms api.ChannelMembers
@@ -301,7 +319,7 @@ func newTrustWorld(t *testing.T) *trustWorld {
 	w.otherAgent = l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "alone"})
 	l.waitReply("socket", w.otherAgent, "ok: alone")
 	w.bot = l.newApp("bot")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/trusted", api.AppTrust{Trusted: false}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
 	now := time.Now()
 	l.s.st.AddLogin(w.bot.App.ID, "main", "main", 20, now)
 	l.s.st.ApproveLogin(w.bot.App.ID, "main", now)
@@ -318,22 +336,47 @@ func newTrustWorld(t *testing.T) *trustWorld {
 	}
 	l.s.joined(webapp.Joined{Endpoint: info})
 	w.guest = info.ID
-	var cs api.ClassState
-	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/class", api.SetClass{Class: api.ClassBasic, Channels: []string{w.a}}, &cs)
-	if len(cs.Channels) != 1 {
-		t.Fatalf("its channels: %+v", cs)
+	if folders {
+		for _, g := range []struct {
+			at       *int64
+			path     string
+			sessions []string
+		}{{&w.groupA, l.work + "/ga", []string{w.a, w.helperA}}, {&w.groupB, l.work + "/gb", []string{w.b, w.helperB}}} {
+			id, err := l.s.st.CreateWorkspace(filepath.Base(g.path), g.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*g.at = id
+			for _, x := range g.sessions {
+				if err := l.s.st.Assign(x, id, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		l.want(200, "socket", "PUT", "/v1/internal/channels/"+w.a+"/people", api.People{People: []string{"ir_web/" + w.kumo, channel.AppMember(w.bot.App.ID), "local/local"}}, nil)
+		var cs api.GuestState
+		l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+w.guest+"/guest", api.SetGuest{Guest: true, Guilds: []int64{w.groupA}}, &cs)
+		if len(cs.Guilds) != 1 || len(cs.Channels) != 0 {
+			t.Fatalf("its folder groups: %+v", cs)
+		}
+	} else {
+		// A given by itself, as a channel was before folder groups were given (kumo, 2026-12-02).
+		cs, err := l.s.setGuest(w.guest, true, nil, []string{w.a}, true)
+		if err != nil || len(cs.Channels) != 1 {
+			t.Fatalf("its channels: %+v %v", cs, err)
+		}
 	}
 	w.webTok = l.s.webToken
-	// The agent of A works for the basic login.
+	// The agent of A works for the guest.
 	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}}, w.helperA, "")
 	return w
 }
 
 // caller letters, in the table's order.
-const trustCallers = "HTBAPC"
+const accessCallers = "HTBAPC"
 
 // do sends method path (an /v1/ path) with body as caller k; the status and the body.
-func (w *trustWorld) do(k byte, method, path string, body []byte, ctype string) (int, string) {
+func (w *accessWorld) do(k byte, method, path string, body []byte, ctype string) (int, string) {
 	l := w.l
 	var req *http.Request
 	client := l.web
@@ -392,7 +435,7 @@ func orOf(a, b string) string {
 }
 
 // metaOf is the Satori headers caller k (on the socket) speaks with: its meta's first login.
-func (w *trustWorld) metaOf(k byte) http.Header {
+func (w *accessWorld) metaOf(k byte) http.Header {
 	key := string(k)
 	if h, ok := w.meta[key]; ok {
 		return h
@@ -439,10 +482,10 @@ type target struct {
 	agentOK             bool // an agent of A asked of, for the row's agents
 }
 
-// targets are what caller k asks of for row r of route p: the trusted ones C (its agent's session
+// targets are what caller k asks of for row r of route p: those not guests C (its agent's session
 // for a session's route); the rest A, which a row may let it through, then B, and for a
 // session's route A's agent (another's session than its own), which they never get.
-func (w *trustWorld) targets(k byte, p string, r trustRow) []target {
+func (w *accessWorld) targets(k byte, p string, r accessRow) []target {
 	session := strings.HasPrefix(p, "internal/sessions/{id}")
 	if strings.Contains("HT", string(k)) {
 		t := target{id: w.c, ch: w.c, agent: w.helperC, name: "C"}
@@ -466,7 +509,7 @@ func (w *trustWorld) targets(k byte, p string, r trustRow) []target {
 }
 
 // fill is route path p (internal/…) with its parameters for caller k asking of t.
-func (w *trustWorld) fill(k byte, method, p string, t target, r trustRow) string {
+func (w *accessWorld) fill(k byte, method, p string, t target, r accessRow) string {
 	return pathParam.ReplaceAllStringFunc(p, func(param string) string {
 		switch param {
 		case "{id}":
@@ -508,7 +551,7 @@ func (w *trustWorld) fill(k byte, method, p string, t target, r trustRow) string
 }
 
 // body is row r's body for caller k asking of t; its content type.
-func (w *trustWorld) body(k byte, r trustRow, t target) ([]byte, string) {
+func (w *accessWorld) body(k byte, r accessRow, t target) ([]byte, string) {
 	if r.body == "multipart" {
 		var b bytes.Buffer
 		mw := multipart.NewWriter(&b)
@@ -538,16 +581,27 @@ func routesOf() []string {
 	return append(out, passkeyRoutes...)
 }
 
-func TestTrustTable(t *testing.T) {
+func TestAccessTable(t *testing.T) {
 	t.Parallel()
-	w := newTrustWorld(t)
+	accessTableOf(t, newAccessWorld(t))
+}
+
+// The same table, the guest given A's folder group (kumo, 2026-12-02), not A by itself:
+// what is outside it (B, in another group; A's agent, in the group but an agent's own session)
+// refused everywhere as before; A, whose people do not name it, entered and spoken in.
+func TestAccessTableFolders(t *testing.T) {
+	t.Parallel()
+	accessTableOf(t, newAccessWorldAs(t, true))
+}
+
+func accessTableOf(t *testing.T, w *accessWorld) {
 	routes := routesOf()
 	for _, k := range routes {
-		if _, ok := trustTable[k]; !ok {
-			t.Errorf("%s: no row in trustTable (who may call it?)", k)
+		if _, ok := accessTable[k]; !ok {
+			t.Errorf("%s: no row in accessTable (who may call it?)", k)
 		}
 	}
-	for k := range trustTable {
+	for k := range accessTable {
 		if !slices.Contains(routes, k) {
 			t.Errorf("%s: a row for no route", k)
 		}
@@ -557,14 +611,14 @@ func TestTrustTable(t *testing.T) {
 	counts := map[string]int{}
 	cells := 0
 	for _, route := range routes {
-		r, ok := trustTable[route]
+		r, ok := accessTable[route]
 		if !ok {
 			continue
 		}
 		method, p, _ := strings.Cut(route, " ")
 		var got []string
-		for i := range len(trustCallers) {
-			k := trustCallers[i]
+		for i := range len(accessCallers) {
+			k := accessCallers[i]
 			allowed := strings.IndexByte(r.who, k) >= 0
 			if allowed && r.skip {
 				got = append(got, string(k)+"=skip")

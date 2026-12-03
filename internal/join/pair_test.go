@@ -18,18 +18,18 @@ import (
 )
 
 // ir pair asks at /v1/internal/pair as an app (its name and program, nothing of the machine), waits while
-// pairing is closed, shows the code, and writes the TOKEN into the file, never to the output;
+// too many wait (pairing is always open, kumo 2026-12-02), shows the code, and writes the TOKEN into the file, never to the output;
 // denied, it says so.
 func TestPairMain(t *testing.T) {
-	pairPoll, pairClosedWait = 10*time.Millisecond, 10*time.Millisecond
-	closed, denied := 2, false
+	pairPoll, pairFullWait = 10*time.Millisecond, 10*time.Millisecond
+	full, denied := 2, false
 	var asked api.PairRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case closed > 0 && r.Method == http.MethodPost:
-			closed--
+		case full > 0 && r.Method == http.MethodPost:
+			full--
 			w.WriteHeader(http.StatusForbidden)
-			json.NewEncoder(w).Encode(api.Error{Code: "pair_closed", Message: "closed"})
+			json.NewEncoder(w).Encode(api.Error{Code: "too_many_pending", Message: "too many"})
 		case denied && r.URL.Path == "/v1/internal/pair/r1":
 			json.NewEncoder(w).Encode(api.PairState{Status: "denied"})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/internal/pair":
@@ -56,7 +56,7 @@ func TestPairMain(t *testing.T) {
 		t.Fatalf("the file: %q %v", b, err)
 	}
 	if !strings.Contains(out.String(), "1234") || strings.Contains(out.String()+errs.String(), "ir_secret") ||
-		strings.Count(out.String()+errs.String(), "没开配对") != 1 {
+		strings.Count(out.String()+errs.String(), "待批的配对太多") != 1 {
 		t.Fatalf("output: %s / %s", out.String(), errs.String())
 	}
 	denied = true

@@ -8,12 +8,12 @@ import { KeyRound, Link2, LockKeyhole, ShieldQuestion, Terminal as TermIcon } fr
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, Class, ExecAgent, Need } from "./api/types.gen";
+import type { Agent, ExecAgent, Need } from "./api/types.gen";
 import type { Machine } from "./machines";
 import { CardDetails, CardFrame, CardHead, Facts, MainKey, SecondKey } from "./card";
 import { useMachines, useWhoList } from "./data";
 import { Unfold } from "./rows";
-import { BotWarning, ChannelPicker, ClassPills, sendable } from "./trust";
+import { BotWarning, ChannelPicker, sendable } from "./guest";
 import { t, useLang } from "./i18n";
 import { openChat } from "./route";
 import { showSecret } from "./secrets";
@@ -28,6 +28,7 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
   if (c.kind === "ask") return <AskNeedCard c={c} />;
   if (c.kind === "secret_set") return <SecretSetCard c={c} />;
   if (c.kind === "secret_use") return <SecretUseCard c={c} />;
+  if (c.kind === "app_make" || c.kind === "app_token") return <AppTokenCard c={c} />;
   if (c.kind === "machine_grant") return <MachineGrantCard c={c} />;
   if (isPair(c)) return <PairCard c={c} />;
   if (c.kind === "login_join") return <AppNeedCard c={c} />;
@@ -94,21 +95,21 @@ function SecretGiveCard({ c, at: here }: { c: Need; at: string }) {
   );
 }
 
-/** An agent's ir invite (docs/api.md "身份"): the one allowing it says the class of the login it
- *  makes, 基本 at first with the channel the agent was called in (Need.channels), or 信任. The
- *  link goes to this page alone, where it was allowed. */
+/** An agent's ir invite (docs/api.md "身份"): the one allowing it says whether the login it makes
+ *  is in 访客模式, on at first with the channel the agent was called in (Need.channels). The link
+ *  goes to this page alone, where it was allowed. */
 function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
   const { who, facts } = useAsked(c);
-  const [cls, setCls] = useState<Class>("basic");
+  const [guest, setGuest] = useState(true);
   const [channels, setChannels] = useState<string[]>(() => c.channels ?? []);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const ok = sendable(cls, channels);
+  const ok = sendable(guest, { guilds: [], channels });
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow ? { class: cls, ...(cls === "basic" ? { channels } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow ? { guest, ...(guest ? { channels } : {}) } : undefined);
       setLeaving(true);
       if (r.invite) showSecret({ invite: r.invite, at: here });
       else if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
@@ -141,13 +142,11 @@ function InviteNeedCard({ c, at: here }: { c: Need; at: string }) {
         extra={
           <div className="flex flex-col">
             <div className="flex min-h-8 items-center gap-2">
-              <span className="min-w-0 flex-1 text-sm">{t("class.title")}</span>
-              <ClassPills value={cls} onChange={setCls} />
+              <span className="min-w-0 flex-1 text-sm">{t("guest.mode")}</span>
+              <Switch label={t("guest.mode")} on={guest} onChange={setGuest} />
             </div>
-            <Unfold open={cls === "basic"}>
-              <div className="no-bar max-h-44 overflow-y-auto pl-2">
-                <ChannelPicker picked={channels} set={setChannels} dense />
-              </div>
+            <Unfold open={guest} bleed>
+              <ChannelPicker picked={channels} set={setChannels} />
             </Unfold>
           </div>
         }
@@ -358,6 +357,57 @@ function SecretUseCard({ c }: { c: Need }) {
         <CardDetails>
           <Facts rows={[[t("secrets.names"), names], ...(c.command ? ([[t("secrets.command"), <code className="font-mono text-xs">{c.command}</code>]] as [string, ReactNode][]) : []), ...facts]} />
           <p className="m-0 text-xs text-ink-3">{c.always ? t("secrets.alwaysHint") : t("secrets.useHint")}</p>
+        </CardDetails>
+      )}
+    </CardFrame>
+  );
+}
+
+/** An agent's app made by hand, or its new TOKEN (kumo, 2026-12-02): allowed, the TOKEN is stored
+ *  as the credential it names, never shown to the agent. */
+function AppTokenCard({ c }: { c: Need }) {
+  const { who, facts } = useAsked(c);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const answer = async (allow: boolean) => {
+    setBusy(allow ? "allow" : "deny");
+    try {
+      const r = await api.answerConfirm(c.id, allow);
+      setLeaving(true);
+      if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
+      else toast(allow ? t("toast.allowed") : t("toast.denied"));
+    } catch (e) {
+      toast(t("err.confirm"), { error: true, description: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const names = confirmName(c);
+  return (
+    <CardFrame label={confirmTitle(c)} leaving={leaving}>
+      <CardHead
+        icon={<ConfirmIcon c={c} size={16} />}
+        title={confirmTitle(c)}
+        tag={names}
+        mono
+        summary={t("confirm.asked", { who })}
+        open={open}
+        setOpen={setOpen}
+        keys={
+          <>
+            <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
+              {t("ask.deny")}
+            </SecondKey>
+            <MainKey busy={busy === "allow"} disabled={!!busy} onClick={() => void answer(true)}>
+              {t("confirm.allow")}
+            </MainKey>
+          </>
+        }
+      />
+      {open && (
+        <CardDetails>
+          <Facts rows={[[t("need.appSecret"), names], ...facts]} />
         </CardDetails>
       )}
     </CardFrame>

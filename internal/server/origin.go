@@ -19,7 +19,7 @@ import (
 // before it is given (noteInput), and a turn takes the origins of the inputs that began and joined
 // it: the one its agent's driver says began it (session.NoticeTurnStart's Input), those given
 // since the last turn ended, and those given while it runs (session.NoticeTaken). Several: the
-// less trusted (lesser), never the more. A turn begun with no input (a background task's end, a
+// less not a guest (lesser), never the more. A turn begun with no input (a background task's end, a
 // wake-up it set), or by one no one's (a subscription's event, a script's words), is selfBegun's.
 // None is for a turn after its end.
 //
@@ -37,7 +37,7 @@ type origins struct {
 	// inputs: by input id, whose it is (noteInput).
 	inputs map[string]noted
 	pruned time.Time
-	// last: by session, whose the input given to it last was: outside a basic login's channel,
+	// last: by session, whose the input given to it last was: outside a guest's channel,
 	// whose a turn it begins itself is, as before.
 	last map[string]gate.Identity
 	// ended: by session, whose its turn that ended last was: what its agent wrote in it is of that.
@@ -66,7 +66,7 @@ type keptOrigin struct {
 func originKey(id string) string             { return "origin:" + id }
 func askOriginKey(id, request string) string { return "askorigin:" + id + ":" + request }
 
-// noOne is the origin of a turn whose is not known, in a channel a basic login enters: a basic
+// noOne is the origin of a turn whose is not known, in a channel a guest enters: a guest
 // login with no channels.
 func noOne() gate.Identity { return gate.Identity{App: gate.WebApp, Login: unknownOrigin, Name: "?"} }
 
@@ -308,13 +308,13 @@ func (s *Server) turnOrigin(id string, t turnOf) (gate.Identity, bool) {
 }
 
 // lesser is whose a turn of a's that b's input joins (or the other way) is: never the more
-// trusted. The same one, or both trusted: a's (the first's); one trusted: the other's; two
-// others, not trusted: a basic login with no channels (neither's channels).
+// not a guest. The same one, or both not a guest: a's (the first's); one not a guest: the other's; two
+// others, a guest: a guest with no channels (neither's channels).
 func (s *Server) lesser(a, b gate.Identity) gate.Identity {
 	if a.App == b.App && a.Login == b.Login {
 		return a
 	}
-	ta, tb := s.trustedID(a), s.trustedID(b)
+	ta, tb := s.nonGuestID(a), s.nonGuestID(b)
 	switch {
 	case ta && tb:
 		return a
@@ -327,12 +327,12 @@ func (s *Server) lesser(a, b gate.Identity) gate.Identity {
 }
 
 // selfBegun is whose a turn session id's agent begins itself is (no input: a background task's
-// end, a wake-up it set; or one no one gave, as a subscription's event): in a channel a basic
-// login enters, a basic login with no channels, whoever spoke last (kumo, 2026-11-30: fail
+// end, a wake-up it set; or one no one gave, as a subscription's event): in a channel a guest
+// login enters, a guest with no channels, whoever spoke last (kumo, 2026-11-30: fail
 // closed); elsewhere, as before, whose the input given to it last was, else its opener's (the
 // host if none). The one rule for it: change it here.
 func (s *Server) selfBegun(id string) (gate.Identity, bool) {
-	if s.st != nil && s.basicAround(id) {
+	if s.st != nil && s.guestAround(id) {
 		return noOne(), true
 	}
 	s.turns.mu.Lock()

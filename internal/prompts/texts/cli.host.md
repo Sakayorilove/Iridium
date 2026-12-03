@@ -1,2 +1,3 @@
 - `ir api [METHOD] <path|satori.method> [k=v | k:=json | k==query]... [--wait]`
+- `ir sh <computer>[:dir] -- <cmd>`, `ir cp <from> <to>` (paths: `<computer>:<path>`; `host`: Iridium's own) — `ir api`'s shell and files/copy, short.
 - `ir run [--secret name,...] -- <cmd>` — injects secrets ({{secrets}}, env) and masks them in output.

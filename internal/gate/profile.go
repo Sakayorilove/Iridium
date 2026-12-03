@@ -21,6 +21,16 @@ import (
 // "removeAvatar" ("1"), or JSON {"name"?, "avatar"? (base64 or a data: URL), "removeAvatar"?}.
 // The reply is the updated EndpointInfo, or {"code": ..., "nameError"?: ...} (422 bad_name).
 func (g *Gate) ServeProfile(w http.ResponseWriter, r *http.Request, id string) {
+	g.serveProfile(w, r, id, false)
+}
+
+// ServeProfileOf is ServeProfile of id for a caller the server let change it, though it does not
+// manage: a person's own computer (server.ownComputer).
+func (g *Gate) ServeProfileOf(w http.ResponseWriter, r *http.Request, id string) {
+	g.serveProfile(w, r, id, true)
+}
+
+func (g *Gate) serveProfile(w http.ResponseWriter, r *http.Request, id string, may bool) {
 	caller, ok := FromContext(r.Context())
 	switch {
 	case !ok:
@@ -32,7 +42,7 @@ func (g *Gate) ServeProfile(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	case id == "":
 		id = caller.ID()
-	case id != caller.ID() && !g.manages(caller):
+	case id != caller.ID() && !may && !g.manages(caller):
 		writeJSON(w, http.StatusForbidden, apiError{"forbidden"})
 		return
 	}
@@ -146,6 +156,17 @@ func readProfile(r *http.Request) (Profile, error) {
 	default:
 		return p, errMediaType
 	}
+}
+
+// AvatarOf is endpoint id's avatar (PNG, JPEG or WebP) and its version; none: nil.
+func (g *Gate) AvatarOf(id string) ([]byte, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e, ok := g.st.endpoints[id]
+	if !ok {
+		return nil, ""
+	}
+	return e.Avatar, e.AvatarVersion
 }
 
 // serveAvatar serves an app's or login's avatar to anyone identified (Wrap). With the current

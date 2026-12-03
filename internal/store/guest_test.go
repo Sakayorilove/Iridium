@@ -45,11 +45,11 @@ func at50(t *testing.T, path string, fill func(exec func(q string, args ...any))
 	}
 }
 
-// Migration 51: every login of ir_web is trusted (whatever it was given); an app given all, or
-// nothing, is trusted (no bot goes silent), one given less is not; every computer is the first
-// login's; an invite that gave less than all goes, the rest make trusted logins; a passkey link
-// is left as it was.
-func TestMigrateToTrust(t *testing.T) {
+// Migrations 51 and 56: every login of ir_web is not a guest (whatever it was given); an app
+// given all, or nothing, is not a guest (no bot goes silent), one given less is; every computer is
+// the first login's; an invite that gave less than all goes, the rest make logins not guests; a
+// passkey link is left as it was.
+func TestMigrateToGuest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "iridium.db")
 	const all = `{"agents":["*"],"scope":["*"]}`
 	at50(t, path, func(exec func(string, ...any)) {
@@ -90,14 +90,14 @@ func TestMigrateToTrust(t *testing.T) {
 		t.Fatalf("version %d", v)
 	}
 	for _, id := range []string{"first", "second", "narrow"} {
-		if c, err := s.LoginClass(id); err != nil || c != ClassTrusted {
-			t.Errorf("login %s: %q %v", id, c, err)
+		if g, err := s.LoginGuest(id); err != nil || g {
+			t.Errorf("login %s, a guest: %v %v", id, g, err)
 		}
 	}
 	for id, want := range map[string]bool{"old": true, "koishi": true, "spaced": true, "broken": true, "box": true,
 		"narrowagents": false, "narrowscope": false, "legacy": false} {
-		if got, err := s.AppTrusted(id); err != nil || got != want {
-			t.Errorf("app %s trusted: %v, want %v (%v)", id, got, want, err)
+		if got, err := s.AppGuest(id); err != nil || got == want {
+			t.Errorf("app %s a guest: %v, want %v (%v)", id, got, !want, err)
 		}
 	}
 	if ch, err := s.LoginChannels("narrow"); err != nil || len(ch) != 0 {
@@ -125,7 +125,7 @@ func TestMigrateToTrust(t *testing.T) {
 		invites[i.ID] = string(i.Perms)
 	}
 	for _, id := range []string{"plain", "allgiven", "claude"} {
-		if invites[id] != `{"class":"trusted"}` {
+		if invites[id] != `{"guest":false}` {
 			t.Errorf("invite %s: %q", id, invites[id])
 		}
 	}
@@ -136,7 +136,7 @@ func TestMigrateToTrust(t *testing.T) {
 		t.Errorf("the passkey link: %q %v", p, ok)
 	}
 
-	// A new login of ir_web, as the gate makes one, is basic till the server says otherwise.
+	// A new login of ir_web, as the gate makes one, is a guest till the server says otherwise.
 	g, err := gate.New(gate.Config{Store: s.Gate()})
 	if err != nil {
 		t.Fatal(err)
@@ -146,8 +146,8 @@ func TestMigrateToTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := s.LoginClass(info.ID); c != ClassBasic {
-		t.Errorf("a new login: %q", c)
+	if guest, _ := s.LoginGuest(info.ID); !guest {
+		t.Error("a new login, not a guest")
 	}
 	// An owner set is kept, and read back by a new gate.
 	if _, err := g.SetOwner("koishi", info.ID); err != nil {

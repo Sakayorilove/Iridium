@@ -163,7 +163,14 @@ func (b satoriBackend) Logins(app string) []satori.LoginInfo {
 	var out []satori.LoginInfo
 	for _, x := range l {
 		if x.App == app && !x.ApprovedAt.IsZero() {
-			out = append(out, satori.LoginInfo{ID: x.ID, Name: x.Name})
+			out = append(out, satori.LoginInfo{ID: x.ID, Name: x.Name, Avatar: b.s.botFace(app, x.ID)})
+		}
+	}
+	// A bot's name is Iridium's to say, as a platform's (kumo, 2026-12-02): the app's for its one
+	// login (an app made by hand is one bot), the login's own among several.
+	if len(out) == 1 {
+		if info, ok := b.s.gate().Endpoint(app); ok {
+			out[0].Shown, out[0].Name = info.Name, info.Name
 		}
 	}
 	return out
@@ -210,9 +217,9 @@ func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p 
 	if _, err := b.s.using(cl, id); err != nil {
 		return err
 	}
-	// One not trusted changes no channel; an agent of its turn names its own session.
-	if !b.s.trusted(cl) && (cl.session == "" || cl.session != id) {
-		return errBasic
+	// A guest changes no channel; an agent of its turn names its own session.
+	if !b.s.nonGuest(cl) && (cl.session == "" || cl.session != id) {
+		return errGuest
 	}
 	if err := b.s.inChannel(cl, id); err != nil {
 		return err
@@ -280,6 +287,8 @@ func (s *Server) satoriUser(c caller) satori.User {
 	switch {
 	case c.Host():
 		return satori.User{ID: gate.HostID, Name: s.Tag(gate.HostID)}
+	case c.Login != "" && !c.Web():
+		return satori.User{ID: botUser(c.App, c.Login), Name: s.shownName(c.App, c.Login, c.Name)}
 	case c.Login != "":
 		return satori.User{ID: c.Login, Name: c.Name}
 	}
@@ -330,7 +339,7 @@ func sourceTag(c satori.Caller) string {
 		}
 		return t
 	}
-	if l := clean(c.LoginName); l != "" {
+	if l := clean(c.LoginName); l != "" && l != clean(c.AppName) {
 		return clean(c.AppName) + "·" + l
 	}
 	return clean(c.AppName)
@@ -354,6 +363,7 @@ func (b satoriBackend) Send(ctx context.Context, c satori.Caller, id, text strin
 		refs = append(refs, f.Ref)
 	}
 	req := api.Send{Text: text, Attachments: refs, Caller: o.Caller, ID: o.ID, Quote: o.Quote}
+	s.appFirstWords(cl, id)
 	if _, ok := c.Self.(caller); ok {
 		return s.sendAs(ctx, cl, s.fromOf(cl, o.Caller), id, req)
 	}
@@ -384,8 +394,8 @@ func (b satoriBackend) Press(ctx context.Context, c satori.Caller, sid, from, id
 	if _, err := b.s.using(callerAs(c), sid); err != nil {
 		return "", err
 	}
-	// A key pressed changes a session's settings: a trusted one's (basic.go).
-	if err := b.s.needTrust(callerAs(c)); err != nil {
+	// A key pressed changes a session's settings: a non-guest's (guest.go).
+	if err := b.s.needNonGuest(callerAs(c)); err != nil {
 		return "", err
 	}
 	if err := b.s.inChannel(callerAs(c), sid); err != nil {
@@ -432,19 +442,19 @@ func (b satoriBackend) ServeFile(w http.ResponseWriter, r *http.Request, path st
 }
 
 // MayReadRecord: whoever sees a session reads its record, an agent too (docs/channels.md
-// "读记录"): read only, its secrets masked as everywhere. Not a person or app not trusted: an
-// agent's record is its work in every channel it is in (basic.go).
+// "读记录"): read only, its secrets masked as everywhere. Not a person or app a guest: an
+// agent's record is its work in every channel it is in (guest.go).
 func (b satoriBackend) MayReadRecord(c satori.Caller, id string) bool {
 	cl := callerAs(c)
-	return b.s.trusted(cl) || cl.byAgent()
+	return b.s.nonGuest(cl) || cl.byAgent()
 }
 
-// SeesUser: c may know of user id (basic.go seesUser).
+// SeesUser: c may know of user id (guest.go seesUser).
 func (b satoriBackend) SeesUser(c satori.Caller, id string) bool {
 	return b.s.seesUser(callerAs(c), id)
 }
 
-// TellIn: an ask or error of session's agent is told in channel ch (basic.go tellIn).
+// TellIn: an ask or error of session's agent is told in channel ch (guest.go tellIn).
 func (b satoriBackend) TellIn(session, ch string) bool { return b.s.tellIn(session, ch) }
 
 func (b satoriBackend) AgentAvatar(id string) string { return b.s.AgentAvatar(id) }
@@ -536,4 +546,39 @@ func (b satoriBackend) EditQueued(c satori.Caller, id, input string, text *strin
 		return b.s.m.DeleteQueued(id, input)
 	}
 	return b.s.m.EditQueued(id, input, *text)
+}
+
+// Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
+// does not count): its message events are of those channels alone (satori.MemberSeer).
+func (b satoriBackend) Member(c satori.Caller, id string) bool {
+	return b.s.enters(callerAs(c), id, func() (int64, bool) { return 0, false })
+}
+
+// Named are the names words may call in session id (satori.Namer): its agents by their nicks
+// there, the logins that see it by their names (ats.go persons).
+func (b satoriBackend) Named(id string) []satori.Mention {
+	var out []satori.Mention
+	if b.s.ch != nil {
+		for _, a := range b.s.ch.Agents(id) {
+			if n := b.s.ch.Nick(a); n != "" {
+				out = append(out, satori.Mention{Name: n, ID: store.AgentMember(a)})
+			}
+		}
+	}
+	at, ok := b.s.m.Where(id)
+	if !ok {
+		return out
+	}
+	for _, p := range b.s.persons() {
+		if sees, _ := b.s.personSees(p, at); sees && p.name != "" {
+			out = append(out, satori.Mention{Name: p.name, ID: p.id})
+		}
+	}
+	return out
+}
+
+// UserName is the name an app's one login ("<app>/<login>") goes by now: its app's (satori.UserNamer).
+func (b satoriBackend) UserName(id string) (string, bool) {
+	n, ok := b.s.shownNames()[id]
+	return n, ok
 }

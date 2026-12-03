@@ -236,6 +236,19 @@ export function usePointAnchor(at: { x: number; y: number } | null) {
   return useMemo(() => (x === undefined || y === undefined ? null : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) }), [x, y]);
 }
 
+/** Which side of a point a menu opens on: toward the more room, the point's height against the
+ *  window's middle, chosen once as it opens (as a still PopSurface's side; kumo, 2026-12-02: a
+ *  member's menu always below was a sliver under a face at the phone's bottom). Up, it keeps a
+ *  finger's width off the point: the finger that held it down lets go there, never on an item
+ *  (kumo, 2026-11-26: 移出 under it). */
+export function useRoomSide(at: { x: number; y: number } | null): { side: "top" | "bottom"; sideOffset: number } {
+  const y = at?.y;
+  return useMemo(() => {
+    const h = typeof window === "undefined" ? 0 : (window.visualViewport?.height ?? window.innerHeight);
+    return y !== undefined && h > 0 && y > h / 2 ? { side: "top", sideOffset: 14 } : { side: "bottom", sideOffset: 4 };
+  }, [y]);
+}
+
 /** The last pointer pressed was a finger: a phone, or a tablet or an unfolded phone in the
  *  computer's layout. */
 let touched = false;
@@ -436,7 +449,9 @@ export function PopSurface({
   return (
     <PopoverPortal>
       <Placed side={side} align={align} sideOffset={sideOffset} anchor={anchor} still={still}>
-        <Popover.Popup initialFocus={initialFocus ?? ((type) => type === "keyboard")} finalFocus={finalFocus} style={style} className={cn("g-unfold glass thick float rounded-lg text-ink outline-none", className)}>
+        {/* A still one never turns over: taller than its side's room, it scrolls inside the window
+            rather than going off it (kumo, 2026-12-02: cut off under a face at the phone's bottom). */}
+        <Popover.Popup initialFocus={initialFocus ?? ((type) => type === "keyboard")} finalFocus={finalFocus} style={still ? { maxHeight: "var(--available-height)", overflowY: "auto", scrollbarWidth: "none", ...style } : style} className={cn("g-unfold glass thick float rounded-lg text-ink outline-none", className)}>
           {children}
         </Popover.Popup>
       </Placed>

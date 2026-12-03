@@ -30,13 +30,15 @@ let since = 0;
 /** When the PING waiting for its PONG went (null: none), and what gives up on it. */
 let pingAt: number | null = null;
 let late: ReturnType<typeof setTimeout> | undefined;
+/** Draws the stream as down if it is not back soon. */
+let dark: ReturnType<typeof setTimeout> | undefined;
 
 const link = (l: Partial<Link>) => setCarried("link", { ...(getCarried<Link>("link") ?? { live: null, rtt: null }), ...l });
 
 // The states every page carries. A key the daemon does not carry for this terminal (confirms and
 // colors, but for panels) is said to be ignored as the stream opens; the rest goes on.
 // "faces" ahead of "list": the rows' faces are known as the rows are first drawn.
-const ALWAYS = ["faces", "list", "guilds", "update", "needs", "pairing", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "public"];
+const ALWAYS = ["faces", "list", "guilds", "update", "needs", "terminals", "channels", "avatars", "cards", "voice", "ats", "unread", "memory", "roles", "scripts", "favorites", "public"];
 /** How many states a stream carries at most, the server's (api.MaxWatch): 40 here once, a
  *  channel of many agents had some of their states never carried. */
 export const MAX_KEYS = MaxWatch;
@@ -122,6 +124,7 @@ function connect() {
       pingAt = null;
       clearTimeout(late);
     } else if (sig.op === OP.ready) {
+      clearTimeout(dark);
       link({ live: true });
       opened.forEach((f) => f());
       ping();
@@ -135,8 +138,17 @@ function connect() {
     if (ws !== sock) return;
     clearTimeout(late);
     pingAt = null;
-    link({ live: false, rtt: null }); // back, it is measured afresh
+    // A stream lives no longer than the cookie it opened with (minutes: devicekey.ts): one that
+    // was up a while comes back at once, with the next cookie, not drawn as down unless it stays so.
+    const long = performance.now() - since > 60_000;
     since = performance.now();
+    if (long) {
+      clearTimeout(dark);
+      dark = setTimeout(() => link({ live: false, rtt: null }), 2000);
+      retry = setTimeout(connect, 0);
+      return;
+    }
+    link({ live: false, rtt: null }); // back, it is measured afresh
     // A browser does not say why an upgrade failed: one request finds a login that ran out (401).
     void api.meta().catch(() => {});
     retry = setTimeout(connect, 3000);

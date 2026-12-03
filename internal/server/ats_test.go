@@ -47,6 +47,10 @@ func TestChannelAts(t *testing.T) {
 	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "ann", "Ann", time.Now()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
+	// Two logins: each goes by its own name (an app's one login goes by the app's, kumo #270).
+	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "cat", "Cat", time.Now()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
 	host := l.s.Tag(gate.HostID)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
@@ -187,6 +191,10 @@ func TestChannelAtsAmongSeveral(t *testing.T) {
 	l := start(t)
 	bot := l.newApp("bot")
 	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "ann", "Ann", time.Now()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// Two logins: each goes by its own name (an app's one login goes by the app's, kumo #270).
+	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "cat", "Cat", time.Now()); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})

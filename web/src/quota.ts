@@ -3,18 +3,18 @@
 import { useQuery } from "./api/query";
 import { api } from "./api/client";
 import type { Agent, QuotaWindow } from "./api/types.gen";
-import { useTrusted } from "./data";
+import { useManages } from "./data";
 import { t } from "./i18n";
 import { agentName } from "./ui";
 
 /** Each agent's account (GET /v1/internal/quota), asked again each minute while shown, not carried
  *  (kumo, 2026-11-24); one that fails keeps the last, and its read time says how old. */
 export const quotaQ = { queryKey: ["quota"], queryFn: api.quota, staleTime: 30_000, refetchInterval: 60_000 } as const;
-/** The accounts' quota: a trusted person's (docs/api.md "身份"); a basic login is shown none. */
+/** The accounts' quota: a non-guest's (docs/api.md "身份"); a guest is shown none. */
 export const useQuota = () => {
-  const trusted = useTrusted();
-  const q = useQuery({ ...quotaQ, enabled: trusted }).data;
-  return trusted ? q : undefined;
+  const full = useManages();
+  const q = useQuery({ ...quotaQ, enabled: full }).data;
+  return full ? q : undefined;
 };
 
 /** A quota window's key, for hiding it in the settings: agent, account, window. */

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,118 +17,201 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Trust (docs/api.md "身份"; kumo, 2026-11-30), in place of 0.2's permissions (scopes and agent
-// lists, gone). The host is trusted; a login of ir_web is trusted or basic; an app, and its
-// logins with it, trusted or not. An agent's ir is the login its turn is for (origin.go).
+// lists, gone). The host is not a guest; a login of ir_web is a guest or not; an app, and its
+// logins with it, not a guest or not. An agent's ir is the login its turn is for (origin.go).
 //
-// Trusted: every session and channel, every agent. A basic login: only the channels it was given
-// (store.LoginChannels). An app not trusted: only the channels whose people name it or its
+// Not guests: every session and channel, every agent. A guest: only the channels in the folder
+// groups it was given (store.LoginGuilds; those made there later too, none moved out), and those
+// given one by one (store.LoginChannels). An app a guest: only the channels whose people name it or its
 // logins (not everyone's). Neither sees an agent's session itself, only the channels: it names
 // and wakes the agents there (mayWake). One not seen is not there for the caller (not listed, not
-// found). What else one not trusted may and may not do: basic.go.
+// found). What else a guest may and may not do: guest.go.
 
-// trust is what is known of who is trusted, read from the store as first asked.
-type trust struct {
+// guestCache is what is known of who is not a guest, read from the store as first asked.
+type guestCache struct {
 	mu     sync.Mutex
-	logins map[string]loginTrust // by a login of ir_web's ID
-	apps   map[string]bool       // by an app's ID
-	// basicIn: the channels some basic login of ir_web enters; nil, not read yet.
-	basicIn map[string]bool
+	logins map[string]loginAccess // by a login of ir_web's ID
+	apps   map[string]bool        // by an app's ID
+	// guestIn: the channels some guest login of ir_web was given one by one, guestGuilds the
+	// folder groups; nil, not read yet.
+	guestIn     map[string]bool
+	guestGuilds map[int64]bool
 }
 
-// loginTrust is a login of ir_web's class, and a basic one's channels.
-type loginTrust struct {
-	trusted  bool
+// loginAccess is a login of ir_web's 访客模式, and a guest's folder groups and channels.
+type loginAccess struct {
+	nonGuest bool
+	guilds   []int64
 	channels []string
 }
 
-// loginTrustOf is login id of ir_web's; not known (the store failing), basic with none.
-func (s *Server) loginTrustOf(id string) loginTrust {
-	s.trust.mu.Lock()
-	defer s.trust.mu.Unlock()
-	if t, ok := s.trust.logins[id]; ok {
+// loginAccessOf is login id of ir_web's; not known (the store failing), guest with none.
+func (s *Server) loginAccessOf(id string) loginAccess {
+	s.guests.mu.Lock()
+	defer s.guests.mu.Unlock()
+	if t, ok := s.guests.logins[id]; ok {
 		return t
 	}
 	if s.st == nil {
-		return loginTrust{}
+		return loginAccess{}
 	}
-	class, err := s.st.LoginClass(id)
+	guest, err := s.st.LoginGuest(id)
 	if err != nil {
-		s.logf("server: %s's class: %v", id, err)
-		return loginTrust{}
+		s.logf("server: whether %s is a guest: %v", id, err)
+		return loginAccess{}
 	}
-	t := loginTrust{trusted: class == store.ClassTrusted}
-	if !t.trusted {
+	t := loginAccess{nonGuest: !guest}
+	if !t.nonGuest {
 		if t.channels, err = s.st.LoginChannels(id); err != nil {
 			s.logf("server: %s's channels: %v", id, err)
-			return loginTrust{}
+			return loginAccess{}
+		}
+		if t.guilds, err = s.st.LoginGuilds(id); err != nil {
+			s.logf("server: %s's folder groups: %v", id, err)
+			return loginAccess{}
 		}
 	}
-	if s.trust.logins == nil {
-		s.trust.logins = map[string]loginTrust{}
+	if s.guests.logins == nil {
+		s.guests.logins = map[string]loginAccess{}
 	}
-	s.trust.logins[id] = t
+	s.guests.logins[id] = t
 	return t
 }
 
-// appTrusted reports whether app id is trusted; not known, not.
-func (s *Server) appTrusted(id string) bool {
-	s.trust.mu.Lock()
-	defer s.trust.mu.Unlock()
-	if t, ok := s.trust.apps[id]; ok {
+// appNonGuest reports whether app id is not a guest; not known, not.
+func (s *Server) appNonGuest(id string) bool {
+	s.guests.mu.Lock()
+	defer s.guests.mu.Unlock()
+	if t, ok := s.guests.apps[id]; ok {
 		return t
 	}
 	if s.st == nil {
 		return false
 	}
-	t, err := s.st.AppTrusted(id)
+	guest, err := s.st.AppGuest(id)
 	if err != nil {
-		s.logf("server: whether %s is trusted: %v", id, err)
+		s.logf("server: whether %s is a guest: %v", id, err)
 		return false
 	}
-	if s.trust.apps == nil {
-		s.trust.apps = map[string]bool{}
+	t := !guest
+	if s.guests.apps == nil {
+		s.guests.apps = map[string]bool{}
 	}
-	s.trust.apps[id] = t
+	s.guests.apps[id] = t
 	return t
 }
 
-// trustChanged forgets what is known of id (a login of ir_web or an app): read again as next
-// asked.
-func (s *Server) trustChanged(id string) {
-	s.trust.mu.Lock()
-	delete(s.trust.logins, id)
-	delete(s.trust.apps, id)
-	s.trust.basicIn = nil
-	s.trust.mu.Unlock()
+// guestChanged forgets what is known of id (a login of ir_web or an app): read again as next
+// asked; its open streams' WATCH begun again with it (watchStates).
+func (s *Server) guestChanged(id string) {
+	s.guests.mu.Lock()
+	delete(s.guests.logins, id)
+	delete(s.guests.apps, id)
+	s.guests.guestIn, s.guests.guestGuilds = nil, nil
+	s.guests.mu.Unlock()
+	s.watching.again(id)
 }
 
-// basicIn reports whether some basic login of ir_web enters channel ch.
-func (s *Server) basicIn(ch string) bool {
-	s.trust.mu.Lock()
-	defer s.trust.mu.Unlock()
-	if s.trust.basicIn == nil {
+// accessKey is whose trust filters c's stream: a login of ir_web's ID, else its app's (an app's
+// logins are what it is); "" for the host, whose trust does not change.
+func accessKey(c caller) string {
+	switch {
+	case c.Host():
+		return ""
+	case c.Web():
+		return c.Login
+	}
+	return c.App
+}
+
+// watching is, by accessKey, the open streams' signals to begin their WATCH again.
+type watching struct {
+	mu sync.Mutex
+	of map[string]map[chan struct{}]bool
+}
+
+// add keeps a signal for a stream filtered by key's trust; done forgets it. key "": none comes.
+func (w *watching) add(key string) (again <-chan struct{}, done func()) {
+	ch := make(chan struct{}, 1)
+	if key == "" {
+		return ch, func() {}
+	}
+	w.mu.Lock()
+	if w.of == nil {
+		w.of = map[string]map[chan struct{}]bool{}
+	}
+	if w.of[key] == nil {
+		w.of[key] = map[chan struct{}]bool{}
+	}
+	w.of[key][ch] = true
+	w.mu.Unlock()
+	return ch, func() {
+		w.mu.Lock()
+		delete(w.of[key], ch)
+		if len(w.of[key]) == 0 {
+			delete(w.of, key)
+		}
+		w.mu.Unlock()
+	}
+}
+
+// again signals each stream filtered by key's trust (one signal waiting is enough).
+func (w *watching) again(key string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for ch := range w.of[key] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// guestIn reports whether some guest login of ir_web enters channel ch: given it, or given the
+// folder group it is in.
+func (s *Server) guestIn(ch string) bool {
+	s.guests.mu.Lock()
+	if s.guests.guestIn == nil || s.guests.guestGuilds == nil {
 		if s.st == nil {
+			s.guests.mu.Unlock()
 			return false
 		}
-		in, err := s.st.BasicChannels()
-		if err != nil {
-			s.logf("server: the channels of basic logins: %v", err)
+		in, err := s.st.GuestChannels()
+		gs, gerr := s.st.GuestGuilds()
+		if err = cmp.Or(err, gerr); err != nil {
+			s.guests.mu.Unlock()
+			s.logf("server: the channels of guests: %v", err)
 			return true // not known: as if one were there
 		}
-		s.trust.basicIn = in
+		s.guests.guestIn, s.guests.guestGuilds = in, gs
 	}
-	return s.trust.basicIn[ch]
+	in, gs := s.guests.guestIn[ch], s.guests.guestGuilds
+	s.guests.mu.Unlock()
+	if in || len(gs) == 0 {
+		return in
+	}
+	g, ok := s.guildOf(ch)
+	return ok && gs[g]
 }
 
-// restricted: channel ch has one not trusted among its people: a basic login of ir_web, or an
-// app not trusted (or a login of one) named in it. What an agent there does elsewhere is not told
+// guildOf is the folder group channel id is listed in, if it is a channel a guest may be
+// given (grantable) and in one.
+func (s *Server) guildOf(id string) (int64, bool) {
+	if s.st == nil || !s.grantable(id) {
+		return 0, false
+	}
+	g := s.st.Overlay(id).Workspace
+	return g, g != 0
+}
+
+// restricted: channel ch has a guest among its people: a guest login of ir_web, or an
+// app a guest (or a login of one) named in it. What an agent there does elsewhere is not told
 // there (TellIn).
 func (s *Server) restricted(ch string) bool {
-	if s.basicIn(ch) {
+	if s.guestIn(ch) {
 		return true
 	}
 	if s.ch == nil {
@@ -135,61 +219,56 @@ func (s *Server) restricted(ch string) bool {
 	}
 	for _, m := range s.ch.People(ch) {
 		app, _, ok := strings.Cut(m, "/")
-		if ok && app != gate.WebApp && app != gate.HostID && m != channel.Everyone && !s.appTrusted(app) {
+		if ok && app != gate.WebApp && app != gate.HostID && m != channel.Everyone && !s.appNonGuest(app) {
 			return true
 		}
 	}
 	return false
 }
 
-// trustedID reports whether id is trusted: the host; a trusted login of ir_web; a trusted app's
+// nonGuestID reports whether id is not a guest: the host; a login of ir_web not a guest; a non-guest app's
 // own TOKEN or login.
-func (s *Server) trustedID(id gate.Identity) bool {
+func (s *Server) nonGuestID(id gate.Identity) bool {
 	switch {
 	case id.Host():
 		return true
 	case id.Web():
-		return s.loginTrustOf(id.Login).trusted
+		return s.loginAccessOf(id.Login).nonGuest
 	case id.App == "" || id.App == gate.WebApp:
 		return false
 	}
-	return s.appTrusted(id.App)
+	return s.appNonGuest(id.App)
 }
 
-// trusted reports whether c is trusted (an agent's ir: the login its turn is for).
-func (s *Server) trusted(c caller) bool { return s.trustedID(c.Identity) }
+// nonGuest reports whether c is nonGuest (an agent's ir: the login its turn is for).
+func (s *Server) nonGuest(c caller) bool { return s.nonGuestID(c.Identity) }
 
-// manager: c manages (approves in person, sees every app's usage, invites…): the host or a trusted
-// login of ir_web, or an agent of a turn of one's. An app, trusted or not, manages nothing.
-func (s *Server) manager(c caller) bool { return (c.Host() || c.Web()) && s.trusted(c) }
+// manager: c manages (approves in person, sees every app's usage, invites…): the host or a non-guest
+// login of ir_web, or an agent of a turn of one's. An app, not a guest or not, manages nothing.
+func (s *Server) manager(c caller) bool { return (c.Host() || c.Web()) && s.nonGuest(c) }
 
 // panel: c is a manager in person: never an agent's ir.
 func (s *Server) panel(c caller) bool { return !c.agent && s.manager(c) }
 
-// classOf is login id of ir_web's class.
-func (s *Server) classOf(id string) api.Class {
-	if s.loginTrustOf(id).trusted {
-		return api.ClassTrusted
-	}
-	return api.ClassBasic
-}
+// guestLogin reports whether login id of ir_web is in 访客模式.
+func (s *Server) guestLogin(id string) bool { return !s.loginAccessOf(id).nonGuest }
 
-// errNotTrusted: what only one trusted may do.
-var errNotTrusted = &access.Denied{Reason: "only a trusted login, app or the host may do this"}
+// errNonGuestOnly: what only one not a guest may do.
+var errNonGuestOnly = &access.Denied{Reason: "only a login not a guest, app or the host may do this"}
 
-// needTrust is an error unless c is trusted.
-func (s *Server) needTrust(c caller) error {
-	if s.trusted(c) {
+// needNonGuest is an error unless c is not a guest.
+func (s *Server) needNonGuest(c caller) error {
+	if s.nonGuest(c) {
 		return nil
 	}
-	return errNotTrusted
+	return errNonGuestOnly
 }
 
 // mayWake: c may name and wake agent's session in channel ch: it sees ch, and agent is one of ch's
-// agents. One not trusted does not see the agent's session itself (seenBy).
+// agents. A guest does not see the agent's session itself (seenBy).
 func (s *Server) mayWake(c caller, ch, agent string) bool {
-	if s.trusted(c) || s.ch == nil {
-		return s.trusted(c)
+	if s.nonGuest(c) || s.ch == nil {
+		return s.nonGuest(c)
 	}
 	st, err := s.m.State(ch)
 	if err != nil || !s.seenBy(c, st.Session) {
@@ -198,13 +277,27 @@ func (s *Server) mayWake(c caller, ch, agent string) bool {
 	return agent == ch || slices.Contains(s.ch.Agents(ch), agent)
 }
 
-// entersHere: c, not trusted, may enter channel id: a basic login of ir_web its channels; an
+// entersHere: c, a guest, may enter channel id: a guest login of ir_web its channels; an
 // app's TOKEN, or a login of it, those whose people name the app or that login (everyone, "*",
 // does not count).
 func (s *Server) entersHere(c caller, id string) bool {
+	return s.enters(c, id, func() (int64, bool) { return s.guildOf(id) })
+}
+
+// enters is entersHere, guild the folder group channel id is in (asked only of a guest given
+// some, guildOf: a channel of its own, listed in one).
+func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	switch {
 	case c.Web():
-		return slices.Contains(s.loginTrustOf(c.Login).channels, id)
+		t := s.loginAccessOf(c.Login)
+		if slices.Contains(t.channels, id) {
+			return true
+		}
+		if len(t.guilds) == 0 {
+			return false
+		}
+		g, ok := guild()
+		return ok && slices.Contains(t.guilds, g)
 	case c.App == "" || c.Host() || c.App == gate.WebApp || s.ch == nil:
 		return false
 	}
@@ -216,14 +309,14 @@ func (s *Server) entersHere(c caller, id string) bool {
 	return false
 }
 
-// guildSeen: c sees folder group w: a trusted one every one; a basic login none (its channels a
-// list of their own); an app not trusted one that holds a channel it sees.
+// guildSeen: c sees folder group w: one not a guest every one; a guest those it was given;
+// an app in 访客模式 one that holds a channel it sees.
 func (s *Server) guildSeen(c caller, w api.Workspace) bool {
-	if s.trusted(c) {
+	if s.nonGuest(c) {
 		return true
 	}
 	if c.Web() {
-		return false
+		return slices.Contains(s.loginAccessOf(c.Login).guilds, w.ID)
 	}
 	l, err := s.m.List(context.Background())
 	if err != nil {
@@ -232,7 +325,7 @@ func (s *Server) guildSeen(c caller, w api.Workspace) bool {
 	return slices.ContainsFunc(l, func(x api.Session) bool { return x.Workspace == w.ID && s.seenBy(c, x) })
 }
 
-// seenBy: c sees session (or channel) st: a trusted one every one, anyone else the channels it
+// seenBy: c sees session (or channel) st: one not a guest every one, anyone else the channels it
 // enters (entersHere: never an agent's session by being in one of them); an agent also its
 // channels and those in them with it (fellow). Two people's channel
 // (docs/channels.md "私聊") is seen by exactly those two, whatever folder it is listed in and
@@ -241,7 +334,15 @@ func (s *Server) seenBy(c caller, st api.Session) bool {
 	if s.isDM(st.ID) {
 		return s.ch.Has(st.ID, c.App, c.Login)
 	}
-	return s.trusted(c) || s.entersHere(c, st.ID) || s.fellow(c, st.ID)
+	// Its folder group as the row says it (no store read for each row of a list); a row that says
+	// none (Manager.Where's, its place alone), as the store has it.
+	guild := func() (int64, bool) {
+		if st.Workspace == 0 {
+			return s.guildOf(st.ID)
+		}
+		return st.Workspace, s.grantable(st.ID)
+	}
+	return s.nonGuest(c) || s.enters(c, st.ID, guild) || s.fellow(c, st.ID)
 }
 
 // fellow: c is a session's agent, and id is a channel it is in or the session of an agent in one
@@ -309,7 +410,7 @@ func (s *Server) sessionGuard(next http.Handler) http.Handler {
 
 // filterSessions keeps the sessions c sees (seenBy).
 func (s *Server) filterSessions(c caller, l []api.Session) []api.Session {
-	all := s.trusted(c)
+	all := s.nonGuest(c)
 	if all && !s.dms.any() {
 		return l
 	}
@@ -329,7 +430,7 @@ func (s *Server) filterSessions(c caller, l []api.Session) []api.Session {
 // stateFilter is an event stream's hub.Filter for a caller that does not see every session: the
 // list without the others, a session's own states as none.
 func (s *Server) stateFilter(c caller) func(key string, v []byte) []byte {
-	all := s.trusted(c)
+	all := s.nonGuest(c)
 	return func(key string, v []byte) []byte {
 		// Whoever sees every session still sees of two people's channels only its own.
 		if all {

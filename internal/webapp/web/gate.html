@@ -35,9 +35,36 @@
         <span class="spinner" role="progressbar"></span>
       </section>
 
+      <!-- Logging in: two ways, the passkey (if any login has one) and 添加设备 from a device logged
+           in; the second pressed, its code in their place (kumo, 2026-12-02). -->
       <section id="v-login" class="view" hidden>
-        <button id="login" class="btn" type="button" data-t="signIn"></button>
+        <!-- Both in one place, the taller's height: the face above never moves as they change. -->
+        <div id="pick" class="pick">
+          <div id="ways" class="ways">
+            <button id="login" class="btn" type="button" data-t="signIn" hidden></button>
+            <button id="add-open" class="btn ghost" type="button" data-t="addTitle"></button>
+          </div>
+          <div id="add" class="add off" aria-hidden="true">
+            <!-- Its code alone, typed on a logged-in device; no QR code (kumo, 2026-12-02). -->
+            <div class="add-box">
+              <p id="add-code" class="code"></p>
+              <p class="note" data-t="addHint"></p>
+            </div>
+            <button id="add-back" class="btn ghost" type="button" data-t="back"></button>
+          </div>
+        </div>
         <p id="setup" class="note" data-t="setup" hidden></p>
+      </section>
+
+      <!-- 续期: this device's login is over; the authenticator's code renews it here. -->
+      <section id="v-renew" class="view" hidden>
+        <form id="renew-form" novalidate>
+          <p id="renew-who" class="adds"></p>
+          <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*"
+                 maxlength="6" enterkeyhint="go" data-tp="codePh">
+          <button id="renew" class="btn" type="submit" data-t="renewBtn" disabled></button>
+        </form>
+        <button id="renew-other" class="link" type="button" data-t="otherWay"></button>
       </section>
 
       <section id="v-join" class="view" hidden>
@@ -45,11 +72,11 @@
           <p id="adds" class="adds" hidden></p>
           <input id="name" name="name" type="text" autocomplete="off" spellcheck="false" autocapitalize="off"
                  enterkeyhint="go" maxlength="40" data-tp="namePh" aria-describedby="name-note">
-          <button id="join" class="btn" type="submit" data-t="create" disabled></button>
+          <button id="join" class="btn" type="submit" data-t="enter" disabled></button>
         </form>
       </section>
 
-      <!-- The desktop app asking to log in (applogin.go): which computer, its code, the answer. -->
+      <!-- A device asking to be added (添加设备), or the desktop app: what asks, its code, the answer. -->
       <section id="v-app" class="view" hidden>
         <p id="app-ask" class="adds"></p>
         <p id="app-code" class="code"></p>
@@ -59,8 +86,20 @@
         </div>
       </section>
 
+      <!-- 添加设备 on a logged-in device: the code the new one shows, typed (/_ir/app with no id). -->
+      <section id="v-code" class="view" hidden>
+        <form id="code-form" novalidate>
+          <p class="adds"><strong data-t="codeTitle"></strong></p>
+          <input id="dev-code" name="code" type="text" autocomplete="off" spellcheck="false" autocapitalize="characters"
+                 maxlength="9" enterkeyhint="go" data-tp="devCodePh">
+          <button id="code-go" class="btn" type="submit" data-t="next" disabled></button>
+        </form>
+        <a class="link" href="/" data-t="backHome"></a>
+      </section>
+
       <section id="v-bad" class="view" hidden>
         <p class="note" data-t="badLink"></p>
+        <a id="bad-back" class="link" href="/" data-t="backHome" hidden></a>
       </section>
 
       <!-- The desktop app allowed: a mark and two words; the tab closes itself where the browser lets it. -->
@@ -68,6 +107,7 @@
         <svg viewBox="0 0 24 24" width="44" height="44" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M7 12.5l3.2 3.2L17 9" fill="none" stroke="var(--bg, #fff)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <p class="done-title"></p>
         <p class="note"></p>
+        <a id="done-back" class="link" href="/" data-t="backHome" hidden></a>
       </section>
 
       <!-- One line kept under the key whatever it says (the name's problem, an error, or nothing),

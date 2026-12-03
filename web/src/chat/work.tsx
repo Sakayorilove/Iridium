@@ -9,7 +9,7 @@ import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, FoldVertical, Plug } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { Block, SessionState } from "../api/types.gen";
-import { useTrusted } from "../data";
+import { useManages } from "../data";
 import { useCarriedPick } from "../store";
 import { t, useLang } from "../i18n";
 import { cn, keep, kept, PHONE, PopSurface, useEver } from "../ui";
@@ -160,11 +160,11 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
   const to = work ? work.to : span?.to;
   const running = !!work?.running;
   const steps = work?.steps ?? 0;
-  // Its steps are read from the agent's own record, and a turn is stopped: a trusted person's
-  // (docs/api.md "身份"); a basic login's line only says what it did, not opened.
-  const trusted = useTrusted();
+  // Its steps are read from the agent's own record, and a turn is stopped: a non-guest's
+  // (docs/api.md "身份"); a guest's line only says what it did, not opened.
+  const full = useManages();
   // Nothing to open till it has done a step: before that it only says it is being reached (kumo, 2026-11-24).
-  const opens = trusted && from !== undefined && (steps > 0 || !!span);
+  const opens = full && from !== undefined && (steps > 0 || !!span);
   const open = useOpen(channel, n) && opens;
   const blocks = useSpan(session, from);
   const [card, setCard] = useState<Card | null>(null);
@@ -181,7 +181,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
   // All its steps, a row each (kumo, 2026-11-24: 直接全展开): as many rows as the work says it
   // has, so that it is whole as it opens, before they are read.
   const rows = work ? Math.max(steps, 1) : undefined;
-  const read = () => trusted && from !== undefined && void (work ? readSteps(session, from, undefined, steps) : readSteps(session, from, to)).catch(() => {});
+  const read = () => full && from !== undefined && void (work ? readSteps(session, from, undefined, steps) : readSteps(session, from, to)).catch(() => {});
   // When brief summary blocks are already seeded (from /first or device cache) and the line is
   // collapsed and done, avoid firing block.list on mount; full blocks load on hover/focus/press/open.
   const hasSpan = !!blocks?.length;
@@ -363,7 +363,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
         {!running && !!work?.ms && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{tookWords(work.ms)}</span>}
         {/* How long it has been at it, a second at a time (kumo, 2026-11-25). */}
         {running && !!steps && !!work?.at && <Elapsed since={work.at} />}
-        {running && may && trusted && <StopKey session={session} esc={esc} />}
+        {running && may && full && <StopKey session={session} esc={esc} />}
       </div>
       {opens && <StepList reveal={reveal} session={session} steps={all} only={only} rows={only || !rows ? undefined : rows} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
     </div>

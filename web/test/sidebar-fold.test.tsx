@@ -20,7 +20,7 @@ describe("sidebar fold resets expanded sessions", () => {
     vi.spyOn(api, "favorites").mockResolvedValue({ channels: [] });
     vi.spyOn(api, "apps").mockResolvedValue({ apps: [], logins: [], invites: [] });
     vi.spyOn(api, "me").mockResolvedValue({ id: "me", host: true } as never);
-    // Trusted from the first draw: its groups and folders (a basic login's list is flat).
+    // Non-guest from the first draw: its groups and folders (a guest's list is flat).
     queryClient.setQueryData(["me"], LOCAL_ME);
     vi.spyOn(api, "workspaces").mockResolvedValue([]);
     vi.spyOn(api, "settings").mockResolvedValue({} as never);

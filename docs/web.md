@@ -23,43 +23,72 @@
 
 转发的请求网页层自己记着：登出、会话过期、登录被删时取消它们的 context，事件流和 WebSocket 跟着断；换公网地址时旧的那层全部取消。
 
-## Passkey 和 Cookie
+## 设备登录（kumo，2026-12-02）
 
-- Passkey 的 rpID 是公网地址的主机名：换域名，所有 Passkey 作废。
-- 每次注册用新的随机 user handle、不带 excludeCredentials；登录用可发现凭证，不把凭证 ID 发给未登录的人；计数器回退就拒绝。
-- 一个登录可以有几个 Passkey，一台设备一个（用户，2026-11-17）。每个 Passkey 有自己的 user handle（之前建的沿用登录那一行的）；登录时按 handle 和凭证 ID 一起找。名字按 AAGUID 认提供方（iCloud 钥匙串、Google 密码管理器、Windows Hello…），认不出写建它的浏览器（"Mac · Chrome"）。
-- 设备：每个 Passkey 可以手设（电脑、笔记本、手机、不展示），没设是“自动”，按用它的浏览器（`Sec-CH-UA-Mobile`、User-Agent：手机、平板算手机，其余电脑）。同步的 Passkey 在手机和电脑上都能用，自动时各按各的浏览器。
-- 网页会话记下用哪个 Passkey 登录的和浏览器说的设备（`web_sessions.passkey`、`device`）。人发的消息记下当时的设备（`inputs.device`、频道消息 `_data.device`），头像角标照它画；登录的角标是它最近活跃的浏览器的。之前的会话不知道 Passkey，退回登录原来设的设备。
-- Cookie `__Host-ir`：HttpOnly、Secure、SameSite=Strict、Path=/。180 天有效，用不用都一样（用户，2026-11-22）。库里只存哈希（`web_sessions`）。
-- 非安全方法和 WebSocket 升级：Origin 必须是公网地址，`Sec-Fetch-Site` 有的话必须是 `same-origin`；本机模式 Origin 的主机要等于 Host，都没带（curl）就放行。
-- 失败不限速、不锁定（kumo，2026-11-18）：邀请和 TOKEN 都是 256 位随机数，Passkey 是签名，猜不中；原先同一客户端 1 分钟失败 10 次锁 1 分钟，TOKEN 作废的执行端因此拿到 429 而不是 401，不知道该重新配对。失败照旧记日志。
-- 自己的响应 `no-store`，页面 CSP 只许本站脚本、样式，禁 iframe。
+叫法：**签发**（非访客或主机发一次性链接，谁打开就登录那台设备）、**设备登录**（一台设备的登录）、**添加设备**（已登录的设备批准一台新的）、**删除设备**（撤销一台设备的登录；界面上是垃圾桶，以前叫锁定，kumo，2026-12-02）、**通行密钥**（Passkey）、**身份验证器**（TOTP 应用）、**续期**（30 天到了，在同一台设备上用通行密钥或身份验证器恢复，不用重新签发）。
 
-## 邀请
+- 每个设备登录是 `web_sessions` 的一行，有自己的 ID：怎么来的（`via`：签发、添加设备、通行密钥、续期；之前的是空）、浏览器（`Mac · Chrome`；桌面应用是电脑名）、大概的位置（经 Cloudflare 来时的 `CF-IPCountry`，只在对端是回环时信）、建于、最近使用、到期。登录本人和非访客在身份页看得到，可锁定。
+- 180 天，从建的时候算，用不用都一样；签发、添加设备、通行密钥、续期都一样（kumo，2026-12-02：先定 30 天，改回 180，管理页可锁定）。到期后那一行再留 90 天（标“已过期”），只为续期。
+- **设备的钥匙**（内置验证器）：登录时页面用 WebCrypto 生成 ECDSA P-256 密钥对，私钥不可导出，存在 IndexedDB（库 `ir-device`，表 `key`，记录 `self`：`{id, key}`；`gate.js` 和网页 `devicekey.ts` 共用），公钥随登录交给服务器，记在那一行（`pub_key`）。
+- **Cookie 很短**：`__Host-ir` 只活 10 分钟（`CookieTTL`，一个常数），HttpOnly、Secure、SameSite=Strict（桌面应用的 Lax，见 `docs/app.md`），库里只存当前那个的哈希。下一个靠证明：`POST /_ir/api/device/challenge {device}` 拿一次性 nonce（1 分钟），用私钥签 `iridium-device-proof\n<公网地址>\n<设备 ID>\n<nonce>`，`POST /_ir/api/device/renew {device, nonce, signature}`，验过发下一个 Cookie。上一个在它自己到期前还能用（别的标签页还没拿到新的）。网页在一半时提前换，回到前台时、请求遇到 401 时也换一次再重试，看不到登录页；导航遇到过期 Cookie 先到登录页，登录页先用钥匙换，成功就回原处（`#` 后的位置也保留）。
+- **流也跟着 Cookie**：转发的请求（事件流、WebSocket）带着打开它的那个 Cookie 的到期时间，到了就断（每 30 秒查一次），页面用新 Cookie 马上重连。所以从浏览器里拷走的 Cookie 最多用 10 分钟，续不了，开着的流也留不住。
+- **没有钥匙的浏览器**（没有 WebCrypto 或 IndexedDB，隐私窗口丢掉 IndexedDB）：照样登录，但 Cookie 是会话 Cookie（关浏览器就没），那一行最多 12 小时（`UnboundTTL`），列表里标“未绑定”。不会悄悄退回 30 天的裸 Cookie。
+- **之前的登录**（没有钥匙、没有 `via`）：旧的长 Cookie 照旧有效到它原来的期限；网页下次打开时生成钥匙，`POST /_ir/api/device/bind {key}`（带旧 Cookie），从此换成短 Cookie，30 天从那时算，旧 Cookie 作废。所以升级不会让谁掉线。未绑定的新登录不能这样补绑。
+- **锁定**：那一行删掉，Cookie 立刻无效，它转发着的请求立刻取消（流、WebSocket 当场断），钥匙再也换不到 Cookie。登出也是锁定自己这台。
+- **续期**：180 天到了，同一台设备的登录页用钥匙证明是这台（`renew` 回 `expired`），登录有身份验证器时出代码框，`renew` 带上 6 位代码就恢复：同一行，180 天重新算，`via` 记为续期。身份验证器单独登录不了陌生设备：没有那台设备的钥匙就没有续期。连错 10 次锁这台设备的续期 1 小时，非访客或主机可提前解锁；有通行密钥的照旧用通行密钥登录。都没有就重新签发。
+- 能防的：拷走的 Cookie、抓包拿到的 Cookie。防不了的：在这个浏览器配置里跑的代码（恶意扩展、XSS 能直接用钥匙签名）；整个浏览器配置被拷走时，Chromium 系在多数平台上把不可导出的私钥序列化存在配置目录里，拷走就能用（Apple 平台的 WebKit 用钥匙串里的密钥包一层）。
 
-- 新登录只能靠一次性邀请：`https://<域名>/_ir/join#<token>`，10 分钟；`#` 后面不进服务器日志。打开后起名、建 Passkey，成功才用掉邀请，同时在核心里建登录并批准（`CreateWebLogin`），再调 `OnJoin`（邀请带的权限给新登录）。
-- 邀请占着的名字别的登录不能用；邀请可按 ID 或名字撤掉（`ir apps rm`）。
+## 签发（邀请）
+
+- 新登录只能靠签发：`https://<域名>/_ir/join#<token>`，10 分钟，一次，只登录打开它的那一台设备；`#` 后面不进服务器日志。打开后起名，按“进入”就登录（不再要通行密钥），同时在核心里建登录并批准（`CreateWebLogin`），再调 `OnJoin`（邀请带的身份、频道给新登录）。
+- 签发给已有的登录（设备丢了、到期又没绑定）：同一个路由 `POST /v1/internal/invites {login}`，链接打开不起名，写“以 <名字> 登录”。不在邀请列表里，在那个登录的设备列表里（“等待签发的设备”），登录删掉时一起作废。
+- 每个登录都能自己绑定通行密钥和身份验证器，没有“允许自行绑定”（kumo，2026-12-02）。
+- 邀请占着的名字别的登录不能用；邀请可按 ID 或名字撤掉（`DELETE /v1/internal/apps/{id}`）。
 - 首次：开着且还没有登录时，启动会在状态目录写 `setup-token`（0600，不过期的 join 链接）；每次重启换新的，有了登录就删掉。
-- 最后一个有 Passkey 的登录删不了（`MayRemove`，409 `last_passkey`）。
-- 加设备：给某个登录建一次性链接（`AddPasskeyLink`，同一个 `/_ir/join#…`，10 分钟，邀请带 `Login`）。打开不起名，页面写“添加到 <名字>”，建好的 Passkey 挂到那个登录下，这个浏览器以它登录；用掉才算。这种链接不在邀请列表里，登录删掉时一起作废。
-- 删 Passkey：用它登录的浏览器一起退出；一个登录至少留一个（409 `last_passkey`），要全删就删登录。
+- 最后一个有通行密钥的登录删不了（`MayRemove`，409 `last_passkey`）。
+
+## 添加设备
+
+- 不用二维码（kumo，2026-12-02：电脑浏览器扫不了；签发链接、邀请的二维码也一起删了，只有苹果相机能开、也没人用）。新设备的登录页先是两个选项：「用通行密钥登录」（有通行密钥时）和「用已登录的设备添加」。点了后者显示一个短代码（`POST /_ir/api/app/start {device: true, verifier}`，进登录页时就先要好，点了直接出来），下面「返回」回到两个选项；两种状态占同一块地方，上面的头像不动。已登录的设备在自己身份页的设备一块点「添加设备」，到 `/_ir/app` 输入这个代码（`POST /_ir/api/app/code {code}` → `{id}`，大小写、空格、横线都不论；没有这个代码算一次失败，进限速），再看到新设备的浏览器、大概位置和代码，核对后允许；新设备轮询拿到一次性凭证，带上自己的钥匙 `POST /_ir/api/app/finish {ticket, key}` 登录。一次允许只进一台，10 分钟。同一个标签页来回切换、刷新都接着用同一个请求（`sessionStorage`），到期、被拒或用掉才要新的；同一来源最多挂 5 个，再要时顶掉最旧的，不拒、不算失败（kumo，2026-12-02：来回切几次就“尝试太多次”）。挂着的请求代码互不相同。
+- 由添加设备进来的设备不能再批准别的设备（403 `added_device`）；签发、通行密钥、续期来的可以。
+- 桌面应用的登录是同一套（`internal/webapp/applogin.go`，`docs/app.md`“登录”），以前的“加设备链接”并进了这里和签发。
+- 一个客户端同时最多 5 个待批，全部最多 200 个。
+
+## 通行密钥
+
+- 可选。从自己的身份页绑定（`POST …/passkeys/options`，再 `POST …/passkeys {flow, response}`）：登录本人在这台设备上。已有的照旧能用，不迁移。
+- rpID 是公网地址的主机名：换域名，所有通行密钥作废。每次注册用新的随机 user handle、不带 excludeCredentials；登录用可发现凭证，不把凭证 ID 发给未登录的人；计数器回退就拒绝。名字按 AAGUID 认提供方，认不出写建它的浏览器。设备类型可手设，没设按用它的浏览器。
+- 删通行密钥：用它登录的设备一起退出；可以删到一个不剩。
+
+## 身份验证器
+
+- 从自己的身份页绑定（同上：登录本人）：`POST …/authenticator` 给新密钥（只这一次：文字、`otpauth://` 链接、二维码），`PUT …/authenticator {code}` 用一个代码确认才存。存在登录那一行，用凭据的密钥（`secrets.key`，AES-256-GCM，附加数据绑登录）加密，之后从不返回。重设就是再绑一次；移除：本人或非访客。
+- RFC 6238：SHA-1、6 位、30 秒、前后各 1 步；同一步的代码只收一次（记最后收的步）。
+
+## 防护
+
+- 登录的路由按客户端（`gate.ClientKey`，IPv6 按 /64）数失败：10 分钟里 20 次，这个客户端 10 分钟内一律 429（签发、通行密钥、设备证明和续期、添加设备）。别的客户端不受影响。失败照旧记日志。TOKEN 不限速（kumo，2026-11-18，见 `docs/gate.md`）。
+- 非安全方法和 WebSocket 升级：Origin 必须是公网地址，`Sec-Fetch-Site` 有的话必须是 `same-origin`；本机模式 Origin 的主机要等于 Host，都没带（curl）就放行。
+- 自己的响应 `no-store`，页面 CSP 只许本站脚本、样式，禁 iframe。
 
 ## 存储
 
-`Store`：`Creds`（登录的 user handle 和 Passkey，存在 `logins` 那一行的 `user_handle`、`passkeys` 两列；Passkey 自己的 handle、设备、建它的浏览器在 `passkeys` 的 JSON 里）、`invites`（`login` 非空是加设备的链接）、`web_sessions`（带 `passkey`、`device`）。登录那一行是核心的，Passkey 跟着它走。
+`Store`：`Creds`（登录那一行的 `user_handle`、`passkeys`、`totp`（密文）、`totp_at`、`totp_step`）、`invites`（`login` 非空是给已有登录签发的）、`web_sessions`（按 `id`：`hash` 当前 Cookie 的哈希、`cookie_until`、`pub_key`、`via`、`platform`、`place`、`fails`、`renew_locked_until`、`app`、`machine`（桌面应用的电脑）、`passkey`、`device`、时间）。迁移 53；`machine` 54；55 删掉 `self_bind`。登录那一行是核心的，这些跟着它走。
 
 ## 路由（都在 `/_ir/` 下）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/_ir/login`、`/_ir/join` | 页面，网页关着时跳回 `/` |
+| GET | `/_ir/login`、`/_ir/join`、`/_ir/app`、`/_ir/app/finish` | 页面，网页关着时跳回 `/` |
 | GET | `/_ir/gate.js`、`/_ir/gate.css` | 页面资源 |
 | GET | `/_ir/health` | `{"ok":true}`，`ir public` 测通用 |
-| GET | `/_ir/api/session` | `{authenticated, name, local, setup}` |
+| GET | `/_ir/api/session` | `{authenticated, name, local, setup, passkey, device?: {id, bound, legacy, until}}` |
 | GET | `/_ir/avatar/<id>` | 头像（核心答） |
-| POST | `/_ir/api/join/check` | `{token, name?}` → `{name?, nameError?}` |
-| POST | `/_ir/api/join/options`、`/verify` | 注册 Passkey，成功下发 Cookie |
-| POST | `/_ir/api/login/options`、`/verify` | 登录 |
-| POST | `/_ir/api/logout` | 结束本会话，断开它转发的连接 |
+| POST | `/_ir/api/join/check` | `{token, name?}` → `{name?, nameError?, add?}` |
+| POST | `/_ir/api/join/enter` | `{token, name?, key?}` → 登录这台设备，`{device}` |
+| POST | `/_ir/api/login/options`、`/verify` | 通行密钥登录，`verify` 带 `key` |
+| POST | `/_ir/api/device/challenge`、`/renew`、`/bind` | 设备的钥匙：nonce、换下一个 Cookie 或续期（带 `code`）、之前的登录补绑 |
+| POST | `/_ir/api/app/start`、`/poll`、`/info`、`/answer`、`/finish` | 添加设备和桌面应用的登录 |
+| POST | `/_ir/api/logout` | 锁定本设备，断开它转发的连接 |
 
 `/_ir/` 下的 WebSocket 一律 404。

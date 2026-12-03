@@ -126,22 +126,41 @@
 
 - 资源不存在回 422 而不是 404（`/v1/internal` 也一样）。
 - 按钮反过来：`interaction/button` 是登录按了 Iridium 发的按钮之后发出的；按下本身走 `/v1/internal/button`。
-- 没有 `guild-*`、`login-updated` 事件。`channel.update` 只改名字、位置和 Iridium 自己的（`_data`），`channel.delete` 是归档（不删记录）；文件夹（分类频道）由会话所在的目录生出，不能建也不能删。没有 `guild.update`：组的改名、顺序、拆开是 `PATCH /v1/internal/guilds/{id}`。
+- 没有 `guild-added`、`guild-updated`、`guild-removed` 事件；有 `guild-member-added`、`guild-member-removed`（kumo，2026-12-02）：应用的登录进出一个频道的人（写了它或它的应用，`*` 全体成员不算）时发给它，`guild` 是频道所在的组，`channel` 是那个频道，`user`、`member.user` 是这个登录。`channel.update` 只改名字、位置和 Iridium 自己的（`_data`），`channel.delete` 是归档（不删记录）；文件夹（分类频道）由会话所在的目录生出，不能建也不能删。没有 `guild.update`：组的改名、顺序、拆开是 `PATCH /v1/internal/guilds/{id}`。
 - 没有 META 信令、webhook、`proxy_urls`。
 - 自定义 op：6 WATCH、7 STATE（见上），只给网页和主机的连接。
 - 发起登录不叫 `referrer`，放在 `_data.origin`，目前是应用 ID。服务端已按回合记下发起的登录（agent 的 `ir` 按它算），事件里还没带出来。
-- 看得见什么：信任的全部；不信任的应用（和它的登录）只看见人里写了它的频道，文件夹组只看见装着这些频道的（`docs/api.md`“身份”）。
+- 看得见什么：非访客全部；访客模式的应用（和它的登录）只看见人里写了它的频道，文件夹组只看见装着这些频道的（`docs/api.md`“身份”）。
+- 听见什么（kumo，2026-12-02，同真平台上 bot 只收所在群的消息）：应用的登录只收自己是成员的频道（人里写了它或它的应用；`*` 全体成员不算，访客与否都一样）的消息事件（`message-*`、`reaction-*`、`interaction/*`）；能读、能发到哪里不变。网页和主机照旧。应用的登录建的频道（`channel.create`）一开始就有它（写了全体成员的算网页、主机和它），在一个还没人说过话的频道里先说话的应用登录也加进人里，所以它听得到回复。
+- 点名给应用（kumo，2026-12-02）：话里的 `@名字`（规则同 `docs/channels.md`“@nick”：独立成词，不在代码和引用行里，取最长的）给应用的连接时写成 `<at id="…" name="…"/>`：登录是它的用户 ID，agent 是 `agent:<会话>`，`@全体成员` 是 `<at type="all"/>`，`@全体Agent` 是 `<at role="agent"/>`；事件和 `message.get`/`message.list` 都是。NoneBot 的 `to_me`、Koishi 的 `session.stripped.atSelf` 据此认出点到自己。网页和主机收到的还是原文。
 - `message.create` 里的 `<message>` 各发一条（`<message forward>` 除外）；`data:` 资源存成上传的文件；`https:` 资源不下载，转成文字。
 
 ## 接 Koishi 等框架
 
+别的应用的登录，用户 ID 是 `<应用 ID>/<登录 ID>`（kumo #270，2026-12-02：几个 bot 的登录都叫 `bot`，看起来是同一个）：消息作者、`<at id>`、表情、卡片里都是这个；只有它自己的应用收到的是它自己的登录 ID（同 `self_id`）。应用只有一个登录时，人看到的（作者、@ 列表、成员菜单、表情）是应用的名字和头像，`@应用名` 点的就是它；改名后都跟着变。收到的 `<at id="登录ID"/>` 照旧认。网页的登录、主机不变。
+
+bot 的名字和头像由 Iridium 定（kumo，2026-12-02，同 Discord、QQ）：应用只有一个登录时，`login.user` 的 `name` 是应用的名字，否则是登录的名字；`avatar` 是登录的头像，没有就用应用的（`data:` URL，只在 READY、`login.get`、`login-*` 事件里带，平常事件里不带）；`is_bot` 为真。应用改名、换头像或登录换头像时发 `login-updated`。
+
 Koishi（`adapter-satori`）、NoneBot（`nonebot-adapter-satori`）、satori-python 这类客户端把登录当作 bot 自己：会话是频道，agent（`claude`…）和人是频道里的用户，bot 用 `message.create` 回话，前端显示为 `应用·登录`。
+
+手填（kumo，2026-12-02，标准的 Satori 接法）：网页 管理 → 应用 → 新建，起名、选头像、创建；应用的详情里给出地址和 TOKEN（TOKEN 只显示这一次，丢了按“重新生成”，旧的当场作废、连接断开）。应用自带已批准的登录 `bot`。Koishi 里 `adapter-satori` 的 `endpoint` 填地址，`token` 填 TOKEN。agent 也能替人建：`ir api POST internal/apps name=koishi secret=KOISHI_TOKEN --wait`，非访客在卡片上允许后 TOKEN 存成凭据，agent 只拿到凭据名和地址，用 `ir run --secret KOISHI_TOKEN -- …` 填进配置（kumo，2026-12-02）。
+
+也可以配对（本机或别的程序，TOKEN 直接写进文件）：
 
 ```
 ir pair --name koishi --env ~/koishi/.env:IR_TOKEN   # 本机；网页上允许一次，连同登录 bot
 ```
 
 Koishi 的 `koishi.yml`：`adapter-satori` 的 `endpoint` 是打印出的地址（本机 `http://127.0.0.1:7810`，不带 `/v1`），`token: ${{ env.IR_TOKEN }}`。命令要带前缀（频道 `type` 0，按群聊）。
+
+NoneBot 的 `.env`（`nonebot-adapter-satori` 1.3.0 的 `ClientInfo`：`host`、`port`、`path`、`token`、`secure`；对过源码，kumo，2026-12-02）：
+
+```
+SATORI_CLIENTS='[{"host": "127.0.0.1", "port": 7810, "path": "", "token": "<TOKEN>"}]'
+# 公网地址：{"host": "ir.example.com", "port": 443, "path": "", "token": "<TOKEN>", "secure": true}
+```
+
+把 bot 拉进频道（成员里加上这个应用或它的登录）它才收到那个频道的消息；点它用 `@它的名字`。
 
 ## 还没做
 

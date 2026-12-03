@@ -25,7 +25,7 @@ import { FileBrowserTrigger } from "./filebrowser-trigger";
 import { listKept } from "./chat/channel/adding";
 import { LinkDot } from "./link";
 import { errText, toast } from "./toast";
-import { manages, useMachines, useMe, useSaidLine, useTrusted, useUpdate } from "./data";
+import { manages, useMachines, useMe, useSaidLine, useManages, useUpdate } from "./data";
 import { agentName, ago, cn, fine, IconKey, IrMark, keep, kept, Lamp, lampOf, Logo, own, sessionStatusText, statusText, tilde, Tip, titleOf, useEver, untitled, useLongPress, useMenuAt, useMinute, usePointAnchor, MenuPortal, MENU_ITEM } from "./ui";
 import { AppName } from "./appkey";
 import { MAKING, patchSessions } from "./pending";
@@ -151,9 +151,9 @@ const FAV_HEAD = "fav-head";
 
 export function Sidebar(p: Props) {
   const machines = useMachines();
-  // A basic login's list is its channels, flat (app.tsx, tree.ts flatTree): no group's or folder's
+  // A guest's list is its channels, flat (app.tsx, tree.ts flatTree): no group's or folder's
   // row, no "+", nothing dragged into a new place (docs/api.md "身份").
-  const trusted = useTrusted();
+  const full = useManages();
   saidNow = useSaidLine();
   const list = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => clampWidth(Number(kept(WIDTH_KEY)) || WIDTH.start));
@@ -331,12 +331,20 @@ export function Sidebar(p: Props) {
   const selListed = listed.has(p.selected) && !hungAt.has(p.selected);
   // Opened from my favorites (in sight there): its row there in sight, its group left as it is.
   const selFav = inOpenFavorites(p.selected, favOpen, favs.map((s) => s.id));
+  // Any of its rows in sight (a favorite has two: in my favorites and in its group), none moves:
+  // its group's row pressed, the list went up to the favorite's (kumo, 2026-12-02).
+  const toRow = (key: string) =>
+    requestAnimationFrame(() => {
+      const el = list.current;
+      if (!el) return;
+      const box = el.getBoundingClientRect();
+      const rows = [`s:${p.selected}`, `fav:${p.selected}`].map((k) => el.querySelector<HTMLElement>(`[data-flip="${CSS.escape(k)}"]`));
+      if (rows.some((r) => r && r.offsetParent !== null && (({ top, bottom }) => top >= box.top && bottom <= box.bottom)(r.getBoundingClientRect()))) return;
+      el.querySelector(`[data-flip="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
   useEffect(() => {
     if (!selListed || p.searching) return;
-    if (selFav) {
-      requestAnimationFrame(() => list.current?.querySelector(`[data-flip="${CSS.escape(`fav:${p.selected}`)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
-      return;
-    }
+    if (selFav) return void toRow(`fav:${p.selected}`);
     const { tree, expanded, toggle } = now.current;
     const w = tree.workspaces.find((x) => x.rows.some((r) => (r.kind === "session" ? r.s.id === p.selected : folderSessions(r.f).some((s) => s.id === p.selected))));
     if (!w) return;
@@ -345,7 +353,7 @@ export function Sidebar(p: Props) {
     for (const f of fs) if (!expanded(f.key)) toggle(f.key);
     // One just made from a row here: the list stays (chat/channel/adding.ts).
     if (listKept(p.selected)) return;
-    requestAnimationFrame(() => list.current?.querySelector(`[data-flip="${CSS.escape(`s:${p.selected}`)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    toRow(`s:${p.selected}`);
   }, [p.selected, selListed, p.searching]);
   // A session's row (its subagents have none: kumo, 2026-11-15). The sessions it started (ir new)
   // are not rows (kumo, 2026-11-15), nor the agents of its channel: those in its members key.
@@ -606,7 +614,7 @@ export function Sidebar(p: Props) {
             ))}
           </div>
         )}
-        {trusted
+        {full
           ? p.tree.top.map(group)
           : p.tree.top.map((w) => (
               <div key={w.key} className={loose.length > 0 || (favs.length > 0 && favOpen) ? "mt-4" : "mt-1"} role="group">
@@ -804,9 +812,12 @@ type RowProps = {
   face?: boolean;
   /** Its id as one of a list to pick from (the search's, jump.tsx), not a row of the tree. */
   option?: string;
+  /** No chevron's column: a list with no folders (管理's), its face as far in from the row's
+   *  edge as its keys are from the other (kumo, 2026-12-02: the row stood out left of its title). */
+  bare?: boolean;
 };
 
-export function Row({ depth, flip, chevron, expanded, icon, label, end, selected, onClick, aria, extra, faded, sub, reveal, head, dim, onChevron, face, option }: RowProps) {
+export function Row({ depth, flip, chevron, expanded, icon, label, end, selected, onClick, aria, extra, faded, sub, reveal, head, dim, onChevron, face, option, bare }: RowProps) {
   const two = sub !== undefined;
   const top = reveal || head;
   return (
@@ -834,10 +845,10 @@ export function Row({ depth, flip, chevron, expanded, icon, label, end, selected
         dim && "opacity-40",
       )}
       // A group's folder under the Ir mark at the top, its name under "Iridium" (the user, 2026-11-08).
-      style={{ paddingLeft: top ? 8 : depth * STEP } as CSSProperties}
+      style={{ paddingLeft: top || bare ? 8 : depth * STEP } as CSSProperties}
       {...extra}
     >
-      {!top && <Chevron state={chevron} onClick={onChevron} />}
+      {!top && !bare && <Chevron state={chevron} onClick={onChevron} />}
       {icon && <span className={cn("grid shrink-0 place-items-center", face ? "mr-2.5 size-9" : top ? "mr-2 w-[18px]" : "mr-2 w-4", !face && two && "h-5 pointer-coarse:h-[23px]")}>{icon}</span>}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center">
@@ -851,10 +862,13 @@ export function Row({ depth, flip, chevron, expanded, icon, label, end, selected
           >
             {label}
           </span>
-          {end && <span className="ml-2 flex shrink-0 items-center">{end}</span>}
+          {end && !bare && <span className="ml-2 flex shrink-0 items-center">{end}</span>}
         </span>
         {two && <span className="block truncate text-sm text-ink-3">{sub}</span>}
       </span>
+      {/* 管理's rows: the keys in the middle of the row's height, at its right, not on its first
+          line (kumo, 2026-12-02: pressed where they looked to be, the row was hit). */}
+      {end && bare && <span className="-my-1 ml-2 flex shrink-0 items-center self-center">{end}</span>}
     </div>
   );
 }
@@ -1421,8 +1435,8 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
       (err) => toast(t("err.action"), { error: true, description: errText(err) }),
     );
   };
-  const trusted = useTrusted();
-  const mark = s.archived && trusted ? (
+  const full = useManages();
+  const mark = s.archived && full ? (
     <IconKey label={t("menu.unarchive")} onClick={restore} className="-mr-1 size-6 text-ink-3 pointer-coarse:size-8">
       <ArchiveRestore size={14} />
     </IconKey>
@@ -1534,15 +1548,15 @@ export function Rename({ s, done, className }: { s: Session; done: () => void; c
 
 /** A session's actions: pin, rename, stop its agent while it works, archive; restore an archived
  *  one. */
-export function sessionActions(s: Session, rename: () => void, trusted = true): { icon: ReactNode; label: string; run: () => void }[] {
+export function sessionActions(s: Session, rename: () => void, full = true): { icon: ReactNode; label: string; run: () => void }[] {
   const run = (f: () => Promise<unknown>, done?: string) => () =>
     void f().then(
       () => done && toast(done),
       (e) => toast(t("err.action"), { error: true, description: errText(e) }),
     );
-  // A basic login changes nothing of a channel (docs/api.md "身份"): its own 收藏, 标为已读 and 免打扰,
+  // A guest changes nothing of a channel (docs/api.md "身份"): its own 收藏, 标为已读 and 免打扰,
   // the ID.
-  if (!trusted)
+  if (!full)
     return [
       ...(!s.archived || isFavorite(s.id) ? [isFavorite(s.id) ? { icon: <BookmarkMinus size={15} />, label: t("menu.unfavorite"), run: () => setFavorite(s.id, false) } : { icon: <Bookmark size={15} />, label: t("menu.favorite"), run: () => setFavorite(s.id, true) }] : []),
       ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
@@ -1572,9 +1586,9 @@ export function allReadItem(): MenuItem {
   return { icon: <CheckCheck size={15} />, label: t("menu.allRead"), sure: t("menu.allReadSure"), run: () => void markAllRead().catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 
-/** A session's colour tag, set from its menu: a trusted person's (none for a basic login). */
-export function sessionTags(s: Session, trusted = true): Tags | undefined {
-  if (!trusted) return undefined;
+/** A session's colour tag, set from its menu: a non-guest's (none for a guest). */
+export function sessionTags(s: Session, full = true): Tags | undefined {
+  if (!full) return undefined;
   return { value: s.color, set: (c) => void patchSessions(s.id, { color: c as Color }).catch((e) => toast(t("err.action"), { error: true, description: errText(e) })) };
 }
 
@@ -1655,14 +1669,14 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, pl
 }
 
 function SessionMenu({ s, at, close, rename }: { s: Session; at: { x: number; y: number } | null; close: () => void; rename: () => void }) {
-  const trusted = useTrusted();
-  const items = sessionActions(s, rename, trusted);
+  const full = useManages();
+  const items = sessionActions(s, rename, full);
   const anchor = usePointAnchor(at);
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
       <MenuPortal>
         <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
-          <MenuItems items={items} tags={sessionTags(s, trusted)} />
+          <MenuItems items={items} tags={sessionTags(s, full)} />
         </Menu.Positioner>
       </MenuPortal>
     </Menu.Root>
@@ -1780,14 +1794,14 @@ export function Marked({ color, children }: { color?: Color; children: ReactNode
 function Empty() {
   const listed = useList() !== undefined;
   const down = useLink().live === false;
-  // The file browser to make one in: a trusted person's (docs/api.md "身份").
-  const trusted = useTrusted();
+  // The file browser to make one in: a non-guest's (docs/api.md "身份").
+  const full = useManages();
   if (!listed && !down) return null;
   return (
     <div className="g-fade flex flex-col items-center gap-3 px-2 pt-10 text-center text-sm text-ink-3">
       {t(listed ? "nav.empty" : "nav.offline")}
       {/* No row to press a "+" on: the file browser, 在此新建 in it (kumo, 2026-11-25). */}
-      {listed && trusted && (
+      {listed && full && (
         <FileBrowserTrigger place={{ path: "" }} className="g-press flex h-8 items-center gap-1.5 rounded-md bg-fill px-3 text-sm text-ink-2 hover:g-picked hover:text-ink pointer-coarse:h-10">
           <FolderPlus size={15} />
           {t("browse.title")}

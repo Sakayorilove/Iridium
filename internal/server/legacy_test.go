@@ -13,11 +13,11 @@ import (
 func TestLegacyPaths(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	// Pairing: the window is closed, as at /v1/internal/pair.
-	for _, path := range []string{"/api/pair", "/v1/internal/pair"} {
-		var e api.Error
-		if code := l.do("web", "POST", path, api.PairRequest{Name: "old"}, &e); code != 403 {
-			t.Errorf("POST %s: %d %+v, want 403", path, code, e)
+	// Pairing: taken (always open, kumo 2026-12-02), as at /v1/internal/pair.
+	for i, path := range []string{"/api/pair", "/v1/internal/pair"} {
+		var p api.Pairing
+		if code := l.do("web", "POST", path, api.PairRequest{Name: "old" + string(rune('a'+i))}, &p); code != 200 || len(p.Code) != 4 {
+			t.Errorf("POST %s: %d %+v, want 200", path, code, p)
 		}
 	}
 	if code := l.do("web", "GET", "/api/pair/nope", nil, nil); code != 422 {

@@ -413,7 +413,38 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS favorite_names (member TEXT PRIMARY KEY, name TEXT NOT NULL);`,
 	// 51: trusted and basic in place of permissions (docs/api.md "身份", kumo, 2026-11-30); the
 	// scopes and agent lists (logins.perms, apps.perms) are no longer read.
-	trustSchema,
+	peopleSchema,
+	// 52: a basic login is given folder groups (docs/api.md "身份", kumo, 2026-12-02): it enters
+	// every channel in them, those made there later too. The channels given one by one before
+	// (login_channels) stay as they are.
+	`CREATE TABLE IF NOT EXISTS login_guilds (
+		login TEXT NOT NULL,
+		guild INTEGER NOT NULL,
+		PRIMARY KEY (login, guild)
+	);
+	CREATE INDEX IF NOT EXISTS login_guilds_guild ON login_guilds (guild);`,
+	// 53: devices' logins (docs/web.md "设备"; kumo, 2026-12-02): each web session a device's row,
+	// by its own ID, its key's public half, how it came, its browser and rough place, its cookie
+	// short-lived (hash the current one's); a login's authenticator (sealed) and whether a basic
+	// one may bind itself; an issued link's.
+	deviceLoginsSchema,
+	// 54: the desktop app's device login says its computer (webapp.Session.Machine): the computer
+	// it joins as is that login's (kumo, 2026-12-02).
+	`ALTER TABLE web_sessions ADD COLUMN machine TEXT NOT NULL DEFAULT '';`,
+	// 55: no 允许自行绑定 (kumo, 2026-12-02): every login binds its own passkeys and authenticator.
+	`ALTER TABLE logins DROP COLUMN self_bind;
+	ALTER TABLE invites DROP COLUMN self_bind;`,
+	// 56: 访客模式 in place of trusted and basic (kumo, 2026-12-02): a login of ir_web is a guest
+	// (was basic) or not (trusted); an app is a guest (was not trusted) or not. An invite's slot
+	// says guest in place of its class. A new row is a guest till the server says otherwise.
+	`ALTER TABLE logins ADD COLUMN guest INTEGER NOT NULL DEFAULT 1;
+	UPDATE logins SET guest = CASE WHEN class = 'trusted' THEN 0 ELSE 1 END;
+	ALTER TABLE logins DROP COLUMN class;
+	ALTER TABLE apps ADD COLUMN guest INTEGER NOT NULL DEFAULT 1;
+	UPDATE apps SET guest = CASE WHEN trusted THEN 0 ELSE 1 END;
+	ALTER TABLE apps DROP COLUMN trusted;
+	UPDATE invites SET perms = json_set(json_remove(perms, '$.class'), '$.guest', json(CASE WHEN json_extract(perms, '$.class') = 'trusted' THEN 'false' ELSE 'true' END))
+		WHERE json_valid(perms) AND json_type(perms, '$.class') IS NOT NULL;`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.

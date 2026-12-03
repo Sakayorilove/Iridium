@@ -19,9 +19,9 @@ import (
 const browseTimeout = 20 * time.Second
 
 // browserScope is the roots the caller may browse on app: nil, the whole computer, for one
-// trusted; access.Denied for anyone else (docs/api.md "身份": no scopes).
+// not a guest; access.Denied for anyone else (docs/api.md "身份": no scopes).
 func (s *Server) browserScope(c caller, app string) ([]string, error) {
-	return nil, s.needTrust(c)
+	return nil, s.needNonGuest(c)
 }
 
 // browserLocation is a resolved web file-browser target: the computer (nil for the host), its

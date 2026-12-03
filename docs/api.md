@@ -9,7 +9,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 类型都在 `internal/api`。`go generate ./internal/api` 用 tygo 生成 `web/src/api/types.gen.ts`，前端只用它。生成的文件进库，改了 Go 的类型要一起重新生成提交；`scripts/check-types.sh`（CI、发布和 preflight 都跑）重新生成一遍，对不上就失败。
 
-出错时状态码非 2xx，正文 `{"code": "…", "message": "…"}`（决定 8）：401 只表示 TOKEN 或登录无效；其余拒绝一律 403 加原因码（`pair_closed`、`login_pending`、`no_permission`、`too_many_pending`…）；422 东西不在或不对（`no_such_session`、`no_such_need`、`no_such_app`、`no_such_file`、`no_such_path`、`no_such_note`、`no_such_secret`、`no_such_input`、`no_such_image`、`not_here`（这台没开这项）、`bad_name`…）；400 请求不对；404 只表示没有这个接口（另外头像没设、网页的页面不在也是 404）；409 agent 没在运行或状态不对；429 今天的用量到上限；504 agent 没按时回。
+出错时状态码非 2xx，正文 `{"code": "…", "message": "…"}`（决定 8）：401 只表示 TOKEN 或登录无效；其余拒绝一律 403 加原因码（`too_many_pending`、`login_pending`、`no_permission`、`too_many_pending`…）；422 东西不在或不对（`no_such_session`、`no_such_need`、`no_such_app`、`no_such_file`、`no_such_path`、`no_such_note`、`no_such_secret`、`no_such_input`、`no_such_image`、`not_here`（这台没开这项）、`bad_name`…）；400 请求不对；404 只表示没有这个接口（另外头像没设、网页的页面不在也是 404）；409 agent 没在运行或状态不对；429 今天的用量到上限；504 agent 没按时回。
 
 ## 请求
 
@@ -53,7 +53,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `update` | `UpdateState`：有没有新版本、更新到哪一步 |
 | `terminals` | 一个计数：应用或机器变了，重新取 `GET /v1/internal/apps` |
 
-不认识的键、不给这个连接的键（`pairing` 只给主机和信任的网页登录；`needs` 给它们全部，给基本登录和不信任的应用只有它自己发起的回合的提问，同 `GET needs`）不让 WATCH 失败：先为每个发一条 `state`，`{key, value: null, ignored: "unknown" | "forbidden"}`，其余照常。
+不认识的键、不给这个连接的键（`pairing` 只给主机和非访客的网页登录；`needs` 给它们全部，给访客和访客模式的应用只有它自己发起的回合的提问，同 `GET needs`）不让 WATCH 失败：先为每个发一条 `state`，`{key, value: null, ignored: "unknown" | "forbidden"}`，其余照常。
 
 `list` 和会话按调用方看得到的给（见“身份”）。应用被移除、网页登录退出、`public.origin` 改了，连接就断开。值里的凭据打码（见“凭据”）。
 
@@ -227,7 +227,7 @@ agent 用 `ir sh <机器>[:目录] [--cwd 目录] [--timeout 2m] -- 命令`（`P
   - 面板里选了模型就收起；强度滑条和挂在 `effort` 的键（UltraCode 等）在面板底下，调了不收。
 - 本会话一直允许：`answer` 带 `always: true`（或卡片选 `always`）。记下工具和 `Ask.pattern`（Claude 自己建议的规则，例如 `ls *`；没有时 shell 命令取第一个词加 ` *`，别的工具不带模式＝这个工具全部）。之后这个会话里匹配的审批自动允许，不通知、不出卡片。
 - 一步审批（kumo，2026-12-01，取代下一条）：Claude 真要 auto 模式拦下的一步时，跑一条 `ir api POST internal/sessions/<自己的 ID>/approval reason=…`，进程立刻切到 `manual`（不先问人：manual 只会多问，不会多放），然后马上重跑那一步：这一步就是要人批的那一项，卡片上带它给的理由（`Ask.description`，卡片标题下、键的上方）。批了就跑，拒了就不跑；答了（不管哪种），或回合先结束，都切回原来的模式（同下面的 `release.json`，步数 1）。已在 manual 的再问 400；那一步还没问到时再问只换理由。系统提示里只给这一条（`host.manual`）。等人批的东西（这一步、旧的切换请求）都在 `GET internal/approvals` 里，桌面应用按它在角落弹窗（`docs/app.md`“审批”）。
-- 临时切换至 manual（kumo，2026-11-25；2026-12-01 起弃用，保留一个版本给之前被告知的 agent）：Claude 的 auto 模式分类器拦下的一步不经 Iridium，直接回给模型（结果开头是 `Permission for this action was denied by the Claude Code auto mode classifier`），在页面上就是一步失败的调用（红色），没有单独的卡。Claude 真要这一步时，自己用 `ir api POST internal/sessions/<自己的 ID>/manual reason=… --wait` 请人切换（系统提示里只给 Claude 这一句）：会话多一个 `kind: "manual"` 的 ask，像别的 ask 一样作为频道的一条消息、在输入框位置出卡片（同意 / 拒绝），并像 @ 一样叫那个频道里最近说话的人（没有就叫主机）。只有人能答，agent 答一律 403。`steps` 1–3，默认 3（kumo，2026-11-26：按步数，不按分钟）：手动模式最多持续到人答完这么多步审批（同意、拒绝都算一步；规则自动放行的不算）。等回答最长 10 分钟（Claude 的 Bash 最长等 10 分钟）；没人答、回合先结束或进程退出，就撤回，算拒绝（`expired`）。同意：运行中的进程切到 `manual`（不写进会话设置，进程重启就回到原模式），到这个回合结束或步数答完（先到为准）切回原模式；期间手动换了模式就不切回。切换记在 hold 目录的 `release.json`（含结束时间）：守护进程重启接管仍在 manual 的同一进程时接着算，新进程就删掉。拒绝：什么都不变。`--wait` 等到结果，输出一行（同意退出码 0，否则 1）。回合结束的 Bot 回复仍带“auto 拦了 N 步”。
+- 临时切换至 manual（kumo，2026-11-25；2026-12-01 起弃用，保留一个版本给之前被告知的 agent）：Claude 的 auto 模式分类器拦下的一步不经 Iridium，直接回给模型（结果开头是 `Permission for this action was denied by the Claude Code auto mode classifier`），在页面上就是一步失败的调用（红色），没有单独的卡。Claude 真要这一步时，自己用 `ir api POST internal/sessions/<自己的 ID>/manual reason=… --wait` 请人切换（系统提示里只给 Claude 这一句）：会话多一个 `kind: "manual"` 的 ask，像别的 ask 一样作为频道的一条消息、在输入框位置出卡片（同意 / 拒绝），并像 @ 一样叫那个频道里最近说话的人（没有就叫主机）。只有人能答，agent 答一律 403。`steps` 1–3，默认 3（kumo，2026-11-26：按步数，不按分钟）：手动模式最多持续到人答完这么多步审批（同意、拒绝都算一步；规则自动放行的不算）。等回答最长 10 分钟（Claude 的 Bash 最长等 10 分钟）；没人答、回合先结束或进程退出，就撤回，算拒绝（`expired`）。同意：运行中的进程切到 `manual`（不写进会话设置，进程重启就回到原模式），到这个回合结束或步数答完（先到为准）切回原模式；期间手动换了模式就不切回。切换记在 hold 目录的 `release.json`（含结束时间）：守护进程重启接管仍在 manual 的同一进程时接着算，新进程就删掉。拒绝：什么都不变。`--wait` 等到结果，输出一行（同意退出码 0，否则 1）。回合结束的回复不再带“auto 拦了 N 步”（kumo，2026-12-02）。
 - 匹配：`*` 是任意一段字；`前缀:*` 同 `前缀*`。shell 命令里有 `;`、`&&`、`||`、`|`、`` ` ``、`$(`、换行的，一律不按模式放行。
 
 ## 设置
@@ -308,21 +308,23 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/me` | → `Me` | 调用者：`app`、`login`、`host`、`web`、`trusted`、`public` |
-| `PUT /v1/internal/me/profile`、`PUT /v1/internal/apps/{id}/profile` | 资料 → `EndpointInfo` | 改名字、头像（见 `docs/gate.md`）。本机登录（`local`）也能改（2026-11-22）：没设时叫 Iridium、用 Iridium 的标；设了以后 `Me.named`、`App.named` 为真，网页照普通登录画它。名字不合法 422 `bad_name`，带 `nameError`（`empty`、`too_long`、`invalid`、`reserved`、`letter`、`taken`） |
+| `GET /v1/internal/me` | → `Me` | 调用者：`app`、`login`、`host`、`web`、`guest`（访客模式）、`public` |
+| `PUT /v1/internal/me/profile`、`PUT /v1/internal/apps/{id}/profile` | 资料 → `EndpointInfo` | 改名字、头像（见 `docs/gate.md`）。本机登录（`local`）也能改（2026-11-22）：没设时叫 Iridium、用 Iridium 的标；设了以后 `Me.named`、`App.named` 为真，网页照普通登录画它。名字不合法 422 `bad_name`，带 `nameError`（`empty`、`too_long`、`invalid`、`reserved`、`letter`、`taken`）。应用的改了，它的 bot 收到 `login-updated`（kumo，2026-12-02） |
 | `PUT /v1/internal/me/device`、`PUT /v1/internal/apps/{id}/device` | `SetDevice` | 设备 |
-| `GET /v1/internal/apps` | → `Apps` | 应用（主机在最前、网页、其余）、登录（网页的带 `class`）、未用的邀请。没有秘密。谁都能调：不能管理的只拿公开部分（名字、类型、头像、在线、电脑，已批准的登录；不带 `class`、`trusted`、用量、待批的登录和邀请），能管理的 `full: true`。应用带 `trusted`。电脑带 `computer`。主机：系统、家目录、本机可用的 agent、`shell: true`。执行端连接：系统、家目录、`sep`、上报的 agent（关闭的为 `off: true`）、`shell`、`latency`、`seenAt`、`program`。`online` 在应用上，所有应用一个意思：现在能用（电脑：执行端连着；Bot：有连接，连接数是 `connections`；网页：有登录开着；主机：总是），假也写出。电脑的 `type` 一律 `computer`；`owner` 是这台电脑属于谁（网页的一个登录，`{id, name}`）：配对时是批准它的那个登录（主机批的没有），之后可改（`PUT /v1/internal/apps/{id}/owner {login?, clear?}`，不给 login 就是自己）；存在库里（2026-11-30 前只在内存，重启就丢；升级时已有的电脑都归第一个网页登录）。只是显示，不管谁能用。电脑的路由是 `/v1/internal/computers/{id}/…`，0.2.60 之前的 `machines/{id}/…` 照旧能用（kumo，2026-11-23：一个东西一个词，在线一个意思）；与其他连接同属一台电脑时带 `under`，值为其中最早配对的那条的应用 ID（主机为 `local`），网页据此排在一起。取代 `GET /v1/internal/machines` 和 hub 键 `machines`；电脑连上、断开、延迟变了都推 `terminals` |
+| `GET /v1/internal/apps` | → `Apps` | 应用（主机在最前、网页、其余）、登录（网页的访客带 `guest`；应用只有一个登录时，它的 `name`、没有自己头像时的 `avatar` 是应用的，kumo #270，2026-12-02）、未用的邀请。没有秘密。谁都能调：不能管理的只拿公开部分（名字、类型、头像、在线、电脑，已批准的登录；不带 `guest`、用量、待批的登录和邀请），能管理的 `full: true`。访客模式的应用带 `guest`。电脑带 `computer`。主机：系统、家目录、本机可用的 agent、`shell: true`。执行端连接：系统、家目录、`sep`、上报的 agent（关闭的为 `off: true`）、`shell`、`latency`、`seenAt`、`program`。`online` 在应用上，所有应用一个意思：现在能用（电脑：执行端连着；Bot：有连接，连接数是 `connections`；网页：有登录开着；主机：总是），假也写出。电脑的 `type` 一律 `computer`；`owner` 是这台电脑属于谁（网页的一个登录，`{id, name}`）：配对时是批准它的那个登录（主机批的没有）；桌面应用接入的那台是应用登录的那个登录的（它握手时报的机器和应用登录时报的相同，应用登录在后也补上；kumo，2026-12-02）；之后可改（`PUT /v1/internal/apps/{id}/owner {login?, clear?}`，不给 login 就是自己）；配对后就带，不等执行端连上；存在库里（2026-11-30 前只在内存，重启就丢；升级时已有的电脑都归第一个网页登录）。非访客照旧都能用；访客也能用自己的（见“身份”）。电脑的路由是 `/v1/internal/computers/{id}/…`，0.2.60 之前的 `machines/{id}/…` 照旧能用（kumo，2026-11-23：一个东西一个词，在线一个意思）；与其他连接同属一台电脑时带 `under`，值为其中最早配对的那条的应用 ID（主机为 `local`），网页据此排在一起。取代 `GET /v1/internal/machines` 和 hub 键 `machines`；电脑连上、断开、延迟变了都推 `terminals` |
 | `PUT /v1/internal/apps/{id}/agents` | `AppAgents` → `AppAgents` | `{off: [...]}`：它带的 agent 里关掉哪些，其余开（新报的默认开）。关掉的不能在那里启动（新建、接管、重启都拒，403），网页新会话里不列；在跑的不停。能批的人。`ir apps agents <应用> [agent=on\|off …]` |
+| `POST /v1/internal/apps` | `NewApp {name}` → `Token {app, token}` | 手建应用（kumo，2026-12-02：Bot 按 Satori 标准接法手填 TOKEN）：TOKEN 只给这一次；带已批准的登录 `bot`（一个 bot：它的名字、头像是应用的，人看到的也是，见 `docs/satori.md`）；不是访客（同配对批准的）。名字不合法 422 `bad_name`，已占用 409 `name_taken`。非访客本人或主机；访客 403。agent 调的（`{name, secret?}`）回 202 `Pending`（需要 `app_make`），非访客本人允许后才建，TOKEN 存成凭据 `secret`（不给就是 `<名字>_TOKEN`，存的人算允许的那个人），`--wait` 拿到 `{app, secret, endpoint}`，从不给 agent TOKEN（kumo，2026-12-02） |
+| `POST /v1/internal/apps/{id}/token` | → `AppToken {token}` | 给应用换新 TOKEN，只给这一次；旧的当场作废、连接断开。电脑、主机、网页不行（422 `no_such_app`）。同上，非访客本人或主机；agent 的（`{secret?}`）同上，需要 `app_token`，允许后换掉凭据的值 |
 | `DELETE /v1/internal/apps/{id}` | → `{ok}` | 删应用（连同 TOKEN、连接）或网页的登录、未用的邀请。只有人（主机、网页登录），agent 不行 |
 | `DELETE /v1/internal/apps/{id}/logins/{login}` | → `{ok}` | 删一个登录；别的应用的登录下次说话重新申请 |
-| `GET/PUT/DELETE /v1/internal/apps/{id}/logins/{login}/avatar` | 图片（或 JSON `{avatar}` base64）→ `{ok}` | 别的应用的登录的头像（ir_web 的登录走 `PUT apps/{id}/profile`）：信任的人换、删；谁都能看。`Login.avatar` 指向它 |
-| `PUT /v1/internal/apps/{id}/trusted` | `AppTrust` → `AppTrust` | 应用（连同它的登录）信任与否，能批的人改；电脑不行 |
-| `GET /v1/internal/apps/ir_web/logins/{login}/passkeys` | → `Passkeys` | 那个登录的 Passkey（`name`、`device`、`auto`、`current`、建和最近用的时间）和没用掉的加设备链接。那个登录自己，或信任的人；agent 不行。下面几条同 |
-| `POST /v1/internal/apps/ir_web/logins/{login}/passkeys` | → `Invite` | 加设备的一次性链接（10 分钟，带二维码），先要公网地址 |
+| `GET/PUT/DELETE /v1/internal/apps/{id}/logins/{login}/avatar` | 图片（或 JSON `{avatar}` base64）→ `{ok}` | 别的应用的登录的头像（ir_web 的登录走 `PUT apps/{id}/profile`）：非访客换、删；谁都能看。`Login.avatar` 指向它。换了，那个 bot 收到 `login-updated`（kumo，2026-12-02） |
+| `PUT /v1/internal/apps/{id}/guest` | `AppGuest` → `AppGuest` | 应用（连同它的登录）开不开访客模式，能批的人改；电脑不行 |
+| `GET /v1/internal/apps/ir_web/logins/{login}/passkeys` | → `Passkeys` | 那个登录的 Passkey（`name`、`device`、`auto`、`current`、建和最近用的时间）和没用掉的加设备链接。那个登录自己，或非访客；agent 不行。下面几条同 |
+| `POST /v1/internal/apps/ir_web/logins/{login}/passkeys` | → `Invite` | 加设备的一次性链接（10 分钟），先要公网地址 |
 | `PUT /v1/internal/apps/ir_web/logins/{login}/passkeys/{id}/device` | `PasskeyDevice` | 设备，`""` 是自动 |
 | `DELETE /v1/internal/apps/ir_web/logins/{login}/passkeys/{id}` | → `{ok}` | 删一个，用它登录的浏览器退出；最后一个 409 `last_passkey` |
 | `DELETE /v1/internal/apps/ir_web/logins/{login}/passkeys/links/{id}` | → `{ok}` | 撤掉没用的加设备链接 |
-| `POST /v1/internal/invites` | `NewInvite` → `Invite` | 网页的一次性邀请（10 分钟），进来的是信任的登录；先要公网地址。只有能批的人；agent 调的回 202 `Pending` |
+| `POST /v1/internal/invites` | `NewInvite` → `Invite` | 网页的一次性邀请（10 分钟），进来的是非访客登录；先要公网地址。只有能批的人；agent 调的回 202 `Pending` |
 | `GET /v1/internal/usage?days=N&terminal=<ID、名字或 me>` | → `Usage` | 按日期、应用或登录、agent、模型合计的用量（`by=hour`、`by=weekhour` 同前）；`machine=<应用>` 只算在那台电脑上的会话（页面从别的电脑上的会话打开用量时用）。看别人的要管理权 |
 | `GET /v1/internal/quota` | → `Quota` | 按 agent + 账号（Claude：邮箱和套餐）+ 机器（`machine`，执行端的会话是那台机器的登录）的额度窗口或余额（dsh）、读到的时间 `at`、`live`（有进程在跑）。能读到的：Claude 5 小时、7 天和单个模型的窗口；Codex 各窗口；agy 按模型组；dsh 余额；pi 没有。不推送：网页每分钟取一次，取不到就显示上次读到是多久前（kumo，2026-11-24）。管理权 |
 
@@ -332,32 +334,40 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/pairing`、`PUT /v1/internal/pairing` | `PairWindow` | 配对开关：`{open}`；`PUT {open}` 开或关，开着直到关上，存在配置（`pairing`）里。能批的人。网页应用管理右上角的“配对”开关。hub 键 `pairing` |
-| `POST /v1/internal/pair` | `PairRequest` → `Pairing` | 不用登录。配对关着 403 `pair_closed`（本机 socket 来的不看窗口，`ir pair` 不给地址时）；带 `login {id, name?}` 的，批准时一并建好这个登录、已批准（已有的不动），ID 不合法 422 `bad_login`；每来源（IP，IPv6 按 /64）最多 4 个待批、总共 20 个，多了 403 `too_many_pending`；名字不合法 422 `bad_name`。回配对码 `code` 和 `request` |
+| `POST /v1/internal/pair` | `PairRequest` → `Pairing` | 不用登录。配对一直开着，没有开关（kumo，2026-12-02：以前的开关、`pair_closed`、hub 键 `pairing`、配置 `pairing` 都没了；旧配置里的照旧读得进）；带 `login {id, name?}` 的，批准时一并建好这个登录、已批准（已有的不动），ID 不合法 422 `bad_login`；每来源（IP，IPv6 按 /64）最多 4 个待批、总共 20 个，多了 403 `too_many_pending`；名字不合法 422 `bad_name`。回配对码 `code` 和 `request` |
 | `GET /v1/internal/pair/{request}` | → `PairState` | `pending`、`allowed`（带 `token`，只给一次）、`denied`、`expired`；不认识的 422 `no_such_request` |
 
-旧应用申请里的 `wants` 照收不用。批准的应用是信任的（电脑除外）。`machineId` 和主机的一样就去掉它报的 agent，需要里的 `pair.onHost` 为真；`home` 还和 Iridium 的家目录一样时 `pair.hostHome` 也为真（多半是同一个系统用户，能读 Iridium 的库和密钥）。两者都按申请方自己说的，不是证明；申请里带的这两项不算。已配对的电脑同样带 `onHost`、`hostHome`（按它 hello 说的），别的应用不知道。批准的答复可带 `agentsOff`：一开始就关掉的 agent。名字已有应用时是 `app_update`：允许即给那个应用换新 TOKEN，旧的作废、连接断开，用量和信任照旧；答复带 `name` 则作为新应用、用这个名字接入。
+旧应用申请里的 `wants` 照收不用。批准的应用不开访客模式（电脑没有这一项）。`machineId` 和主机的一样就去掉它报的 agent，需要里的 `pair.onHost` 为真；`home` 还和 Iridium 的家目录一样时 `pair.hostHome` 也为真（多半是同一个系统用户，能读 Iridium 的库和密钥）。两者都按申请方自己说的，不是证明；申请里带的这两项不算。已配对的电脑同样带 `onHost`、`hostHome`（按它 hello 说的），别的应用不知道。批准的答复可带 `agentsOff`：一开始就关掉的 agent。名字已有应用时是 `app_update`：允许即给那个应用换新 TOKEN，旧的作废、连接断开，用量和访客模式照旧；答复带 `name` 则作为新应用、用这个名字接入。
 
 ## 身份
 
-没有权限范围和 agent 名单（kumo，2026-11-30）。只分信任和基本：
+没有权限范围和 agent 名单（kumo，2026-11-30）。只分访客和非访客（kumo，2026-12-02：“访客模式”取代“信任 / 基本”，权限不变；没有旧字段）：
 
-- 主机信任。网页的登录是信任或基本（`Login.class`）：2026-11-30 前的都是信任的；邀请时定（`NewInvite{name, class, channels}`，不说是信任的；邀请里没写的是基本、没有频道）。信任的人本人随时改：`PUT /v1/internal/apps/ir_web/logins/{login}/class {class, channels}`，回 `{class, channels, warn}`。给的频道要是自己的频道（不是 agent 的会话，不是私聊；会话列表里这样的行带 `grantable`，私聊带 `dm`）；最后一个信任的登录不能把自己改成基本；`warn` 列出给的频道里不经确认运行的 agent：`[{channel, name, agent, nick, mode}]`，`mode` 是 agent 自己的模式 id（auto、dontAsk、bypassPermissions、danger-full-access），怎么称呼由网页定。agent 要的邀请，批的人在卡上定（默认基本，给它被叫起的那个频道）。
-- 基本的（还有不信任的应用、基本登录发起的回合里的 agent）：只看见给它的频道（不信任的应用：人里写了它的），不直接看 agent 的会话和记录（频道里 agent 的头像可以：`GET channels/<它的会话>/avatar`），没有文件夹组，只看见和它同在一个频道的成员；在那里说话、点名和叫起已在频道里的 agent，传文件，答自己发起的回合的提问。不能：建频道或会话、加减 agent 或 Bot、改成员和频道、邀请、开私聊（已在的照旧）、脚本、命令行、浏览文件、用电脑、改会话的模式和强度等、答工具审批、手动审批和计划（批计划就是让它动手，由频道里信任的人批）。它发起的回合里 agent 新开的会话只能进它所在的那个频道；用凭据每次都要信任的人本人允许（没有“本会话”）；GitHub 只用自己绑的（没绑照旧用机器的登录），不能指定别人的。未读（`unread`）和点名标记（`ats`）只有它现在进的频道的；全部已读只动这些频道。
-- 成员和进入一致：基本登录进哪些频道只看 `login_channels`。给它一个频道（类别接口、邀请），频道的成员没把它算进去（全体成员、网页的全部登录）就把它本人加进成员；拿走一个频道，就把它本人从成员里去掉（去掉后没人了留主机，不变成全体）。反过来，信任的人本人在成员里点名一个基本登录，它就进这个频道；去掉就出去。只算点它本人，全体成员、网页的全部登录不算。改成信任的，频道清空，成员里的名字不动。
-- 有基本登录的频道里，agent 在别处的提问和报错不在这里说，只在叫起它的频道说。
-- 回合是谁的，看开始它的那条消息：消息交给 agent 前记下是谁的（人；agent 用 ir 发的，算它所在回合的），回合按 agent 说开始它的那条算。回合进行中又进来的消息（包括回合开始前交给它的）只会让回合变得更不受信任，不会更受信任：一信任一不信任，按不信任的那个；两个不同的不信任的，按没有频道的基本登录。agent 自己开始的回合（后台任务结束、它设的唤醒；订阅事件、脚本的话这类不是谁的消息也算）：在有基本登录的频道里按没有频道的基本登录算，不管最后谁说过话；别处照旧，按最后给它消息的人。回合结束就不再算谁的。
+- 主机不是访客。网页的登录开或不开访客模式（`Login.guest`）：2026-11-30 前的都不是；邀请时定（`NewInvite{name, guest, guilds}`，不说就不是访客；邀请里没写的是访客、什么都没给）。非访客本人随时改：`PUT /v1/internal/apps/ir_web/logins/{login}/guest {guest, guilds, channels}`，回 `{guest, guilds, channels, warn}`。
+- 访客按文件夹给（kumo，2026-12-02）：给的是侧栏的组（`guilds`，组的 ID），进组里每个自己的频道（不是 agent 的会话，不是私聊；会话列表里这样的行带 `grantable`，私聊带 `dm`），以后在组里新建、移进来的也进，移出去的不进；组里 agent 自己的会话照旧看不到。按组进的频道算它是成员，能说话（算出来的，不写进成员）。访客不建频道。之前单个给的频道（`channels`）照旧有效，只能拿掉，不能再单个给（`PUT …/guest` 的 `channels` 只能是已有的；人的邀请不收 `channels`）；单个给一个频道的只剩两条路：非访客在成员里点名它，agent 要的邀请（批的人在卡上定，默认访客，给它被叫起的那个频道）。组删掉了，给的组跟着没了。最后一个非访客登录不能把自己改成访客（409 `last_non_guest`）；`warn` 列出它能进的频道里不经确认运行的 agent：`[{channel, name, agent, nick, mode}]`，`mode` 是 agent 自己的模式 id（auto、dontAsk、bypassPermissions、danger-full-access），怎么称呼由网页定。
+- 访客模式和给的东西改了，那个登录开着的页面当场跟着变：服务器把它的事件流重新开始（同一个连接，每个状态按现在的身份重发），页面重新取 `me` 和其余的数据（kumo，2026-12-02）。
+- 访客（还有访客模式的应用、访客发起的回合里的 agent）：只看见给它的频道（访客：给它的组里的和单个给的；访客模式的应用：人里写了它的），不直接看 agent 的会话和记录（频道里 agent 的头像可以：`GET channels/<它的会话>/avatar`），文件夹组只看见给它的，只看见和它同在一个频道的成员；在那里说话、点名和叫起已在频道里的 agent，传文件，答自己发起的回合的提问。不能：建频道或会话、加减 agent 或 Bot、改成员和频道、邀请、开私聊（已在的照旧）、脚本、命令行、浏览文件、用别人的电脑、改会话的模式和强度等、答工具审批、手动审批和计划（批计划就是让它动手，由频道里的非访客批）。它发起的回合里 agent 新开的会话只能进它所在的那个频道；用凭据每次都要非访客本人允许（没有“本会话”）；GitHub 只用自己绑的（没绑照旧用机器的登录），不能指定别人的。未读（`unread`）和点名标记（`ats`）只有它现在进的频道的；全部已读只动这些频道。
+- 成员和进入一致：访客进哪些频道只看 `login_guilds`（组）和 `login_channels`（单个给的）。下面说的是单个给的频道；按组进的不写进成员。给它一个频道（访客模式接口、邀请），频道的成员没把它算进去（全体成员、网页的全部登录）就把它本人加进成员；拿走一个频道，就把它本人从成员里去掉（去掉后没人了留主机，不变成全体）。反过来，非访客本人在成员里点名一个访客，它就进这个频道；去掉就出去。只算点它本人，全体成员、网页的全部登录不算。关掉访客模式，频道清空，成员里的名字不动。
+- 有访客的频道里，agent 在别处的提问和报错不在这里说，只在叫起它的频道说。
+- 回合是谁的，看开始它的那条消息：消息交给 agent 前记下是谁的（人；agent 用 ir 发的，算它所在回合的），回合按 agent 说开始它的那条算。回合进行中又进来的消息（包括回合开始前交给它的）只会让回合往访客那边算，不会反过来：一个非访客一个访客，按访客；两个不同的访客，按没有频道的访客。agent 自己开始的回合（后台任务结束、它设的唤醒；订阅事件、脚本的话这类不是谁的消息也算）：在有访客的频道里按没有频道的访客算，不管最后谁说过话；别处照旧，按最后给它消息的人。回合结束就不再算谁的。
 - 进行中的回合是谁的也记在库里（`meta` 的 `origin:<会话>`，只有身份：应用、登录、名字），回合开始和有消息加入时写，结束就删；每个提问记着提出它的回合是谁的（`askorigin:<会话>:<请求>`），答完或撤回就删。所以重启后进行中的回合、等着回答的提问还是原来那个人的。重启后库里记着、但回合其实已经结束的，不用并删掉。
-- 应用（连同它的登录）信任或不信任（`App.trusted`）：配对批准的信任；2026-11-30 前给了全部（或没给）的信任，给得少的不信任。不信任的只看见人里写了它或它某个登录的频道（`*` 全体成员不算），不能新建会话、看文件夹、跑命令。
+- 应用（连同它的登录）开或不开访客模式（`App.guest`，`PUT /v1/internal/apps/{id}/guest {guest}`）：配对批准的不开；2026-11-30 前给了全部（或没给）的不开，给得少的开。访客模式的只看见人里写了它或它某个登录的频道（`*` 全体成员不算），不能新建会话、看文件夹、跑命令。
 - 电脑的 TOKEN 只连 `/v1/internal/exec`，别的一律 403。
-- 管理（批申请、开配对、邀请、看所有用量、改别人的资料和 Passkey）：主机或信任的网页登录，批申请要本人在场，agent 的 `ir` 不能批。
+- 自己的电脑（kumo，2026-12-02）：访客也有、也能用自己的电脑。它看见并批准新电脑的配对（`app_join` 且有 `os`；不含更新已有应用的和 Bot 的），批了就是它的；自己的电脑能放开命令行和文件夹（`grant`）、浏览和新建那边的文件夹、改名字头像、改成没有归属（不能给别人）、删除。别人的不行，agent 都不行。`GET /v1/internal/apps` 里自己的电脑带 `computer`。
+- 管理（批申请、开配对、邀请、看所有用量、改别人的资料和通行密钥）：主机或非访客的网页登录，批申请要本人在场，agent 的 `ir` 不能批。
+- 登录和设备（kumo，2026-12-02；`docs/web.md`“设备登录”）：
+  - **签发**（`POST internal/invites`，新登录；带 `login` 是给已有登录再签发一台设备）：主机或非访客的网页登录本人；agent 要新登录走需要，给已有登录签发一律 403。
+  - **设备列表**（`GET …/logins/{login}/devices`）、**锁定设备**（`DELETE …/devices/{device}`）、删通行密钥、移除身份验证器：登录本人（任何一台设备）或非访客、主机；agent 不行。
+  - **绑定**通行密钥和身份验证器（`POST …/passkeys/options`、`POST …/passkeys`、`POST`/`PUT …/authenticator`）：只有登录本人在这台设备上（kumo，2026-12-02：没有“允许自行绑定”）；别人（非访客、主机）不能替它绑。
+  - **解锁续期**（`POST …/devices/{device}/unlock`）：非访客本人或主机。
+  - **批准添加设备**（`/_ir/api/app/answer`，网页层）：已登录的设备本人；由添加设备进来的设备不能批（403 `added_device`）。
 - agent 的 `ir`（会话 TOKEN 或 socket 上带会话的）按这一回合的发起者算。另外看得到它所在的频道和同频道别的 agent 的会话，只读。
-- 看不见的会话不存在：列表里没有，hub 的 `list`、`session:`、`context:`、`reads:`、`viewers:` 过滤掉（草稿只给它进的频道里正在说的那条的字，不给调用的输入；说到哪个频道定不下来时不给），按 ID 访问回“没有这个会话”，ID 前缀也不算它。所有 `/v1/internal/sessions/{id}/…` 都在路由前统一查。谁能调哪条路由，测试里一张表（`internal/server/trust_table_test.go`），新路由不写一行测试就失败。
+- 看不见的会话不存在：列表里没有，hub 的 `list`、`session:`、`context:`、`reads:`、`viewers:` 过滤掉（草稿只给它进的频道里正在说的那条的字，不给调用的输入；说到哪个频道定不下来时不给），按 ID 访问回“没有这个会话”，ID 前缀也不算它。所有 `/v1/internal/sessions/{id}/…` 都在路由前统一查。谁能调哪条路由，测试里一张表（`internal/server/access_table_test.go`），新路由不写一行测试就失败。
 - Claude 和别的 agent 一样（2026-11-27 起没有“本人的”，旧库里的 `claudeOwner` 不再读）。
 
 ## 需要（`Need`）
 
-等一个人决定的事，一个队列。申请（`app_join`、`app_update`、`login_join`、`invite`、`secret_set`、`secret_use`）内存里存 10 分钟，主机和信任的网页登录看得到。另有：
+等一个人决定的事，一个队列。申请（`app_join`、`app_update`、`login_join`、`invite`、`secret_set`、`secret_use`、`app_make`、`app_token`）内存里存 10 分钟，主机和非访客的网页登录看得到。另有：
 
 - `ask`：会话开着的提问、审批、计划，`id` 和 `card.id` 一样（`ask:<会话>:<请求>`），带 `session`、`card`、`origin`（发起这个回合的应用或登录）。只给看得见这个会话的。用 `POST /v1/internal/button` 回答，不走 `POST /v1/internal/needs/{id}`。
 
@@ -366,7 +376,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
 | `GET /v1/internal/needs` | → `Needs` | 按调用方过滤（见上）；agent 的 `ir` 403。hub 键 `needs` 每条流也按它的调用方过滤 |
-| `POST /v1/internal/needs/{id}` | `NeedAnswer` → `NeedReply` | 允许或拒绝。只有能批的：主机上的人，或信任的网页登录本人；agent 的 `ir` 一律 403。`name`：配对时改名；`value`、`forSession`：凭据用 |
+| `POST /v1/internal/needs/{id}` | `NeedAnswer` → `NeedReply` | 允许或拒绝。只有能批的：主机上的人，或非访客的网页登录本人；agent 的 `ir` 一律 403。`name`：配对时改名；`value`、`forSession`：凭据用 |
 | `GET /v1/internal/needs/{id}?wait=<秒>` | → `NeedState` | 结果，从不带秘密 |
 
 agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一条需要，允许后链接只给点允许的那一处，agent 只拿到结果。
@@ -377,8 +387,8 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
-| `GET /v1/internal/secrets` | → `Secrets` | 名字、说明、范围、谁存的、用量和最近 50 次使用。从不带值。主机和信任的网页登录 |
-| `PUT /v1/internal/secrets/{name}` | `SetSecret` → `SecretInfo` | 存或换（值、说明、范围、`always`）。不带值：已有的只改说明和范围。主机和信任的网页登录（输入框认出的密钥点“存”也走这里）；agent 调的回 202 `Pending`（需要卡片带密码框，值由点“存”的那一处交上来，见下） |
+| `GET /v1/internal/secrets` | → `Secrets` | 名字、说明、范围、谁存的、用量和最近 50 次使用。从不带值。主机和非访客的网页登录 |
+| `PUT /v1/internal/secrets/{name}` | `SetSecret` → `SecretInfo` | 存或换（值、说明、范围、`always`）。不带值：已有的只改说明和范围。主机和非访客的网页登录（输入框认出的密钥点“存”也走这里）；agent 调的回 202 `Pending`（需要卡片带密码框，值由点“存”的那一处交上来，见下） |
 | `DELETE /v1/internal/secrets/{name}` | → `{ok}` | 主机本人 |
 | `POST /v1/internal/secrets/use` | `UseSecrets` → `SecretValues` | 只给 `ir run`，只走 unix socket：会话、名字、命令开头。查范围；要确认时回 202 `Pending`，`ir run` 等到同意后带 `confirm`（确认的 ID）再取，一个确认只能用一次。值只交给 `ir` 进程，它不打印 |
 
@@ -393,7 +403,7 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 
 - 存：meta 表 `github:<登录 ID>`，令牌与凭据同样加密（附加数据是键名）；绑定时先用 `GET https://api.github.com/user` 验过。令牌也进凭据的遮挡。
 - 代理环境（`internal/ghenv`，只本机代理，执行器上的不加）：`GIT_CONFIG_*` 给 `credential.https://github.com.helper` 先放一个空值、再放 `iridium ir github credential`；PATH 最前是 `<状态目录>/bin`，里面 `gh` 链到 iridium（以 gh 名启动即 `ir github gh`）。都不碰用户自己的文件。
-- 每次用时现取令牌：没人绑（或这一轮不为人跑），git 交回原来的凭据助手（`git credential fill`，去掉 Iridium 加的配置），gh 用它自己的登录。`IR_GITHUB_USER=<名字或 GitHub 用户名>` 换成另一个已绑定的人，只在信任者的回合里能换（2026-11-30）；找不到就报错。git 存/删我们给的凭据时不转给别的助手。
+- 每次用时现取令牌：没人绑（或这一轮不为人跑），git 交回原来的凭据助手（`git credential fill`，去掉 Iridium 加的配置），gh 用它自己的登录。`IR_GITHUB_USER=<名字或 GitHub 用户名>` 换成另一个已绑定的人，只在非访客的回合里能换（2026-11-30）；找不到就报错。git 存/删我们给的凭据时不转给别的助手。
 - 不改提交作者。
 - 绑定走 GitHub 设备码（kumo 2026-11-27）：用 Iridium 的 OAuth App（kumoSleeping 名下，Client ID 写在程序里，配置 `github.clientId` 可换成自己的；不用 secret，不需要回调地址，内网也能用）。服务器向 GitHub 要码，页面显示码和 github.com/login/device，按 GitHub 给的间隔再问服务器；设备码只留在服务器内存里。权限 `repo read:org workflow`，令牌不过期。粘贴令牌留作备用。
 
@@ -404,8 +414,8 @@ agent 调 `ir invite`、`ir secret set` 时秘密不进它的对话：变成一�
 | `POST /v1/internal/github/device` | → `GitHubDevice`：开始设备码绑定（自己的）；面板或本机 |
 | `GET /v1/internal/github/pull/{owner}/{repo}/{number}` | → `GitHubPull`：频道里点到的 PR 的卡片，用看的人自己绑的账号读（不用别人的）；没绑 204；只给人 |
 | `POST /v1/internal/github/device/{id}` | → `GitHubDeviceState`：`waiting`、`done`（带绑定）、`expired`、`denied`；早于间隔不去问 GitHub |
-| `DELETE /v1/internal/github[/{member}]` | 解绑，默认自己的；面板或本机。别人的只有信任的人 |
-| `GET /v1/internal/github/token?user=` | `GitHubToken`：只给代理的 `ir`（有会话）或本机 `ir`；没绑 204。`user` 指别人的，只在信任者的回合里给，否则 403 |
+| `DELETE /v1/internal/github[/{member}]` | 解绑，默认自己的；面板或本机。别人的只有非访客 |
+| `GET /v1/internal/github/token?user=` | `GitHubToken`：只给代理的 `ir`（有会话）或本机 `ir`；没绑 204。`user` 指别人的，只在非访客的回合里给，否则 403 |
 
 ## 公网入口
 

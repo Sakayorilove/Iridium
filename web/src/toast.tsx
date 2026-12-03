@@ -30,6 +30,13 @@ export const errText = (e: unknown) => {
   if (e instanceof TypeError) return t("err.offline");
   if (noAnswer(e)) return t("err.noAnswer");
   if (e instanceof ApiError && /^\d+$/.test(e.message)) return e.status >= 502 && e.status <= 504 ? t("err.unavailable") : t("err.status", { code: e.status });
+  // The server's code in this page's words where they are written (code.<code>), else its own
+  // (kumo, 2026-12-02: 「gate: name taken」 shown as it came).
+  if (e instanceof ApiError) {
+    const code = (e.body as { code?: unknown } | null | undefined)?.code;
+    const said = typeof code === "string" ? (t as (k: string) => string | undefined)(`code.${code}`) : undefined;
+    if (said) return said;
+  }
   return e instanceof Error ? e.message : String(e);
 };
 

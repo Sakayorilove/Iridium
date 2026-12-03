@@ -232,7 +232,7 @@ func TestExecMini(t *testing.T) {
 		case "/v1/internal/pair":
 			pairs.Add(1)
 			w.WriteHeader(http.StatusForbidden)
-			io.WriteString(w, `{"code":"pair_closed"}`)
+			io.WriteString(w, `{"code":"too_many_pending"}`)
 		default:
 			http.NotFound(w, req)
 		}

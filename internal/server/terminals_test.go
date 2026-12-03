@@ -199,11 +199,11 @@ func TestAppsAndClaude(t *testing.T) {
 		t.Errorf("approvals forced on: %s", meta)
 	}
 	page := l.page(own.Token, its)
-	if len(page.Blocks) < 1 || page.Blocks[0].From != "mybot·mybot" || page.Blocks[0].FromLogin != "main" || page.Blocks[0].FromTerminal != own.App.ID || page.Blocks[0].Text != "hello" {
+	if len(page.Blocks) < 1 || page.Blocks[0].From != "mybot" || page.Blocks[0].FromLogin != "main" || page.Blocks[0].FromTerminal != own.App.ID || page.Blocks[0].Text != "hello" {
 		t.Fatalf("blocks: %+v", page.Blocks)
 	}
 	inLog, _ := os.ReadFile(filepath.Join(l.cfg.StatePath(), "hold", its, "in.log"))
-	if !strings.Contains(string(inLog), `[mybot·mybot] hello`) {
+	if !strings.Contains(string(inLog), `[mybot] hello`) {
 		t.Errorf("the agent did not see the tag: %s", inLog)
 	}
 	st := l.s.st
@@ -432,14 +432,11 @@ func TestPublicOrigin(t *testing.T) {
 	if !strings.HasPrefix(inv.URL, "https://ir.example.com/_ir/join#") || inv.Name != "pad" || inv.ExpiresAt == 0 {
 		t.Fatalf("invite: %+v", inv)
 	}
-	if !strings.HasPrefix(inv.QR, "data:image/svg+xml;base64,") {
-		t.Fatalf("invite's QR: %.40q", inv.QR)
-	}
 	var p api.Pending
 	l.want(202, "agent", "POST", "/v1/internal/invites", api.NewInvite{}, &p)
 	var raw string
 	l.do("socket", "POST", "/v1/internal/needs/"+p.Need.ID, api.NeedAnswer{Allow: true}, &raw)
-	if !strings.Contains(raw, "https://ir.example.com/_ir/join#") || !strings.Contains(raw, `"qr":"data:image/svg+xml;base64,`) {
+	if !strings.Contains(raw, "https://ir.example.com/_ir/join#") || strings.Contains(raw, `"qr"`) {
 		t.Fatalf("the panel's answer: %s", raw)
 	}
 	l.do("agent", "GET", "/v1/internal/needs/"+p.Need.ID, nil, &raw)
@@ -466,8 +463,8 @@ func (l *live) newApp(name string) api.Token {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	// Trusted, as one allowed to pair is (newAppTrusted).
-	if _, err := l.s.st.SetAppTrusted(info.ID, true); err != nil {
+	// Not a guest, as one allowed to pair is (newAppGuest).
+	if _, err := l.s.st.SetAppGuest(info.ID, false); err != nil {
 		l.t.Fatal(err)
 	}
 	return api.Token{App: l.s.appOf(info), Token: tok}
@@ -480,8 +477,8 @@ func (l *live) addPanel(name string) string {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	// Trusted, as one by an invite is (joined).
-	if _, err := l.s.st.SetLoginClass(info.ID, store.ClassTrusted); err != nil {
+	// Not a guest, as one by an invite is (joined).
+	if _, err := l.s.st.SetLoginGuest(info.ID, false); err != nil {
 		l.t.Fatal(err)
 	}
 	return info.ID

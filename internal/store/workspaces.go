@@ -131,6 +131,10 @@ func (s *Store) DeleteWorkspace(id int64) error {
 		if _, err := tx.Exec(`UPDATE assignments SET workspace = NULL, manual = 0 WHERE workspace = ?`, id); err != nil {
 			return err
 		}
+		// A basic login given it is given it no more (docs/api.md "身份").
+		if _, err := tx.Exec(`DELETE FROM login_guilds WHERE guild = ?`, id); err != nil {
+			return err
+		}
 		r, err := tx.Exec(`DELETE FROM workspaces WHERE id = ?`, id)
 		if err != nil {
 			return err

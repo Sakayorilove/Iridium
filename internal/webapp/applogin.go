@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,37 +15,49 @@ import (
 	"github.com/kumoSleeping/iridium/internal/gate"
 )
 
-// The desktop app's login (docs/app.md "登录"): its web view has no passkey (WebKitGTK, an
-// unsigned macOS app), so it is logged in from the system's browser, where the person has one.
+// 添加设备 (docs/web.md "添加设备"): a device not logged in is let in by a logged-in device of a
+// login, which sees what asks (its browser, rough place, a short code) and allows it. The desktop
+// app logs in so too (docs/app.md "登录"): its web view has no passkey, and the system's browser,
+// where the person is logged in, allows it. No QR code (kumo, 2026-12-02): a browser's request is
+// found by its code, typed on the logged-in device (POST /_ir/api/app/code {code} → {id}).
 //
-//  1. The app asks: POST /_ir/api/app/start {name, verifier} → {id, code, url}; verifier is the
-//     SHA-256 (base64url) of a secret only the app holds.
-//  2. It opens url (/_ir/app?id=…) in the system's browser; there the person, logged in (or
-//     logging in) with a passkey, sees which computer asks and its code (shown in the app too),
-//     and allows or turns it down: POST /_ir/api/app/info, /_ir/api/app/answer, with the cookie.
-//  3. The app polls POST /_ir/api/app/poll {id, secret}: once allowed it gets a ticket, once.
-//  4. Its web view goes to GET /_ir/app/finish?ticket=…: a session of the login that allowed it,
-//     its cookie set there, and on to the page.
+//  1. The new device asks: POST /_ir/api/app/start {name, verifier} (the desktop app, its
+//     computer's name) or {device: true, verifier} (a browser's login page) → {id, code, url};
+//     verifier is the SHA-256 (base64url) of a secret only the asking page or app holds.
+//  2. url (/_ir/app?id=…) is opened on a logged-in device (its code typed at /_ir/app, or the app
+//     opening the system's browser); there the person sees what asks and its code (shown on the new
+//     device too), and allows or turns it down: POST /_ir/api/app/info, /_ir/api/app/answer, with
+//     the cookie. A device that came in so itself does not allow another (ViaDevice).
+//  3. The new device polls POST /_ir/api/app/poll {id, secret}: once allowed it gets a ticket, once.
+//  4. It posts POST /_ir/api/app/finish {ticket, key} (the desktop app's web view from the page at
+//     GET /_ir/app/finish?ticket=…): a device's login of the login that allowed it, its key bound,
+//     its cookie set.
 //
-// Who knows the id alone (it is in the browser's address bar) gets nothing: the ticket needs the
-// secret, and the finish needs the ticket. A request is pending AppLoginTTL at most, a ticket
-// AppTicketTTL; both are in memory only.
+// Who knows the id alone (it is in the address bar) gets nothing: the ticket needs the secret,
+// and the finish needs the ticket. One allowed request admits one device. A request is pending
+// AppLoginTTL at most, a ticket AppTicketTTL; both are in memory only.
 const (
 	AppLoginTTL  = 10 * time.Minute
 	AppTicketTTL = 2 * time.Minute
-	maxAppLogins = 50
+	maxAppLogins = 200
+	maxAppPerKey = 5 // pending at once from one client
 )
 
 type appLogin struct {
-	name     string // the computer's, as it says
-	verifier []byte // SHA-256 of the app's secret
+	name     string // the computer's, as the desktop app says; "" a browser's
+	app      bool   // the desktop app's
+	machine  string // the desktop app's computer (machineid.Hash, as its executor's hello says it)
+	platform string // the asking browser ("Mac · Chrome"), as it said
+	place    string // its country (placeOf)
+	device   string // what its browser said it is (deviceOfBrowser)
+	client   string // its client key (gate.ClientKey)
+	verifier []byte // SHA-256 of the asker's secret
 	code     string // shown on both sides
 	expires  time.Time
 
 	answered bool
 	allowed  bool
 	login    string // the login that allowed it
-	passkey  []byte // the passkey that login's session was made with
 	ticket   string // HashSecret of the ticket, once handed out
 }
 
@@ -81,35 +92,79 @@ func newCode() string {
 
 type appStartRequest struct {
 	Name     string `json:"name"`
+	Device   bool   `json:"device"` // a browser's login page, not the desktop app
 	Verifier string `json:"verifier"`
+	// Machine: the desktop app's computer, as its executor's hello says it: the computer it joins
+	// as is the allowing login's (Session.Machine). Not read for a browser's.
+	Machine string `json:"machine,omitempty"`
 }
 
 // apiAppStart: the app's first step; open to anyone (as pairing is), bounded in number.
 func (w *Web) apiAppStart(rw http.ResponseWriter, r *http.Request, key string) {
+	if w.tries.blocked(key, w.now()) {
+		writeJSON(rw, http.StatusTooManyRequests, apiError{"too_many"})
+		return
+	}
 	var req appStartRequest
 	if !decodeJSON(rw, r, &req) {
 		return
 	}
 	v, err := base64.RawURLEncoding.DecodeString(req.Verifier)
-	name := strings.TrimSpace(req.Name)
-	if err != nil || len(v) != sha256.Size || name == "" || utf8.RuneCountInString(name) > 40 || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	name, machine := strings.TrimSpace(req.Name), strings.TrimSpace(req.Machine)
+	if req.Device {
+		name, machine = "", ""
+	}
+	control := func(r rune) bool { return r < 0x20 || r == 0x7f }
+	if err != nil || len(v) != sha256.Size || (name == "") != req.Device || utf8.RuneCountInString(name) > 40 || strings.ContainsFunc(name, control) ||
+		len(machine) > 128 || strings.ContainsFunc(machine, control) {
 		writeJSON(rw, http.StatusBadRequest, apiError{"bad_request"})
 		return
 	}
 	now := w.now()
 	w.apps.mu.Lock()
 	w.apps.pruneLocked(now)
+	// A client at its bound has its oldest asked request dropped for this one, not refused: a login
+	// page shown again and again (a reload, its key pressed back and forth) asks each time, and
+	// was told 尝试太多次 (kumo, 2026-12-02). Only one of them is ever shown.
+	mine, oldest := 0, ""
+	for id, x := range w.apps.m {
+		if x.client == key && !x.answered {
+			mine++
+			if oldest == "" || x.expires.Before(w.apps.m[oldest].expires) {
+				oldest = id
+			}
+		}
+	}
+	if mine >= maxAppPerKey {
+		delete(w.apps.m, oldest)
+	}
 	if len(w.apps.m) >= maxAppLogins {
 		w.apps.mu.Unlock()
-		w.failed(rw, key, "app login", http.StatusTooManyRequests, "too_many", errors.New("too many pending"))
+		w.failed(rw, key, "device login", http.StatusTooManyRequests, "too_many", errors.New("too many pending"))
 		return
 	}
 	id := gate.NewSecret()
-	l := &appLogin{name: name, verifier: v, code: newCode(), expires: now.Add(AppLoginTTL)}
+	// A code typed names one request: none pending has it already.
+	code := newCode()
+	for taken := true; taken; {
+		taken = false
+		for _, x := range w.apps.m {
+			if x.code == code {
+				taken, code = true, newCode()
+				break
+			}
+		}
+	}
+	l := &appLogin{name: name, app: !req.Device, machine: machine, platform: platformOf(r.UserAgent()), place: w.placeOf(r), device: deviceOfBrowser(r),
+		client: key, verifier: v, code: code, expires: now.Add(AppLoginTTL)}
+	if l.app {
+		l.platform, l.device = name, DeviceComputer
+	}
 	w.apps.m[id] = l
 	w.apps.mu.Unlock()
-	w.log.Info("webapp: app login asked", "name", name, "client", key)
-	writeJSON(rw, http.StatusOK, map[string]any{"id": id, "code": l.code, "url": w.origin + "/_ir/app?id=" + id, "expires": l.expires})
+	w.log.Info("webapp: device login asked", "name", name, "platform", l.platform, "client", key)
+	url := w.origin + "/_ir/app?id=" + id
+	writeJSON(rw, http.StatusOK, map[string]any{"id": id, "code": l.code, "url": url, "expires": l.expires})
 }
 
 type appPollRequest struct {
@@ -153,13 +208,27 @@ func (w *Web) apiAppPoll(rw http.ResponseWriter, r *http.Request, key string) {
 	}
 }
 
-// appFinish: the app's web view, with its ticket, logged in as the login that allowed it.
-func (w *Web) appFinish(rw http.ResponseWriter, r *http.Request) {
-	t := r.URL.Query().Get("ticket")
+type appFinishRequest struct {
+	Ticket string `json:"ticket"`
+	Key    string `json:"key,omitempty"` // the device's key (joinRequest.Key)
+}
+
+// apiAppFinish: the new device, with its ticket, logged in as the login that allowed it (via
+// ViaDevice), its key bound.
+func (w *Web) apiAppFinish(rw http.ResponseWriter, r *http.Request, key string) {
+	var req appFinishRequest
+	if !decodeJSON(rw, r, &req) {
+		return
+	}
+	pub, err := parseDeviceKey(req.Key)
+	if err != nil {
+		writeJSON(rw, http.StatusBadRequest, apiError{"bad_key"})
+		return
+	}
 	now := w.now()
 	var found *appLogin
-	if gate.WellFormedSecret(t) {
-		h := gate.HashSecret(t)
+	if gate.WellFormedSecret(req.Ticket) {
+		h := gate.HashSecret(req.Ticket)
 		w.apps.mu.Lock()
 		w.apps.pruneLocked(now)
 		for id, l := range w.apps.m {
@@ -172,40 +241,39 @@ func (w *Web) appFinish(rw http.ResponseWriter, r *http.Request) {
 		w.apps.mu.Unlock()
 	}
 	if found == nil {
-		http.Redirect(rw, r, "/_ir/login", http.StatusFound)
+		w.failed(rw, key, "device login", http.StatusForbidden, "expired", errors.New("no such ticket"))
 		return
 	}
 	w.mu.Lock()
 	info, live := w.core.Endpoint(found.login)
 	if !live || info.Kind != gate.KindPanel {
 		w.mu.Unlock()
-		http.Redirect(rw, r, "/_ir/login", http.StatusFound)
+		writeJSON(rw, http.StatusForbidden, apiError{"expired"})
 		return
 	}
-	token, s := w.newSessionLocked(found.login, found.passkey, r, now)
-	s.Device, s.App, s.ExpiresAt = DeviceComputer, true, now.Add(AppTimeout)
-	err := w.commitLocked(Change{Sessions: []Session{s}})
+	token, s := w.newSessionLocked(found.login, ViaDevice, nil, pub, r, now)
+	s.App, s.Platform, s.Place, s.Device, s.Machine = found.app, found.platform, found.place, found.device, found.machine
+	err = w.commitLocked(Change{Sessions: []Session{s}})
 	w.mu.Unlock()
 	if err != nil {
 		writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
 		return
 	}
 	w.core.Seen(found.login)
-	w.log.Info("webapp: app logged in", "endpoint", found.login, "name", info.Name, "computer", found.name)
-	// Lax, not Strict: the app's window goes to this site from its own page (another site) each
-	// time it is opened or switched to, and a Strict cookie is not sent then: logged out each time
-	// (kumo, 2026-11-22). The cookie lives in the app's web view alone; unsafe requests are still
-	// checked for their origin (originOK).
-	c := cookieFor(token, AppTimeout)
-	c.SameSite = http.SameSiteLaxMode
-	http.SetCookie(rw, c)
-	// On to the page from a page of this site, not by a redirect: the app's window came here from
-	// its own page, another site, and a redirect of that navigation is still that site's, which
-	// a SameSite=Strict cookie is not sent with: the page would have found itself logged out.
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(rw, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Iridium</title>`)
+	w.log.Info("webapp: device added", "endpoint", found.login, "name", info.Name, "device", s.ID, "app", found.app, "bound", len(pub) > 0, "client", key)
+	if w.cfg.OnPasskey != nil {
+		w.cfg.OnPasskey(found.login)
+	}
+	if found.machine != "" && w.cfg.OnAppDevice != nil {
+		w.cfg.OnAppDevice(found.login, found.machine)
+	}
+	w.setCookie(rw, token, s, now)
+	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name, "device": s.ID})
 }
+
+// approves: s may allow another device: not one that came in by another's allowing (添加设备),
+// nor the desktop app's from before (it came so).
+func (s Session) approves() bool { return s.Via != ViaDevice && !(s.Via == "" && s.App) }
 
 type appIDRequest struct {
 	ID    string `json:"id"`
@@ -218,6 +286,11 @@ func (w *Web) appAsked(rw http.ResponseWriter, r *http.Request) (sess Session, l
 	sess, ok = w.identify(r, w.now())
 	if !ok {
 		writeJSON(rw, http.StatusUnauthorized, apiError{"unauthenticated"})
+		return
+	}
+	if !sess.approves() {
+		ok = false
+		writeJSON(rw, http.StatusForbidden, apiError{"added_device"})
 		return
 	}
 	var req appIDRequest
@@ -234,6 +307,55 @@ func (w *Web) appAsked(rw http.ResponseWriter, r *http.Request) (sess Session, l
 	return sess, l, req.Allow, ok
 }
 
+// codeKey is a short code as typed: its letters and digits alone, upper case ("3y4 tnp" is 3Y4-TNP).
+func codeKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		if (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// apiAppCode: a logged-in device types the code a new device shows (添加设备 has no QR code; kumo,
+// 2026-12-02: a computer's browser cannot scan one) and gets its request's id, for /_ir/app?id=….
+// A code that names none is a failure, counted as a wrong passkey is (limiter.go): ~7·10⁸ codes,
+// each 10 minutes, 20 tries a client.
+func (w *Web) apiAppCode(rw http.ResponseWriter, r *http.Request, key string) {
+	sess, ok := w.identify(r, w.now())
+	if !ok {
+		writeJSON(rw, http.StatusUnauthorized, apiError{"unauthenticated"})
+		return
+	}
+	if !sess.approves() {
+		writeJSON(rw, http.StatusForbidden, apiError{"added_device"})
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if !decodeJSON(rw, r, &req) {
+		return
+	}
+	want := codeKey(req.Code)
+	w.apps.mu.Lock()
+	w.apps.pruneLocked(w.now())
+	id := ""
+	for k, l := range w.apps.m {
+		if !l.app && !l.answered && want != "" && codeKey(l.code) == want {
+			id = k
+			break
+		}
+	}
+	w.apps.mu.Unlock()
+	if id == "" {
+		w.failed(rw, key, "device code", http.StatusNotFound, "no_such_code", nil)
+		return
+	}
+	writeJSON(rw, http.StatusOK, map[string]string{"id": id})
+}
+
 // apiAppInfo: what the browser shows before the person answers.
 func (w *Web) apiAppInfo(rw http.ResponseWriter, r *http.Request) {
 	_, l, _, ok := w.appAsked(rw, r)
@@ -241,7 +363,7 @@ func (w *Web) apiAppInfo(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.apps.mu.Lock()
-	reply := map[string]any{"name": l.name, "code": l.code, "answered": l.answered}
+	reply := map[string]any{"name": l.name, "app": l.app, "platform": l.platform, "place": l.place, "code": l.code, "answered": l.answered}
 	w.apps.mu.Unlock()
 	writeJSON(rw, http.StatusOK, reply)
 }
@@ -258,8 +380,8 @@ func (w *Web) apiAppAnswer(rw http.ResponseWriter, r *http.Request, key string) 
 		writeJSON(rw, http.StatusConflict, apiError{"answered"})
 		return
 	}
-	l.answered, l.allowed, l.login, l.passkey = true, allow, sess.Login, sess.Passkey
+	l.answered, l.allowed, l.login = true, allow, sess.Login
 	w.apps.mu.Unlock()
-	w.log.Info("webapp: app login answered", "endpoint", sess.Login, "allowed", allow, "computer", l.name, "client", key)
+	w.log.Info("webapp: device login answered", "endpoint", sess.Login, "by", sess.ID, "allowed", allow, "computer", l.name, "client", key)
 	writeJSON(rw, http.StatusOK, map[string]bool{"ok": true})
 }

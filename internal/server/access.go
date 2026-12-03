@@ -42,7 +42,7 @@ type caller struct {
 }
 
 // person reports whether a person sent it, on a login of ir_web or at the host (ir, or the page
-// with no public origin), whatever its class: what is its own (its GitHub). What a trusted one
+// with no public origin), guest or not: what is its own (its GitHub). What one not a guest
 // may do in person is Server.panel.
 func (c caller) person() bool { return !c.agent && (c.Web() || c.Host()) }
 
@@ -146,6 +146,7 @@ func (s *Server) openGate() error {
 		LocalExecToken: s.matchLocalExec,
 		OnRevoke:       s.revoked,
 		OnTerminals:    s.terminalsChanged,
+		OnProfile:      s.botChanged,
 		Open:           openPath,
 		LoginNameTaken: func(name string) bool { w := s.web(); return w != nil && w.NameTaken(name) },
 		Host:           hostStore{s},
@@ -172,6 +173,7 @@ func (s *Server) newWeb(origin string) (*webapp.Web, error) {
 		Probe:        s.probing,
 		OnJoin:       s.joined,
 		OnPasskey:    func(string) { s.terminalsChanged() },
+		OnAppDevice:  s.appLoggedIn,
 		Open:         openPath,
 		Logger:       s.gateLog(),
 	})
@@ -187,7 +189,7 @@ func (s *Server) terminalsChanged() {
 // revoked forgets a revoked app's or login's web sessions and its machine. An executor's
 // connection ends now, not when it next connects.
 func (s *Server) revoked(id string) {
-	s.trustChanged(id)
+	s.guestChanged(id)
 	if w := s.web(); w != nil {
 		w.Forget(id)
 	}
@@ -272,7 +274,7 @@ func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	if !s.seenBy(c, st.Session) {
 		return nil, errNoSession
 	}
-	if !st.Bare && id != c.session && !s.isDM(id) && !s.trusted(c) && !s.entersHere(c, id) {
+	if !st.Bare && id != c.session && !s.isDM(id) && !s.nonGuest(c) && !s.entersHere(c, id) {
 		return st, &access.Denied{Reason: "it is seen beside an agent here, not used"}
 	}
 	return st, nil
@@ -321,16 +323,16 @@ func (s *Server) manages(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// checkCreate checks a new session: an agent on at its computer, made by one trusted, or by an
-// agent of a turn of one not trusted into the channel it works for (launches).
+// checkCreate checks a new session: an agent on at its computer, made by one not a guest, or by an
+// agent of a turn of a guest into the channel it works for (launches).
 func (s *Server) checkCreate(c caller, req *api.NewSession) error {
 	if err := s.checkMachine(req); err != nil {
 		return err
 	}
-	if !s.trusted(c) && s.launches(c, req) {
+	if !s.nonGuest(c) && s.launches(c, req) {
 		return nil
 	}
-	return s.needTrust(c)
+	return s.needNonGuest(c)
 }
 
 // checkMachine: a session at another machine runs no agent turned off there (its app's page),
@@ -355,7 +357,7 @@ func (s *Server) checkSend(c caller, id string) error {
 // mayWatch checks the states an event stream asks for. It has answered when false.
 func (s *Server) mayWatch(w http.ResponseWriter, c caller, keys []string) bool {
 	for _, k := range keys {
-		if (k == "pairing" || k == "public") && !s.panel(c) || k == "needs" && !s.watchesNeeds(c) {
+		if k == "public" && !s.panel(c) || k == "needs" && !s.watchesNeeds(c) {
 			return forbid(w, errors.New("only a person on ir_web or at the host sees what waits for one"))
 		}
 	}
@@ -403,12 +405,15 @@ func (s *Server) appOf(info gate.EndpointInfo) api.App {
 // loginOf is a login of ir_web as the API lists it.
 func (s *Server) loginOf(info gate.EndpointInfo) api.Login {
 	passkeys, sessions := s.web().Counts(info.ID)
-	return api.Login{
+	l := api.Login{
 		App: gate.WebApp, ID: info.ID, Name: info.Name, Avatar: info.Avatar, Passkeys: passkeys,
 		Sessions: sessions, Online: info.Online > 0, Connections: info.Online, CreatedAt: ms(info.CreatedAt), LastSeenAt: ms(info.LastSeenAt),
 		ApprovedAt: ms(info.ApprovedAt), UsedToday: s.usedToday(info.ID), Device: s.deviceOf(info.ID),
-		Class: s.classOf(info.ID), Channels: s.loginTrustOf(info.ID).channels,
+		Guest: s.guestLogin(info.ID), Guilds: s.loginAccessOf(info.ID).guilds, Channels: s.loginAccessOf(info.ID).channels,
+		RenewLocked: s.web().RenewLocked(info.ID),
 	}
+	l.Authenticator, _ = s.web().Authenticator(info.ID)
+	return l
 }
 
 // meOf is the caller as GET /v1/internal/me has it.
@@ -420,7 +425,7 @@ func (s *Server) meOf(c caller, info gate.EndpointInfo) api.Me {
 		m.Device = s.deviceOf(info.ID) // an app has none (k_glossary "电脑")
 	}
 	m.Named = id.Host() && s.gate().HostNamed()
-	m.Trusted = s.trusted(c)
+	m.Guest = !s.nonGuest(c)
 	return m
 }
 

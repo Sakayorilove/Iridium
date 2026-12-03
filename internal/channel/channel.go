@@ -361,6 +361,9 @@ type Service struct {
 	// keeps which channels have such must know before the store does, or one asking between
 	// is told there is none.
 	OnRecall func(channel string)
+	// OnPeople, if set, is told channel's people as they were and as they are, after SetPeople
+	// changed them.
+	OnPeople func(channel string, before, after []string)
 
 	// Numbered: a nick given by default is the harness's name and a number (claude2), as the
 	// tests read them; else its name and four hex digits of its session (Claude-b134).
@@ -801,6 +804,10 @@ func (s *Service) syncUser(ch, session string, b api.Block, alone, first bool) (
 	m := Message{ChannelMessage: store.ChannelMessage{Channel: ch, Kind: KindUser, Text: text, Ref: ref, At: b.Time, Name: b.From},
 		D: Data{Session: session, Block: b.At, Files: b.Files}}
 	switch {
+	case b.FromLogin != "" && b.FromTerminal != "":
+		// Another app's login: "<app>/<login>", its user id (kumo #270: bots of several apps were
+		// all "bot").
+		m.Author = b.FromTerminal + "/" + b.FromLogin
 	case b.FromLogin != "":
 		m.Author = b.FromLogin
 	case b.FromTerminal != "":

@@ -10,6 +10,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/irhelp"
+	"github.com/kumoSleeping/iridium/internal/tui"
 )
 
 // Help is ir --help (irhelp.Help).
@@ -28,12 +29,26 @@ func Main(args []string) int {
 // commands are ir's commands by name. Each gets its arguments after the name.
 var commands = map[string]func(e *env, args []string) int{
 	"api": cmdAPI, // api.go: the API as it is
+	"sh":  cmdSh,  // shcp.go: a command line at a computer (ir api's shell, short)
+	"cp":  cmdCp,  // shcp.go: a file copied (ir api's files/copy, short)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "help" && len(args) > 1 && (args[1] == "cli" || args[1] == "chat") {
+		fmt.Fprint(stdout, chatUsage)
+		return 0
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stdout, Help)
 		return 0
+	}
+	// ir cli: the chat at a terminal (chat.go), experimental for now (kumo, 2026-12-03).
+	if args[0] == "cli" {
+		if stdout == io.Writer(os.Stdout) && tui.IsTerminal(os.Stdin) && tui.IsTerminal(os.Stdout) {
+			return chatCmd(args[1:], os.Stdin, os.Stdout, stderr)
+		}
+		fmt.Fprintf(stderr, "ir cli: for a terminal\n%s", chatUsage)
+		return 2
 	}
 	if admin, ok := adminCommands[args[0]]; ok { // admin.go
 		e, err := detect()

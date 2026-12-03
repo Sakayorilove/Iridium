@@ -17,7 +17,7 @@ import { flushSync } from "react-dom";
 type Seen<G> = { g: G; h: number; w: number };
 const seenOf = new WeakMap<object, Map<string, Seen<unknown>>>();
 /** The width the rows of a conversation were last drawn at, any conversation's: one kept at
- *  another is not trusted. */
+ *  another is a guest. */
 let lastW = 0;
 
 /** How much is drawn in the first frame, in panes: what is seen, and this much over and under. */

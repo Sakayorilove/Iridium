@@ -146,7 +146,7 @@ export function SignOut() {
   }, [sure]);
   const out = () =>
     void api.logout().then(
-      () => void import("./device/forget").then((m) => m.forget()).finally(() => location.assign("/_ir/login")),
+      () => void Promise.all([import("./device/forget").then((m) => m.forget()), import("./devicekey").then((m) => m.forgetKey())]).finally(() => location.assign("/_ir/login")),
       (e) => toast(t("me.logout"), { error: true, description: errText(e) }),
     );
   return (

@@ -97,3 +97,15 @@ func TestLoadLegacy(t *testing.T) {
 		t.Fatalf("legacy only: %+v %v", c, err)
 	}
 }
+
+// A config from when pairing had a switch (kumo, 2026-12-02: always open) loads as it was.
+func TestLoadPairingGone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:7811","pairing":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil || c.Listen != "127.0.0.1:7811" {
+		t.Fatalf("loaded: %+v %v", c, err)
+	}
+}

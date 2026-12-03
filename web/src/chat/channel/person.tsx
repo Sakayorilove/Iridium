@@ -9,10 +9,10 @@ import { api } from "../../api/client";
 import type { ChannelMembers } from "../../api/types.gen";
 import { t } from "../../i18n";
 import { openChat } from "../../route";
-import { isComputer, selfQ, useApps, useTrusted } from "../../data";
+import { isComputer, selfQ, useApps, useManages } from "../../data";
 import { useQueryClient } from "@tanstack/react-query";
 import { errText, toast } from "../../toast";
-import { Avatar, cn, isHost, usePointAnchor, MenuPortal } from "../../ui";
+import { Avatar, cn, isHost, usePointAnchor, useRoomSide, MenuPortal } from "../../ui";
 import { ITEM, POPUP } from "./invite";
 import { mayDM, userOf, type AgentRow } from "./lib";
 import { SelfEdit } from "./edit";
@@ -30,9 +30,9 @@ export function PersonCard({ user, name, avatar, app, call, dm: other = true }: 
   const [busy, setBusy] = useState(false);
   // 编辑资料 of one's own: the card turns into it in place (kumo, 2026-11-16: no settings page).
   const [edit, setEdit] = useState(false);
-  // 私聊 is opened by a trusted person (docs/api.md "身份": a basic login starts none).
-  const trusted = useTrusted();
-  const dm = mayDM(user, useApps().data?.logins ?? []) && other && trusted;
+  // 私聊 is opened by a non-guest (docs/api.md "身份": a guest starts none).
+  const full = useManages();
+  const dm = mayDM(user, useApps().data?.logins ?? []) && other && full;
   const card = useCard(user);
   const qc = useQueryClient();
   const talk = () => {
@@ -53,8 +53,8 @@ export function PersonCard({ user, name, avatar, app, call, dm: other = true }: 
 /** What may be done to a person from a menu (their face's, the members' list): 提及, 私聊, as
  *  their card has them. One implementation for every menu that has them. */
 export function usePersonActs(user: string, name: string, call?: (name: string) => void, other = true) {
-  const trusted = useTrusted();
-  const dm = mayDM(user, useApps().data?.logins ?? []) && other && trusted;
+  const full = useManages();
+  const dm = mayDM(user, useApps().data?.logins ?? []) && other && full;
   // After a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
   const talk = () => void api.dm(user).then((r) => openChat(r.channel), (e) => toast(t("err.action"), { error: true, description: errText(e) }));
@@ -83,13 +83,14 @@ export function PersonItems({ user, name, call, dm = true }: { user: string; nam
  *  face has one, a person's had none): 提及, 私聊, as their card has them. */
 export function PersonMenu({ user, name, call, dm: other = true, at, close }: { user: string; name: string; call?: (name: string) => void; dm?: boolean; at: { x: number; y: number } | null; close: () => void }) {
   const anchor = usePointAnchor(at);
+  const room = useRoomSide(at);
   const items = usePersonActs(user, name, call, other);
   if (!items.length) return null;
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
       <MenuPortal>
-        <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
-          <Menu.Popup finalFocus={false} className={cn(POPUP, "min-w-52 p-1.5")}>
+        <Menu.Positioner anchor={anchor} side={room.side} align="start" sideOffset={room.sideOffset} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift" }} className="z-50">
+          <Menu.Popup finalFocus={false} className={cn(POPUP, "no-bar max-h-(--available-height) min-w-52 overflow-y-auto p-1.5")}>
             <div className="g-stagger flex flex-col">
               <PersonItems user={user} name={name} call={call} dm={other} />
             </div>

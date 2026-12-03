@@ -128,7 +128,6 @@ function irApiOf(verb: string | undefined, method: string | undefined, args: str
       case "me":
         return "ir-profile";
       case "pair":
-      case "pairing":
       case "invites":
         return "ir-access";
       case "secrets":

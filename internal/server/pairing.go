@@ -17,15 +17,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
 	"github.com/kumoSleeping/iridium/internal/satori"
 )
 
 // Pairing (draft 二「接入」, decisions 6-11): the one way an app comes in, an executor (ir join)
-// or any other (ir pair). POST /v1/internal/pair, past the gate without a login, only while the window is
-// on (a switch in 应用管理, kept in the config till turned off): a code to show and a request to ask after. A
+// or any other (ir pair). POST /v1/internal/pair, past the gate without a login, always taken (kumo,
+// 2026-12-02: no switch; the limits below and a person's allowing keep it): a code to show and a request to ask after. A
 // person sees an app_join need with the same code, or app_update when an app has the name already
 // (no other name is made up: the person updates that one, renames this one, or denies). Allowed,
 // the TOKEN waits for the asker's GET /v1/internal/pair/{request}, once.
@@ -40,7 +39,6 @@ const (
 type pairs struct {
 	mu   sync.Mutex
 	reqs map[string]*pairReq // by request
-	open bool                // requests are taken (config.Pairing)
 }
 
 type pairReq struct {
@@ -83,9 +81,6 @@ func (s *Server) pairRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { joinscript.Serve(w, r, requestOrigin(r)) })
 	}
 	mux.HandleFunc("GET "+joinscript.BinaryPrefix+"{file}", s.binaries().Serve)
-	// The switch: whoever may approve (the host's ir, a login of ir_web that may).
-	mux.HandleFunc("GET /v1/internal/pairing", s.approver(func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.pairWindow()) }))
-	mux.HandleFunc("PUT /v1/internal/pairing", s.approver(s.setPairing))
 }
 
 // requestOrigin is the address a request came to, as the page there shows it: https when it came
@@ -98,42 +93,6 @@ func requestOrigin(r *http.Request) string {
 	return scheme + "://" + strings.ToLower(r.Host)
 }
 
-// pairWindow is how the switch stands now.
-func (s *Server) pairWindow() api.PairWindow {
-	ps := s.pairs
-	ps.mu.Lock()
-	defer ps.mu.Unlock()
-	return api.PairWindow{Open: ps.open}
-}
-
-func (s *Server) publishPairing() { s.hub.Set("pairing", s.pairWindow()) }
-
-// SetPairing turns taking pairing requests on or off, kept in the config.
-func (s *Server) SetPairing(open bool) (api.PairWindow, error) {
-	if err := s.SaveConfig(func(c *config.Config) { c.Pairing = open }); err != nil {
-		return s.pairWindow(), err
-	}
-	s.pairs.mu.Lock()
-	s.pairs.open = open
-	s.pairs.mu.Unlock()
-	s.publishPairing()
-	return s.pairWindow(), nil
-}
-
-func (s *Server) setPairing(w http.ResponseWriter, r *http.Request) {
-	var req api.PairWindow
-	if !readJSON(w, r, &req) {
-		return
-	}
-	st, err := s.SetPairing(req.Open)
-	if err != nil {
-		s.error(w, err)
-		return
-	}
-	s.logf("server: %s turned pairing %s", callerOf(r).Name, map[bool]string{true: "on", false: "off"}[st.Open])
-	reply(w, http.StatusOK, st)
-}
-
 // pairAsk takes an app's request to pair: a code to show, and the request to ask after.
 func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 	var m api.PairRequest
@@ -142,12 +101,6 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	// The window keeps strangers from asking; the host's own socket (ir pair here) asks with it
-	// shut. Either way a person allows it.
-	if !s.pairWindow().Open && !callerOf(r).socket {
-		refuse(w, http.StatusForbidden, "pair_closed", "pairing is off: turn it on in 应用管理 on the host")
-		return
-	}
 	if m.Login != nil && !validLogin(m.Login.ID) {
 		refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
 		return
@@ -265,15 +218,15 @@ func (s *Server) checkPairAnswer(w http.ResponseWriter, nd api.Need, a api.NeedA
 	return true
 }
 
-// newAppTrusted: an app a trusted person allows to pair is trusted (kumo, 2026-11-30: as one was
-// given all by default before; the pairing card says nothing of it yet). A computer never is.
-const newAppTrusted = true
+// newAppGuest: whether an app one allows to pair starts in 访客模式: not (kumo, 2026-11-30: as one
+// was given all by default before; the pairing card says nothing of it yet).
+const newAppGuest = false
 
 // pairAllowed makes what an allowed pairing need nd gives: a new app by its name (or the one
 // the answer gave), or for app_update the app there with a new TOKEN, its old one void, its
-// usage and trust as they were. pairer: the login of ir_web that allowed it ("" the host's ir), a
-// computer's owner from now. A new app is trusted as newAppTrusted says; a computer is not (its
-// TOKEN is its executor's alone, computerOnly).
+// usage and 访客模式 as they were. pairer: the login of ir_web that allowed it ("" the host's ir), a
+// computer's owner from now. A new app is a guest as newAppGuest says; a computer is left as
+// the store makes it (its TOKEN is its executor's alone, computerOnly).
 func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api.Token, error) {
 	computer := nd.Pair != nil && nd.Pair.OS != ""
 	if nd.Kind == api.NeedAppUpdate && a.Name == "" {
@@ -308,11 +261,11 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 			return nil, err
 		}
 	}
-	if newAppTrusted && !computer {
-		if _, err := s.st.SetAppTrusted(info.ID, true); err != nil {
+	if !newAppGuest && !computer {
+		if _, err := s.st.SetAppGuest(info.ID, false); err != nil {
 			return nil, err
 		}
-		s.trustChanged(info.ID)
+		s.guestChanged(info.ID)
 	}
 	if off := cleanAgents(a.AgentsOff); len(off) > 0 {
 		if _, err := s.st.SetAgentsOff(info.ID, off); err != nil {

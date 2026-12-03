@@ -157,7 +157,8 @@ func TestSatori(t *testing.T) {
 		t.Errorf("no API: %d %+v", code, e)
 	}
 
-	created := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: l.work, Members: &api.ChannelSetup{People: []string{"*"}, On: onFrom("*")}})
+	// The app one of its people: an app hears the channels it is in (kumo, 2026-12-02).
+	created := l.create(200, "socket", api.NewSession{Agent: "claude", Cwd: l.work, Members: &api.ChannelSetup{People: []string{"ir_web/*", "local/*", app.App.ID + "/*"}, On: onFrom("*")}})
 	id := created
 	if code, e := l.satoriCall(app, "alice", "channel.get", map[string]string{"channel_id": "nope"}, nil); code != 422 || e.Code != "no_such_session" {
 		t.Errorf("no session: %d %+v", code, e)
@@ -221,7 +222,7 @@ func TestSatori(t *testing.T) {
 	}
 	var page satori.BidiList[satori.Message]
 	l.satoriCall(app, "alice", "message.list", map[string]string{"channel_id": id}, &page)
-	if n := len(page.Data); n < 2 || page.Data[n-1].ID != reply.Message.ID || page.Data[n-2].User == nil || page.Data[n-2].User.ID != "alice" || !strings.Contains(page.Data[n-2].User.Name, "alice") {
+	if n := len(page.Data); n < 2 || page.Data[n-1].ID != reply.Message.ID || page.Data[n-2].User == nil || page.Data[n-2].User.ID != "alice" || page.Data[n-2].User.Name != "bridge" {
 		t.Errorf("message.list: %+v", page.Data)
 	}
 

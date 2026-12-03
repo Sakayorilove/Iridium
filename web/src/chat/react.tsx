@@ -9,7 +9,7 @@ import { Popover } from "@base-ui/react/popover";
 import { SmilePlus, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { sat } from "../api/client";
-import { LOCAL_ME, useApps, useMe } from "../data";
+import { LOCAL_ME, loginUser, useApps, useMe } from "../data";
 import { t } from "../i18n";
 import { useList } from "../store";
 import { errText, toast } from "../toast";
@@ -199,7 +199,7 @@ function ReactorFace({ u }: { u: Reactor }) {
       </span>
     );
   }
-  const login = d?.logins.find((l) => l.id === u.id);
+  const login = d?.logins.find((l) => loginUser(l) === u.id);
   return <Avatar src={login?.avatar} name={u.name || u.id} size={20} host={u.id === "local"} />;
 }
 

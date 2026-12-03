@@ -30,8 +30,6 @@ type Config struct {
 	StopGrace Duration `json:"stopGrace"`
 	// Modes are the approval mode a new session of each agent starts in; none: the agent's own.
 	Modes map[string]string `json:"modes,omitempty"`
-	// Pairing takes apps' requests to pair (a person still allows each); off by default.
-	Pairing bool `json:"pairing,omitempty"`
 	// QuotaHidden are the quota bars the page does not show, each "<agent>:<account>:<group>:<model>".
 	QuotaHidden []string `json:"quotaHidden,omitempty"`
 	// Lang is the user's language, as the web settings last set it: "zh", "en"; "" not yet known.
@@ -88,10 +86,11 @@ type Update struct {
 // push (kumo, 2026-11-26: Web Push is gone);
 // pairClosed (0.2: pairing opens for a while, docs/next/decisions.md) and chatDir (0.2: the
 // plugins' chat layer is gone); enterInTurn (2026-11-19: words sent while a turn runs always
-// join it); crashResume and quotaResume (2026-11-24: nothing is continued by itself). One is
+// join it); crashResume and quotaResume (2026-11-24: nothing is continued by itself); pairing
+// (kumo, 2026-12-02: pairing is always open, no switch). One is
 // dropped before decoding only once Config has no field by its name, so it is listed ahead of its
 // removal; any other unknown field is still an error.
-var legacy = []string{"pairClosed", "chatDir", "update.manual", "update.every", "push", "enterInTurn", "crashResume", "quotaResume"}
+var legacy = []string{"pairClosed", "chatDir", "update.manual", "update.every", "push", "enterInTurn", "crashResume", "quotaResume", "pairing"}
 
 // Source is where to look for new versions, "" for nowhere.
 func (u Update) Source(fallback string) string {

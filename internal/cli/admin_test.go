@@ -130,9 +130,6 @@ func agentRun(e adminEnv, args ...string) chan [3]string {
 // person: its TOKEN.
 func pairApp(t *testing.T, person adminEnv, name string) string {
 	t.Helper()
-	if code, _, errs := apiAs(person, "PUT", "internal/pairing", "open:=true"); code != 0 {
-		t.Fatalf("pairing open: %d %s", code, errs)
-	}
 	var p api.Pairing
 	if _, err := person.call("POST", "/v1/internal/pair", api.PairRequest{Name: name}, &p); err != nil {
 		t.Fatal(err)

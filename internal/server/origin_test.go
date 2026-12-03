@@ -112,10 +112,10 @@ func asWeb(l *live, login, method, path string, body, out any) int {
 	return resp.StatusCode
 }
 
-// Whose turn it is outlives a restart while the turn goes on (origin.go): a basic login's own open
-// question is still its own after one restart and after two, and it answers it then; a trusted
-// one's turn in a channel shared with the basic login still acts as trusted; once a turn is over
-// nothing of it is kept, and a turn with none kept in such a channel counts as a basic login's.
+// Whose turn it is outlives a restart while the turn goes on (origin.go): a guest's own open
+// question is still its own after one restart and after two, and it answers it then; a non-guest
+// one's turn in a channel shared with the guest still acts as not a guest; once a turn is over
+// nothing of it is kept, and a turn with none kept in such a channel counts as a guest's.
 func TestOriginAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	r := newRestartRig(t)
@@ -137,7 +137,9 @@ func TestOriginAcrossRestarts(t *testing.T) {
 	}
 	l.s.joined(webapp.Joined{Endpoint: info})
 	guest := info.ID
-	l.want(200, "socket", "PUT", "/v1/internal/apps/ir_web/logins/"+guest+"/class", api.SetClass{Class: api.ClassBasic, Channels: []string{a}}, nil)
+	if _, err := l.s.setGuest(guest, true, nil, []string{a}, true); err != nil {
+		t.Fatal(err)
+	}
 	nick := "@" + l.s.ch.Nick(agent)
 	asked := func(l *live) api.Ask {
 		t.Helper()
@@ -212,7 +214,7 @@ func TestOriginAcrossRestarts(t *testing.T) {
 		}
 	}
 
-	// A trusted one's turn (waiting on its question) across a restart: still trusted.
+	// One not a guest's turn (waiting on its question) across a restart: still not a guest.
 	if code := asWeb(l, kumo, "POST", "/v1/message.create", map[string]any{"channel_id": a, "content": nick + " please QUESTION"}, nil); code != 200 {
 		t.Fatalf("said: %d", code)
 	}
@@ -220,27 +222,27 @@ func TestOriginAcrossRestarts(t *testing.T) {
 	stop()
 	l, stop = r.up()
 	back(l)
-	if o, ok := l.s.originOf(agent); !ok || o.Login != kumo || !l.s.trustedID(o) {
-		t.Fatalf("the trusted one's turn after a restart: %+v %v", o, ok)
+	if o, ok := l.s.originOf(agent); !ok || o.Login != kumo || !l.s.nonGuestID(o) {
+		t.Fatalf("the non-guest's turn after a restart: %+v %v", o, ok)
 	}
 	if code := l.do("agent-in:"+agent, "GET", "/v1/internal/settings", nil, nil); code != 200 {
 		t.Fatalf("its agent's ir after a restart: %d", code)
 	}
 	if hers(l) {
-		t.Fatal("the trusted one's question hers")
+		t.Fatal("the non-guest's question hers")
 	}
 	for _, b := range []string{"#0.1", "#1.0", "#submit"} {
 		if code := asWeb(l, kumo, "POST", "/v1/internal/button", map[string]any{"id": "ask:" + agent + ":" + p.RequestID + b}, nil); code != 200 {
-			t.Fatalf("the trusted one answers it (%s): %d", b, code)
+			t.Fatalf("the non-guest answers it (%s): %d", b, code)
 		}
 	}
 	idle(l)
 
-	// Over, then a restart: nothing kept, the channel has a basic login: a basic one's.
+	// Over, then a restart: nothing kept, the channel has a guest: a guest's.
 	stop()
 	l, stop = r.up()
 	defer stop()
-	if o, ok := l.s.originOf(agent); !ok || o.Login != unknownOrigin || l.s.trustedID(o) {
+	if o, ok := l.s.originOf(agent); !ok || o.Login != unknownOrigin || l.s.nonGuestID(o) {
 		t.Fatalf("a turn with none kept: %+v %v", o, ok)
 	}
 	if code := l.do("agent-in:"+agent, "GET", "/v1/internal/settings", nil, nil); code != 403 {
@@ -267,13 +269,13 @@ func (o *origins) forget() {
 	o.mu.Unlock()
 }
 
-// The case kumo raised (2026-11-30): in a channel a basic login enters, the basic one sets a
-// background task going; a trusted one then speaks to the agent (its own turn trusted); the turn
-// the agent begins itself as the task ends is a basic login's with no channels, not the trusted
-// one's who spoke last: no settings, no new session, a credential only as a trusted one allows.
+// The case kumo raised (2026-11-30): in a channel a guest enters, the guest sets a
+// background task going; one not a guest then speaks to the agent (its own turn not a guest); the turn
+// the agent begins itself as the task ends is a guest's with no channels, not the non-guest
+// one's who spoke last: no settings, no new session, a credential only as one not a guest allows.
 func TestSelfBegunTurnNotTheLastSpeakers(t *testing.T) {
 	t.Parallel()
-	w := newTrustWorld(t)
+	w := newAccessWorld(t)
 	l, s := w.l, w.l.s
 	agent, nick := w.helperA, "@"+s.ch.Nick(w.helperA)
 	l.want(200, "socket", "PUT", "/v1/internal/secrets/TOKEN", api.SetSecret{Value: "v-123"}, nil)
@@ -323,21 +325,21 @@ func TestSelfBegunTurnNotTheLastSpeakers(t *testing.T) {
 		}
 	}
 
-	// The trusted one's own turn: trusted.
+	// The not a guest one's own turn: not a guest.
 	say('T', "look ASK")
 	a := asked()
 	if o, ok := s.originOf(agent); !ok || o.Login != w.kumo {
-		t.Fatalf("the trusted one's turn: %+v %v", o, ok)
+		t.Fatalf("the non-guest's turn: %+v %v", o, ok)
 	}
 	if code := l.do(in, "GET", "/v1/internal/settings", nil, nil); code != 200 {
-		t.Fatalf("its agent's ir in the trusted one's turn: %d", code)
+		t.Fatalf("its agent's ir in the non-guest's turn: %d", code)
 	}
 	allow(a)
 
 	// The task ends: a turn of its own, waiting on its ask.
 	l.want(200, "socket", "POST", "/v1/internal/sessions/"+agent+"/tasks/"+task+"/stop", nil, nil)
 	asked()
-	if o, ok := s.originOf(agent); !ok || o.Login != unknownOrigin || s.trustedID(o) {
+	if o, ok := s.originOf(agent); !ok || o.Login != unknownOrigin || s.nonGuestID(o) {
 		t.Fatalf("the turn it began itself: %+v %v", o, ok)
 	}
 	if code := l.do(in, "GET", "/v1/internal/settings", nil, nil); code != 403 {
@@ -361,14 +363,14 @@ func TestSelfBegunTurnNotTheLastSpeakers(t *testing.T) {
 	}
 }
 
-// An input joining a turn: never the more trusted. A trusted one's joining a basic one's turn
-// leaves it the basic one's; a basic one's joining a trusted one's makes it the basic one's for
-// the rest of it; two not trusted, neither's channels. Given before the turn began, as joining
-// it. Begun with none, in a basic login's channel, no one's (whoever spoke last); elsewhere, as
+// An input joining a turn: never toward the non-guest. One not a guest's joining a guest's turn
+// leaves it the guest's; a guest's joining a non-guest's makes it the guest's for
+// the rest of it; two guests, neither's channels. Given before the turn began, as joining
+// it. Begun with none, in a guest's channel, no one's (whoever spoke last); elsewhere, as
 // before, the last one's. Its end ends it all.
 func TestJoinedInputNeverRaisesATurn(t *testing.T) {
 	t.Parallel()
-	w := newTrustWorld(t)
+	w := newAccessWorld(t)
 	l, s := w.l, w.l.s
 	guest := gate.Identity{App: gate.WebApp, Login: w.guest, Name: "guest"}
 	kumo := gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}
@@ -403,45 +405,45 @@ func TestJoinedInputNeverRaisesATurn(t *testing.T) {
 	start(a, give(a, guest))
 	is(a, "the guest's turn", w.guest, 403)
 	give(a, kumo)
-	is(a, "the guest's turn, the trusted one's words joining it", w.guest, 403)
+	is(a, "the guest's turn, the non-guest's words joining it", w.guest, 403)
 	end(a)
 	if s.st.Kept(originKey(a)) != "" {
 		t.Fatal("kept after its end")
 	}
 
 	start(a, give(a, kumo))
-	is(a, "the trusted one's turn", w.kumo, 200)
+	is(a, "the non-guest's turn", w.kumo, 200)
 	give(a, guest)
-	is(a, "the trusted one's turn, the guest's words joining it", w.guest, 403)
+	is(a, "the non-guest's turn, the guest's words joining it", w.guest, 403)
 	give(a, kumo)
-	is(a, "…and the trusted one's again", w.guest, 403)
+	is(a, "…and the non-guest's again", w.guest, 403)
 	end(a)
 
 	first := give(a, kumo)
 	give(a, guest)
 	start(a, first)
-	is(a, "the trusted one's turn, the guest's given before it began", w.guest, 403)
+	is(a, "the non-guest's turn, the guest's given before it began", w.guest, 403)
 	end(a)
 
 	start(a, give(a, guest))
 	give(a, bot)
-	is(a, "the guest's turn, an app not trusted joining it", unknownOrigin, 403)
+	is(a, "the guest's turn, an app in 访客模式 joining it", unknownOrigin, 403)
 	end(a)
 
 	give(a, kumo)
 	start(a, "")
-	is(a, "a turn it began itself, the trusted one's words given as it began", unknownOrigin, 403)
+	is(a, "a turn it began itself, the non-guest's words given as it began", unknownOrigin, 403)
 	end(a)
 	s.noteInput(a, "", kumo)
 	start(a, "")
-	is(a, "a turn it began itself after the trusted one spoke", unknownOrigin, 403)
+	is(a, "a turn it began itself after the non-guest spoke", unknownOrigin, 403)
 	end(a)
-	is(a, "no turn after the trusted one spoke", unknownOrigin, 403)
+	is(a, "no turn after the non-guest spoke", unknownOrigin, 403)
 
-	// Elsewhere (C: none basic): as before, the last one's.
+	// Elsewhere (C: none guest): as before, the last one's.
 	c := w.helperC
 	start(c, give(c, kumo))
-	is(c, "the trusted one's turn in C", w.kumo, 200)
+	is(c, "the non-guest's turn in C", w.kumo, 200)
 	end(c)
 	start(c, "")
 	is(c, "a turn it began itself in C", w.kumo, 200)

@@ -107,7 +107,7 @@ func (s *Server) facesNow() map[string]string {
 // facesFor is the state "faces" as caller c sees it: the faces of the channels it sees, as
 // avatarGet serves them.
 func (s *Server) facesFor(c caller, v []byte) []byte {
-	if s.trusted(c) && !s.dms.any() {
+	if s.nonGuest(c) && !s.dms.any() {
 		return v
 	}
 	var m map[string]string

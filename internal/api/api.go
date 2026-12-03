@@ -122,8 +122,8 @@ type Session struct {
 	// Bare: a channel that is no session's (docs/channels.md): no agent of its own, no record;
 	// what is said in it is its messages. Listed as a session is, in its folder.
 	Bare bool `json:"bare,omitempty"`
-	// DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a basic login may be
-	// given (PUT …/class takes these alone): a channel of its own, not two people's.
+	// DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a guest may be
+	// given (PUT …/guest takes these alone): a channel of its own, not two people's.
 	DM        bool `json:"dm,omitempty"`
 	Grantable bool `json:"grantable,omitempty"`
 	// Agents: of a session whose channel has several agents (docs/channels.md), all of them in
@@ -567,7 +567,7 @@ type Answer struct {
 
 // Error is every failed request's body: Message for a person; Code, what went wrong, for a
 // program (decision 8: 401 only for a TOKEN that is not valid; any other refusal 403 with its
-// code, such as pair_closed, login_pending, no_permission; decision 28: 422 for what is not
+// code, such as too_many_pending, login_pending, no_permission; decision 28: 422 for what is not
 // there, such as no_such_need). NameError: bad_name's, which rule the name broke.
 type Error struct {
 	Code      string `json:"code,omitempty"`

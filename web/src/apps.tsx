@@ -10,7 +10,6 @@ import {
   EyeOff,
   FolderOpen,
   Laptop,
-  Link2,
   LoaderCircle,
   Monitor,
   MonitorSmartphone,
@@ -27,15 +26,14 @@ import type {
   Login,
   MachineGrant,
   Passkey,
-  SetOwner,
-  PasskeyLink } from "./api/types.gen";
+  SetOwner } from "./api/types.gen";
 import { CardFrame, CardHead, MainKey, SecondKey } from "./card";
 import { t, useLang } from "./i18n";
 import { Code } from "./chat/hl";
 import { Segmented } from "./me";
 import { Crop } from "./profile";
+import { ItemRow } from "./itemrow";
 import { SecretHere } from "./secret";
-import { showSecret } from "./secrets";
 import { Group, Item } from "./rows";
 import { errText, toast, toasts } from "./toast";
 import { agentName, AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, Logo, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal, MENU_ROW } from "./ui";
@@ -508,7 +506,7 @@ export async function revoke(qc: QueryClient, id: string, name: string) {
 }
 
 /** The marks of the devices a browser of 网页 is on (api.Device); "none" shows none. */
-const DEVICE_MARKS: Record<Device, LucideIcon> = {
+export const DEVICE_MARKS: Record<Device, LucideIcon> = {
   computer: Monitor,
   laptop: Laptop,
   phone: Smartphone,
@@ -544,9 +542,11 @@ export function usePasskeys(login: Login) {
     void qc.invalidateQueries({ queryKey: ["passkeys", login.id] });
     void qc.invalidateQueries({ queryKey: ["apps"] });
   };
+  // Bound on this device (passkeybind.ts): the login's own page alone.
   const add = async () => {
     try {
-      showSecret({ invite: await api.addPasskey(login.id), passkey: true, at });
+      await (await import("./passkeybind")).bindPasskeyHere(login.id);
+      toast(t("passkey.bound"));
       changed();
     } catch (e) {
       toast(t("passkey.add"), { error: true, description: errText(e) });
@@ -566,10 +566,7 @@ export function PasskeyList({ login }: { login: Login }) {
       {q.isError && <p className="m-0 text-sm text-ink-3">{errText(q.error)}</p>}
       <section className="flex flex-col">
         {keys.map((k) => (
-          <PasskeyRow key={k.id} login={login.id} k={k} last={keys.length === 1} changed={changed} />
-        ))}
-        {q.data?.links.map((l) => (
-          <PasskeyLinkRow key={l.id} login={login.id} l={l} changed={changed} />
+          <PasskeyRow key={k.id} login={login.id} k={k} changed={changed} />
         ))}
       </section>
     </>
@@ -599,12 +596,10 @@ export function PasskeysPage({ login, onBack }: { login: Login; onBack: () => vo
 function PasskeyRow({
   login,
   k,
-  last,
   changed,
 }: {
   login: string;
   k: Passkey;
-  last: boolean;
   changed: () => void;
 }) {
   const Mark = DEVICE_MARKS[k.device] ?? Monitor;
@@ -645,118 +640,49 @@ function PasskeyRow({
       {chosen === d && <Check size={15} className="shrink-0" />}
     </Menu.Item>
   );
+  // As the other rows of a login's detail (itemrow.tsx): its face the device's mark on a disc,
+  // pressed a menu to set it.
+  const face = (
+    <Menu.Root>
+      <Tip label={`${t("passkey.device")}  ${k.auto ? t("passkey.auto") : t(`device.${k.device}`)}`}>
+        <Menu.Trigger
+          aria-label={t("passkey.device")}
+          className="g-press g-disc grid size-9 shrink-0 place-items-center rounded-full text-ink-2 outline-none hover:g-picked focus-visible:ring-2 focus-visible:ring-edge data-popup-open:g-picked data-popup-open:text-ink"
+        >
+          <Mark size={18} />
+        </Menu.Trigger>
+      </Tip>
+      <MenuPortal>
+        <Menu.Positioner side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-50">
+          <Menu.Popup finalFocus={false} className="g-unfold glass thick float max-w-[calc(100vw-16px)] min-w-48 rounded-lg p-1.5 text-ink outline-none">
+            <div className="flex flex-col">
+              {item("", MonitorSmartphone, t("passkey.auto"), t("passkey.autoHint"))}
+              <div className="mx-2 my-1 border-t border-edge" />
+              {DEVICE_CHOICES.map((d) => item(d, DEVICE_MARKS[d], t(`device.${d}`)))}
+            </div>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </MenuPortal>
+    </Menu.Root>
+  );
   return (
-    <div className="flex min-h-14 items-center gap-3 rounded-lg px-2">
-      <Menu.Root>
-        <Tip
-          label={`${t("passkey.device")} · ${k.auto ? t("passkey.auto") : t(`device.${k.device}`)}`}
-        >
-          <Menu.Trigger
-            aria-label={t("passkey.device")}
-            className="g-press grid size-8 shrink-0 place-items-center rounded-lg bg-fill text-ink-2 outline-none hover:g-picked focus-visible:ring-2 focus-visible:ring-edge data-popup-open:g-picked data-popup-open:text-ink"
-          >
-            <Mark size={16} />
-          </Menu.Trigger>
-        </Tip>
-        <MenuPortal>
-          <Menu.Positioner
-            side="bottom"
-            align="start"
-            sideOffset={4}
-            collisionPadding={8}
-            className="z-50"
-          >
-            <Menu.Popup
-              finalFocus={false}
-              className="g-unfold glass thick float max-w-[calc(100vw-16px)] min-w-48 rounded-lg p-1.5 text-ink outline-none"
-            >
-              <div className="flex flex-col">
-                {item(
-                  "",
-                  MonitorSmartphone,
-                  t("passkey.auto"),
-                  t("passkey.autoHint"),
-                )}
-                <div className="mx-2 my-1 border-t border-edge" />
-                {DEVICE_CHOICES.map((d) =>
-                  item(d, DEVICE_MARKS[d], t(`device.${d}`)),
-                )}
-              </div>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </MenuPortal>
-      </Menu.Root>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="truncate text-base">{k.name}</span>
-          {k.current && (
-            <span className="shrink-0 text-xs text-ink-3">
-              {t("term.this")}
-            </span>
-          )}
-          {k.auto && (
-            <span className="shrink-0 rounded-sm bg-fill px-1 text-[11px] leading-4 text-ink-2">
-              {t("passkey.auto")}
-            </span>
-          )}
-        </span>
-        <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-ink-3 tabular-nums">
-          <span className="truncate">
-            {t("passkey.made", { date: day(k.createdAt) })} ·{" "}
-            {t("passkey.used", { ago: ago(k.lastUsedAt) })}
-          </span>
-        </span>
-      </span>
-      {!last && (
-        <SureKey
-          label={t("passkey.remove")}
-          sure={t("term.revokeSure")}
-          run={() => void remove()}
-          className="size-7"
-        >
+    <ItemRow
+      id={`passkey:${k.id}`}
+      face={face}
+      name={
+        <>
+          <span className="truncate">{k.name}</span>
+          {k.current && <span className="shrink-0 text-xs text-ink-3">{t("term.this")}</span>}
+          {k.auto && <span className="shrink-0 rounded-sm bg-fill px-1 text-[11px] leading-4 text-ink-2">{t("passkey.auto")}</span>}
+        </>
+      }
+      line={`${t("passkey.made", { date: day(k.createdAt) })}  ${t("passkey.used", { ago: ago(k.lastUsedAt) })}`}
+      end={
+        <SureKey label={t("passkey.remove")} sure={t("term.revokeSure")} run={() => void remove()} className="size-7">
           <Trash2 size={14} />
         </SureKey>
-      )}
-    </div>
-  );
-}
-
-/** A link to add a passkey not used yet: 等待新设备, till when, its ✕ takes it back. */
-function PasskeyLinkRow({
-  login,
-  l,
-  changed,
-}: {
-  login: string;
-  l: PasskeyLink;
-  changed: () => void;
-}) {
-  const drop = async () => {
-    try {
-      await api.dropPasskeyLink(login, l.id);
-      changed();
-    } catch (e) {
-      toast(t("err.revoke"), { error: true, description: errText(e) });
-    }
-  };
-  return (
-    <div className="flex min-h-12 items-center gap-3 px-2">
-      <Link2 size={15} className="mx-2 shrink-0 text-ink-3" />
-      <span className="min-w-0 flex-1 truncate text-base text-ink-2">
-        {t("passkey.waiting")}
-      </span>
-      <span className="text-xs text-ink-3 tabular-nums">
-        {t("term.until", { time: clock(l.expiresAt) })}
-      </span>
-      <SureKey
-        label={t("term.revoke")}
-        sure={t("term.revokeSure")}
-        run={() => void drop()}
-        className="size-7"
-      >
-        <Trash2 size={14} />
-      </SureKey>
-    </div>
+      }
+    />
   );
 }
 

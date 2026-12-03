@@ -24,11 +24,13 @@ type At struct {
 	Cwd     string // its working directory there
 }
 
-// remoteCommands are what ir does for an agent at another machine: sessions and groups. Not the
-// files and command lines of the Iridium's own machine (cp, files, sh, run), its secrets
-// or its admin: a person on a panel, or ir on that machine, does those.
+// remoteCommands are what ir does for an agent at another machine: ir api, and its sh and cp
+// (kumo, 2026-12-03: the same routes, short). Not run (secrets) nor the admin: a person on a
+// panel, or ir on that machine, does those.
 var remoteCommands = map[string]bool{
 	"api": true,
+	"sh":  true,
+	"cp":  true,
 }
 
 // RunAt runs ir with args for a session at another machine, through hc (the daemon's own API,

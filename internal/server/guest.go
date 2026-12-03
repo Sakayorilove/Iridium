@@ -20,34 +20,34 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// What one not trusted may do (docs/api.md "身份"; kumo, 2026-11-30): a basic login of ir_web,
-// an agent in a turn one started, an app not trusted. It sees only its channels (perms.go
+// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of ir_web,
+// an agent in a turn one started, an app in 访客模式. It sees only its channels (perms.go
 // seenBy) and the people who share one with it; there it speaks, names and wakes the agents
 // already in it, and answers the questions of turns it started itself. It makes no
 // channel or session (but an agent in its turn starts one into the channel it works for), adds
 // or removes no agent or bot, changes no people, settings or channel, invites nobody, starts no
-// two people's channel, runs no script or command line, browses no files, uses no computer and
-// answers no tool approval or manual ask. Its turns use a credential only as a trusted person
+// two people's channel, runs no script or command line, browses no files, uses no computer but
+// its own (owncomputer.go) and answers no tool approval or manual ask. Its turns use a credential only as one not a guest
 // allows it each time.
 
-// basicAnswers: an ask of kind one not trusted may answer (of a turn it started): a question.
+// guestAnswers: an ask of kind a guest may answer (of a turn it started): a question.
 // Not a tool approval, a manual ask or a plan (kumo, 2026-11-30: approving a plan lets the agent
-// begin to act, as a tool approval does): those a trusted person answers, told where it was called.
-func basicAnswers(kind string) bool { return kind == "question" }
+// begin to act, as a tool approval does): those one not a guest answers, told where it was called.
+func guestAnswers(kind string) bool { return kind == "question" }
 
-// unattendedModes are the approval modes that ask nobody: an agent in one does what a basic
-// login asks of it with no one asked (ClassState.Warn).
+// unattendedModes are the approval modes that ask nobody: an agent in one does what a guest
+// login asks of it with no one asked (GuestState.Warn).
 var unattendedModes = []string{"auto", "dontAsk", "bypassPermissions", "danger-full-access"}
 
 // unknownOrigin is the login a turn is taken to be for when it is no one's (its agent began it,
-// origin.go selfBegun) in a channel a basic login enters, or joined by two not trusted: a basic
+// origin.go selfBegun) in a channel a guest enters, or joined by two guests: a guest
 // one with no channels.
 const unknownOrigin = "\x00unknown"
 
-// errBasic: what one not trusted may not do.
-var errBasic = &access.Denied{Reason: "not for a basic login, its agents, or an app not trusted"}
+// errGuest: what a guest may not do.
+var errGuest = &access.Denied{Reason: "not for a guest, its agents, or an app in 访客模式"}
 
-// grantable: channel id may be given to a basic login: a channel of its own (not an agent's
+// grantable: channel id may be given to a guest: a channel of its own (not an agent's
 // session, whose state is the agent's record, its work everywhere), not two people's.
 func (s *Server) grantable(id string) bool {
 	if s.ch == nil || s.isDM(id) {
@@ -57,10 +57,14 @@ func (s *Server) grantable(id string) bool {
 	return own
 }
 
-// enteredChannels are the channels c, not trusted, enters.
+// enteredChannels are the channels c, a guest, enters.
 func (s *Server) enteredChannels(c caller) []string {
 	if c.Web() {
-		return s.loginTrustOf(c.Login).channels
+		t := s.loginAccessOf(c.Login)
+		if len(t.guilds) == 0 {
+			return t.channels
+		}
+		return s.channelsOf(t.guilds, t.channels)
 	}
 	if s.m == nil {
 		return nil
@@ -78,11 +82,30 @@ func (s *Server) enteredChannels(c caller) []string {
 	return out
 }
 
+// channelsOf are the channels given one by one (chs) and those a guest may be given in
+// folder groups guilds, each once.
+func (s *Server) channelsOf(guilds []int64, chs []string) []string {
+	out := slices.Clone(chs)
+	if s.m == nil || len(guilds) == 0 {
+		return out
+	}
+	l, err := s.m.List(context.Background())
+	if err != nil {
+		return out
+	}
+	for _, x := range l {
+		if slices.Contains(guilds, x.Workspace) && s.grantable(x.ID) && !slices.Contains(out, x.ID) {
+			out = append(out, x.ID)
+		}
+	}
+	return out
+}
+
 // seesUser: c may know of user id (a login's or an app's ID, the host's, "agent:<session>"): a
-// trusted one anyone; anyone else itself and those who share a channel with it (its people, or
+// a non-guest anyone; anyone else itself and those who share a channel with it (its people, or
 // everyone, and its agents).
 func (s *Server) seesUser(c caller, id string) bool {
-	if s.trusted(c) || id == c.Login || id == c.App || id == c.ID() {
+	if s.nonGuest(c) || id == c.Login || id == c.App || id == c.ID() {
 		return true
 	}
 	agent, isAgent := store.SessionOfMember(id)
@@ -119,21 +142,21 @@ func (s *Server) appOfUser(id string) string {
 	return ""
 }
 
-// wakeCheck: c may wake agent t, named or subscribed, by what it says in channel ch: one trusted
+// wakeCheck: c may wake agent t, named or subscribed, by what it says in channel ch: one not a guest
 // as it may use t's session; anyone else, an agent of a channel it sees (mayWake).
 func (s *Server) wakeCheck(c caller, ch, t string) error {
-	if s.trusted(c) {
+	if s.nonGuest(c) {
 		_, err := s.using(c, t)
 		return err
 	}
 	if s.mayWake(c, ch, t) {
 		return nil
 	}
-	return errBasic
+	return errGuest
 }
 
 // tellIn: an ask or error of session's agent is told in channel ch (docs/channels.md "提问"):
-// its own, and those it is in beside, but of a channel with one not trusted in it (restricted)
+// its own, and those it is in beside, but of a channel with a guest in it (restricted)
 // only one it was called in (or the one the input it works on came from), so that what it does
 // elsewhere is not shown there.
 func (s *Server) tellIn(session, ch string) bool {
@@ -151,19 +174,19 @@ func (s *Server) workingFor(id string) string {
 	return ch
 }
 
-// sessionRoute: what one not trusted may do at /v1/internal/sessions/{id}/sub, beyond seeing or
+// sessionRoute: what a guest may do at /v1/internal/sessions/{id}/sub, beyond seeing or
 // using id (sessionGuard): read it (not what its agent was given, its manual ask, its rules or
 // presets) and add a file to it; an agent, all of its own session, and stop the turn of one beside
-// it. The rest is a trusted one's.
+// it. The rest is a non-guest's.
 func (s *Server) sessionRoute(c caller, method, id, sub string) error {
-	if s.trusted(c) || c.session != "" && c.session == id {
+	if s.nonGuest(c) || c.session != "" && c.session == id {
 		return nil
 	}
 	first, _, _ := strings.Cut(sub, "/")
 	switch {
 	case method == http.MethodGet || method == http.MethodHead:
 		if slices.Contains([]string{"injections", "manual", "rules", "presets"}, first) {
-			return errBasic
+			return errGuest
 		}
 		return nil
 	case method == http.MethodPost && sub == "uploads":
@@ -171,10 +194,10 @@ func (s *Server) sessionRoute(c caller, method, id, sub string) error {
 	case method == http.MethodPost && sub == "interrupt" && s.peers(c.session, id):
 		return nil
 	}
-	return errBasic
+	return errGuest
 }
 
-// launchIn: c, not trusted, is an agent starting session req (ir new, or a member it adds) into
+// launchIn: c, a guest, is an agent starting session req (ir new, or a member it adds) into
 // channel ch, the one it works for, which c enters; at the channel's computer.
 func (s *Server) launchIn(c caller, ch string, machine string) bool {
 	if !c.byAgent() || c.session == "" || ch == "" || !s.ch.Speaks(ch, c.session) || !s.entersHere(c, ch) {
@@ -184,7 +207,7 @@ func (s *Server) launchIn(c caller, ch string, machine string) bool {
 	return err == nil && (machine == "" || machine == st.Machine)
 }
 
-// launches: c, not trusted, starts session req from its agent's session (ir new, alone): it
+// launches: c, a guest, starts session req from its agent's session (ir new, alone): it
 // goes into the channel that agent works for, which must be one c enters.
 func (s *Server) launches(c caller, req *api.NewSession) bool {
 	if req.Agent == "" || req.Members != nil || req.Caller != c.session {
@@ -196,14 +219,14 @@ func (s *Server) launches(c caller, req *api.NewSession) bool {
 	return s.launchIn(c, s.calls.current(c.session), req.Machine)
 }
 
-// mayAnswerUntrusted: c, not trusted, answers ask request of session id: a person (no agent), a
-// question (basicAnswers), of a turn it started itself, in a channel it sees.
-func (s *Server) mayAnswerUntrusted(c caller, id, request string) error {
-	if c.byAgent() || !basicAnswers(s.m.AskKind(id, request)) {
-		return errBasic
+// mayAnswerAsGuest: c, a guest, answers ask request of session id: a person (no agent), a
+// question (guestAnswers), of a turn it started itself, in a channel it sees.
+func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
+	if c.byAgent() || !guestAnswers(s.m.AskKind(id, request)) {
+		return errGuest
 	}
 	if o, ok := s.askOriginOf(id, request); !ok || o.ID() != c.ID() || o.App != c.App {
-		return errBasic
+		return errGuest
 	}
 	for _, ch := range append([]string{id}, s.ch.In(id)...) {
 		if s.entersHere(c, ch) {
@@ -213,27 +236,36 @@ func (s *Server) mayAnswerUntrusted(c caller, id, request string) error {
 	return errNoSession
 }
 
-// setClass makes login id of ir_web class, entering channels (a basic one's; none for a trusted
-// one): each one grantable. Warnings: the channels given whose agents run unattended.
-func (s *Server) setClass(id string, class api.Class, channels []string) (api.ClassState, error) {
-	out := api.ClassState{Class: class, Channels: []string{}}
-	switch class {
-	case api.ClassTrusted:
-		channels = nil
-	case api.ClassBasic:
-	default:
-		return out, fmt.Errorf("%w: class: trusted or basic", session.ErrBadRequest)
+// setGuest puts login id of ir_web in 访客模式 or takes it out, given folder groups guilds (a
+// guest's; none for one not a guest), each a group there, and channels one by one: of those it
+// has, the ones it keeps (more, each grantable, only where one channel is still given so: an
+// agent's invite, joined). Warnings: the channels it enters whose agents run unattended.
+func (s *Server) setGuest(id string, guest bool, guilds []int64, channels []string, more bool) (api.GuestState, error) {
+	out := api.GuestState{Guest: guest, Guilds: []int64{}, Channels: []string{}}
+	if !guest {
+		guilds, channels = nil, nil
+	}
+	was := s.loginAccessOf(id)
+	for _, g := range guilds {
+		if !s.guildThere(g) {
+			return out, fmt.Errorf("%w: %d: no such folder group", session.ErrBadRequest, g)
+		}
+		if !slices.Contains(out.Guilds, g) {
+			out.Guilds = append(out.Guilds, g)
+		}
 	}
 	for _, ch := range channels {
-		if !s.grantable(ch) {
-			return out, fmt.Errorf("%w: %s: not a channel a basic login may enter (one of its own, not an agent's session nor two people's)", session.ErrBadRequest, ch)
+		if !more && !slices.Contains(was.channels, ch) {
+			return out, fmt.Errorf("%w: %s: a channel is no longer given by itself (a folder group is); only those given before are kept", session.ErrBadRequest, ch)
+		}
+		if more && !s.grantable(ch) {
+			return out, fmt.Errorf("%w: %s: not a channel a guest may enter (one of its own, not an agent's session nor two people's)", session.ErrBadRequest, ch)
 		}
 		if !slices.Contains(out.Channels, ch) {
 			out.Channels = append(out.Channels, ch)
 		}
 	}
-	was := s.loginTrustOf(id)
-	if ok, err := s.st.SetLoginClass(id, string(class)); err != nil {
+	if ok, err := s.st.SetLoginGuest(id, guest); err != nil {
 		return out, err
 	} else if !ok {
 		return out, errNoLogin
@@ -241,28 +273,40 @@ func (s *Server) setClass(id string, class api.Class, channels []string) (api.Cl
 	if err := s.st.SetLoginChannels(id, out.Channels); err != nil {
 		return out, err
 	}
-	s.trustChanged(id)
-	if class == api.ClassBasic {
+	if err := s.st.SetLoginGuilds(id, out.Guilds); err != nil {
+		return out, err
+	}
+	s.guestChanged(id)
+	if guest {
 		s.peopleFollow(id, was.channels, out.Channels)
 	}
 	s.publishList()
 	s.terminalsChanged()
-	out.Warn = s.unattended(out.Channels)
+	out.Warn = s.unattended(s.channelsOf(out.Guilds, out.Channels))
 	return out, nil
+}
+
+// guildThere: folder group g is there.
+func (s *Server) guildThere(g int64) bool {
+	if s.st == nil {
+		return false
+	}
+	_, err := s.st.Workspace(g)
+	return err == nil
 }
 
 var errNoLogin = errors.New("no such login of ir_web")
 
-// People and entry agree (kumo, 2026-11-30). What a basic login enters is its login_channels,
-// the one source; a channel's people say who speaks there. Given a channel (the class route, an
+// People and entry agree (kumo, 2026-11-30). What a guest enters is its login_channels,
+// the one source; a channel's people say who speaks there. Given a channel (the guest route, an
 // invite), it is named among the channel's people if they do not take it in already (everyone,
 // all of ir_web); a channel taken away, its name is taken out of them (the rest stay; one left
-// with no people at all keeps the host, not everyone). The other way, a trusted person naming a
-// basic login among a channel's people gives it the channel; taking the name out takes it away
-// (entriesFollow). Only its own name counts, never everyone or all of ir_web. Made trusted, a
+// with no people at all keeps the host, not everyone). The other way, one not a guest naming a
+// guest among a channel's people gives it the channel; taking the name out takes it away
+// (entriesFollow). Only its own name counts, never everyone or all of ir_web. Made not a guest, a
 // login keeps no channels, its name where it is.
 
-// peopleFollow names basic login id among the people of the channels it was given (now, not
+// peopleFollow names guest id among the people of the channels it was given (now, not
 // before) and takes its name out of those taken away.
 func (s *Server) peopleFollow(id string, before, now []string) {
 	me := channel.PersonMember(gate.WebApp, id)
@@ -290,22 +334,22 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 	s.membersChanged()
 }
 
-// entriesFollow: channel ch's people, before and after, were set by a trusted person in person:
-// a basic login of ir_web named in them now (by its own name) enters ch, one no longer named
+// entriesFollow: channel ch's people, before and after, were set by one not a guest in person:
+// a guest login of ir_web named in them now (by its own name) enters ch, one no longer named
 // does not.
 func (s *Server) entriesFollow(ch string, before, after []string) {
-	basic := func(p string) (string, bool) {
+	guest := func(p string) (string, bool) {
 		app, login, ok := strings.Cut(p, "/")
 		if !ok || app != gate.WebApp || login == "*" {
 			return "", false
 		}
-		if _, ok := s.gate().Endpoint(login); !ok || s.loginTrustOf(login).trusted {
+		if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
 			return "", false
 		}
 		return login, true
 	}
 	change := func(id string, in bool) {
-		chs := slices.Clone(s.loginTrustOf(id).channels)
+		chs := slices.Clone(s.loginAccessOf(id).channels)
 		if in == slices.Contains(chs, ch) || in && !s.grantable(ch) {
 			return
 		}
@@ -317,15 +361,15 @@ func (s *Server) entriesFollow(ch string, before, after []string) {
 		if err := s.st.SetLoginChannels(id, chs); err != nil {
 			s.logf("server: %s's channels: %v", id, err)
 		}
-		s.trustChanged(id)
+		s.guestChanged(id)
 	}
 	for _, p := range after {
-		if id, ok := basic(p); ok && !slices.Contains(before, p) {
+		if id, ok := guest(p); ok && !slices.Contains(before, p) {
 			change(id, true)
 		}
 	}
 	for _, p := range before {
-		if id, ok := basic(p); ok && !slices.Contains(after, p) {
+		if id, ok := guest(p); ok && !slices.Contains(after, p) {
 			change(id, false)
 		}
 	}
@@ -334,8 +378,8 @@ func (s *Server) entriesFollow(ch string, before, after []string) {
 
 // unattended are the agents of the channels chs in an approval mode that asks nobody
 // (unattendedModes).
-func (s *Server) unattended(chs []string) []api.ClassWarn {
-	var out []api.ClassWarn
+func (s *Server) unattended(chs []string) []api.GuestWarn {
+	var out []api.GuestWarn
 	for _, ch := range chs {
 		name := ""
 		if own, ok := s.ch.Own(ch); ok {
@@ -353,31 +397,32 @@ func (s *Server) unattended(chs []string) []api.ClassWarn {
 				}
 			}
 			if slices.Contains(unattendedModes, mode) {
-				out = append(out, api.ClassWarn{Channel: ch, Name: name, Agent: st.Agent, Nick: s.ch.Nick(a), Mode: mode})
+				out = append(out, api.GuestWarn{Channel: ch, Name: name, Agent: st.Agent, Nick: s.ch.Nick(a), Mode: mode})
 			}
 		}
 	}
 	return out
 }
 
-// putClass is PUT /v1/internal/apps/ir_web/logins/{login}/class (a trusted person): the login's
-// class, a basic one's channels. The last trusted login does not make itself basic.
-func (s *Server) putClass(w http.ResponseWriter, r *http.Request) {
+// putGuest is PUT /v1/internal/apps/ir_web/logins/{login}/guest (one not a guest): the login in
+// 访客模式 or not, a guest's folder groups and channels. The last login not a guest does not
+// make itself one.
+func (s *Server) putGuest(w http.ResponseWriter, r *http.Request) {
 	info, ok := s.gate().Find(r.PathValue("login"))
 	if !ok || info.Kind != gate.KindPanel {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_login", "no such login of ir_web")
 		return
 	}
-	var req api.SetClass
+	var req api.SetGuest
 	if !readJSON(w, r, &req) {
 		return
 	}
 	c := callerOf(r)
-	if req.Class == api.ClassBasic && c.Web() && c.Login == info.ID && s.lastTrusted(info.ID) {
-		refuse(w, http.StatusConflict, "last_trusted", "the last trusted login does not make itself basic")
+	if req.Guest && c.Web() && c.Login == info.ID && s.lastNonGuest(info.ID) {
+		refuse(w, http.StatusConflict, "last_non_guest", "the last login not a guest does not make itself one")
 		return
 	}
-	st, err := s.setClass(info.ID, req.Class, req.Channels)
+	st, err := s.setGuest(info.ID, req.Guest, req.Guilds, req.Channels, false)
 	if err != nil {
 		if errors.Is(err, errNoLogin) {
 			refuse(w, http.StatusUnprocessableEntity, "no_such_login", err.Error())
@@ -386,42 +431,48 @@ func (s *Server) putClass(w http.ResponseWriter, r *http.Request) {
 		s.fault(w, err)
 		return
 	}
-	s.logf("server: %s made %s %s (%d channels)", c.Name, info.Name, st.Class, len(st.Channels))
+	s.logf("server: %s made %s guest %v (%d folder groups, %d channels)", c.Name, info.Name, st.Guest, len(st.Guilds), len(st.Channels))
 	reply(w, http.StatusOK, st)
 }
 
-// lastTrusted: login id is the only trusted login of ir_web there.
-func (s *Server) lastTrusted(id string) bool {
+// lastNonGuest: login id is the only login of ir_web there not a guest.
+func (s *Server) lastNonGuest(id string) bool {
 	for _, e := range s.gate().Access().Endpoints {
-		if e.Kind == gate.KindPanel && e.ID != id && s.loginTrustOf(e.ID).trusted {
+		if e.Kind == gate.KindPanel && e.ID != id && s.loginAccessOf(e.ID).nonGuest {
 			return false
 		}
 	}
 	return true
 }
 
-// inviteSlot is what an invite keeps for the login that takes it (webapp.Invite.Perms): its class
-// and a basic one's channels. One that says no class, or says it badly, makes a basic login with
-// no channels (as one taken from before 2026-11-30 said less than all).
+// inviteSlot is what an invite keeps for the login that takes it (webapp.Invite.Perms): whether
+// it is a guest, and a guest's folder groups and channels. One that does not say, or says it
+// badly, makes a guest with nothing (as one taken from before 2026-11-30 said less than all).
 type inviteSlot struct {
-	Class    api.Class `json:"class"`
-	Channels []string  `json:"channels,omitempty"`
+	Guest    bool     `json:"guest"`
+	Guilds   []int64  `json:"guilds,omitempty"`
+	Channels []string `json:"channels,omitempty"`
 }
 
-// slotOf is the slot for a login of class with channels: trusted, unless basic is said; a basic
-// one's channels each grantable.
-func (s *Server) slotOf(class api.Class, channels []string) (inviteSlot, error) {
-	switch class {
-	case "", api.ClassTrusted:
-		return inviteSlot{Class: api.ClassTrusted}, nil
-	case api.ClassBasic:
-	default:
-		return inviteSlot{}, fmt.Errorf("%w: class: trusted or basic", session.ErrBadRequest)
+// slotOf is the slot for a login, a guest or not, with folder groups and channels: a guest's
+// groups each there, its channels each grantable (a person's invite gives none: invite; an
+// agent's, the one it was called in).
+func (s *Server) slotOf(guest bool, guilds []int64, channels []string) (inviteSlot, error) {
+	if !guest {
+		return inviteSlot{}, nil
 	}
-	slot := inviteSlot{Class: api.ClassBasic, Channels: []string{}}
+	slot := inviteSlot{Guest: true, Guilds: []int64{}, Channels: []string{}}
+	for _, g := range guilds {
+		if !s.guildThere(g) {
+			return slot, fmt.Errorf("%w: %d: no such folder group", session.ErrBadRequest, g)
+		}
+		if !slices.Contains(slot.Guilds, g) {
+			slot.Guilds = append(slot.Guilds, g)
+		}
+	}
 	for _, ch := range channels {
 		if !s.grantable(ch) {
-			return slot, fmt.Errorf("%w: %s: not a channel a basic login may enter", session.ErrBadRequest, ch)
+			return slot, fmt.Errorf("%w: %s: not a channel a guest may enter", session.ErrBadRequest, ch)
 		}
 		if !slices.Contains(slot.Channels, ch) {
 			slot.Channels = append(slot.Channels, ch)
@@ -430,17 +481,21 @@ func (s *Server) slotOf(class api.Class, channels []string) (inviteSlot, error) 
 	return slot, nil
 }
 
-// readSlot is what invite blob b says; none or bad: basic with no channels.
+// readSlot is what invite blob b says; none or bad: a guest with no channels.
 func readSlot(b []byte) inviteSlot {
-	var slot inviteSlot
-	if json.Unmarshal(b, &slot) != nil || slot.Class != api.ClassTrusted {
-		return inviteSlot{Class: api.ClassBasic, Channels: slot.Channels}
+	var slot struct {
+		Guest    *bool    `json:"guest"`
+		Guilds   []int64  `json:"guilds"`
+		Channels []string `json:"channels"`
 	}
-	return inviteSlot{Class: api.ClassTrusted}
+	if json.Unmarshal(b, &slot) != nil || slot.Guest == nil || *slot.Guest {
+		return inviteSlot{Guest: true, Guilds: slot.Guilds, Channels: slot.Channels}
+	}
+	return inviteSlot{}
 }
 
-// inviteChannels are the channels an agent's invite need (of session) offers a basic login: the
-// one it was called in, if a basic login may enter it.
+// inviteChannels are the channels an agent's invite need (of session) offers a guest: the
+// one it was called in, if a guest may enter it.
 func (s *Server) inviteChannels(session string) []string {
 	if ch := s.calls.current(session); ch != "" && s.grantable(ch) {
 		return []string{ch}
@@ -448,14 +503,14 @@ func (s *Server) inviteChannels(session string) []string {
 	return nil
 }
 
-// trustedOnly lets h through for one trusted only.
-func (s *Server) trustedOnly(h http.HandlerFunc) http.HandlerFunc { return s.trustedOr(nil, h) }
+// nonGuestOnly lets h through for one not a guest only.
+func (s *Server) nonGuestOnly(h http.HandlerFunc) http.HandlerFunc { return s.nonGuestOr(nil, h) }
 
-// trustedOr lets h through for one trusted, or for one not trusted that ok says may (nil: none).
-func (s *Server) trustedOr(ok func(c caller, r *http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
+// nonGuestOr lets h through for one not a guest, or for a guest that ok says may (nil: none).
+func (s *Server) nonGuestOr(ok func(c caller, r *http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !s.trusted(c) && (ok == nil || !ok(c, r)) {
-			s.error(w, errBasic)
+		if c := callerOf(r); !s.nonGuest(c) && (ok == nil || !ok(c, r)) {
+			s.error(w, errGuest)
 			return
 		}
 		h(w, r)
@@ -490,21 +545,25 @@ func (s *Server) seesID(c caller, id string) bool {
 	return err == nil && s.seenBy(c, st.Session)
 }
 
-// basicAround: session id is, or is in, a channel a basic login enters.
-func (s *Server) basicAround(id string) bool {
-	if s.basicIn(id) {
+// guestAround: session id is, or is in, a channel a guest enters.
+func (s *Server) guestAround(id string) bool {
+	if s.guestIn(id) {
 		return true
 	}
-	return s.ch != nil && slices.ContainsFunc(s.ch.In(id), s.basicIn)
+	return s.ch != nil && slices.ContainsFunc(s.ch.In(id), s.guestIn)
 }
 
-// sharedApps is of the public list l what c, not trusted, may know of (seesUser): itself and
+// sharedApps is of the public list l what c, a guest, may know of (seesUser): itself and
 // those who share a channel with it; no computer.
 func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 	out := api.Apps{Apps: []api.App{}, Logins: []api.Login{}, Invites: []api.PendingInvite{}}
 	for _, a := range l.Apps {
-		if a.Web || s.seesUser(c, a.ID) {
-			a.Computer = nil
+		// Its own computers whole (owncomputer.go); of the others it sees, who they are.
+		own := c.Web() && a.Owner != nil && a.Owner.ID == c.Login
+		if a.Web || own || s.seesUser(c, a.ID) {
+			if !own {
+				a.Computer = nil
+			}
 			out.Apps = append(out.Apps, a)
 		}
 	}
@@ -517,10 +576,10 @@ func (s *Server) sharedApps(c caller, l api.Apps) api.Apps {
 }
 
 // lookupAs is the path of file ref of session id for c: a file link (any session's) to one not
-// trusted only if it was attached in id or by an agent of id's channel, so that a link's id
+// not a guest only if it was attached in id or by an agent of id's channel, so that a link's id
 // learned elsewhere does not reach a file through a channel c enters.
 func (s *Server) lookupAs(c caller, id, ref string) (string, error) {
-	if !s.trusted(c) {
+	if !s.nonGuest(c) {
 		if at, link := s.files.LinkSession(ref); link && at != id && (s.ch == nil || !slices.Contains(s.ch.Agents(id), at)) {
 			return "", files.ErrNoRef
 		}
@@ -557,7 +616,7 @@ func (h *handed) now(session string) string {
 	return h.of[session]
 }
 
-// draftsFor is a stream's draft filter for c, not trusted: of each draft (an agent's message
+// draftsFor is a stream's draft filter for c, a guest: of each draft (an agent's message
 // being written) only what the channel it enters will show of it once said: its words, as the
 // message written there; not a call's input (the channel shows a step, not that). Whether a
 // draft is told in such a channel is decided at its first piece, once: the turn's input the
@@ -594,5 +653,5 @@ func (s *Server) draftToldIn(c caller, id string) bool {
 }
 
 // watchesNeeds: c's stream carries "needs": a person who manages (all of them, needsFor), or one
-// not trusted (its own turns' questions alone, needsFor). Not a trusted app's.
-func (s *Server) watchesNeeds(c caller) bool { return s.panel(c) || !s.trusted(c) && !c.byAgent() }
+// a guest (its own turns' questions alone, needsFor). Not a non-guest app's.
+func (s *Server) watchesNeeds(c caller) bool { return s.panel(c) || !s.nonGuest(c) && !c.byAgent() }

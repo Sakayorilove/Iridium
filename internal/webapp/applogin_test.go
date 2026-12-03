@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,29 +79,141 @@ func TestAppLogin(t *testing.T) {
 		t.Fatalf("a second ticket: %d", code)
 	}
 
-	// The app's web view: no cookie of its own yet; the ticket makes it the same login.
+	// The app's web view: no cookie of its own yet; its page (served at /_ir/app/finish) makes
+	// its key and posts the ticket: the same login.
 	h.cookie = ""
-	w := h.do(req{path: "/_ir/app/finish?ticket=" + p.Ticket})
+	wantStatus(t, h.do(req{path: "/_ir/app/finish?ticket=" + p.Ticket}), http.StatusOK)
+	app := newDevice(t)
+	w := h.do(req{method: "POST", path: "/_ir/api/app/finish", body: appFinishRequest{Ticket: p.Ticket, Key: app.pub}})
 	wantStatus(t, w, http.StatusOK)
-	// On to the page from this site's own page (a redirect would not carry the Strict cookie).
-	if !strings.Contains(w.Body.String(), `http-equiv="refresh" content="0;url=/"`) || h.cookie == "" || h.cookie == browser {
-		t.Fatalf("finish: %q, cookie set %v", w.Body.String(), h.cookie != "")
+	app.id = decode[map[string]any](t, w)["device"].(string)
+	if h.cookie == "" || h.cookie == browser {
+		t.Fatalf("finish: cookie set %v", h.cookie != "")
 	}
-	if c := w.Result().Cookies()[0]; c.MaxAge != int(AppTimeout/time.Second) || c.SameSite != http.SameSiteLaxMode {
+	if c := w.Result().Cookies()[0]; c.MaxAge != int(CookieTTL/time.Second) || c.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("the app's cookie lasts %ds, SameSite %v (Lax: sent as the app's own page opens this site)", c.MaxAge, c.SameSite)
 	}
-	// Long: unused for days past the browser's idle limit, still in.
+	// Days on, its key gets it the next cookie: still in.
 	h.clock.Advance(3 * 24 * time.Hour)
+	if _, code := h.whoami(); code != http.StatusUnauthorized {
+		t.Fatalf("the app's cookie after days: %d", code)
+	}
+	wantStatus(t, h.renew(app, ""), http.StatusOK)
 	if got, code := h.whoami(); code != http.StatusOK || got.Login != me.Login {
 		t.Fatalf("the app is %+v (%d), want %s", got, code, me.Login)
 	}
-	// Once only.
-	app := h.cookie
-	h.cookie = ""
-	if w := h.do(req{path: "/_ir/app/finish?ticket=" + p.Ticket}); w.Header().Get("Location") != "/_ir/login" || h.cookie != "" {
-		t.Fatalf("a ticket used twice: %d %q", w.Code, w.Header().Get("Location"))
+	if d := h.w.Devices(me.Login, ""); len(d) != 2 || !slices.ContainsFunc(d, func(x DeviceInfo) bool { return x.Via == ViaDevice && x.App && x.Platform == "kumo-mac" }) {
+		t.Fatalf("devices: %+v", d)
 	}
-	h.cookie = app
+	// Once only.
+	appCookie := h.cookie
+	h.cookie = ""
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/finish", body: appFinishRequest{Ticket: p.Ticket, Key: newDevice(t).pub}}), http.StatusForbidden)
+	if h.cookie != "" {
+		t.Fatal("a ticket used twice")
+	}
+	h.cookie = appCookie
+	h.noSecretsLogged()
+}
+
+// 添加设备: a browser's login page asks; a device logged in otherwise allows it; one that came in
+// so allows no other.
+func TestAddDevice(t *testing.T) {
+	h := newHarness(t, testOrigin)
+	h.ua = uaWindows
+	wantStatus(t, h.join(nil, h.setupToken(), ptr("Kumo")), http.StatusOK)
+	issued := h.cookie
+	me, _ := h.whoami()
+
+	// The new browser (a phone): no cookie, its page asks with its secret.
+	h.cookie, h.ua = "", uaIPhone
+	v := sha256.Sum256([]byte("page secret"))
+	w := h.do(req{method: "POST", path: "/_ir/api/app/start", body: appStartRequest{Device: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
+	wantStatus(t, w, http.StatusOK)
+	st := decode[map[string]any](t, w)
+	id := st["id"].(string)
+	if _, qr := st["qr"]; qr || len(st["code"].(string)) != 7 {
+		t.Fatalf("start: %v", st)
+	}
+	h.secrets = append(h.secrets, id)
+
+	// The logged-in browser types the code it shows (as typed: lower case, a space for the dash),
+	// and has its id; a code that names none is a failure.
+	h.cookie, h.ua = issued, uaWindows
+	typed := strings.ToLower(strings.Replace(st["code"].(string), "-", " ", 1))
+	if got := decode[map[string]string](t, h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": typed}})); got["id"] != id {
+		t.Fatalf("by its code: %v", got)
+	}
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": "000-000"}}), http.StatusNotFound)
+	// Not logged in, nothing.
+	h.cookie = ""
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/code", body: map[string]string{"code": typed}}), http.StatusUnauthorized)
+	h.cookie = issued
+	info := decode[map[string]any](t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: id}}))
+	if info["platform"] != "iPhone · Safari" || info["app"] != false || info["code"] != st["code"] {
+		t.Fatalf("info: %v", info)
+	}
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: id, Allow: true}}), http.StatusOK)
+
+	h.cookie, h.ua = "", uaIPhone
+	p, _ := h.pollApp(id, "page secret")
+	if p.Status != "allowed" {
+		t.Fatalf("poll: %+v", p)
+	}
+	phone := newDevice(t)
+	w = h.do(req{method: "POST", path: "/_ir/api/app/finish", body: appFinishRequest{Ticket: p.Ticket, Key: phone.pub}})
+	wantStatus(t, w, http.StatusOK)
+	added := h.cookie
+	if got, _ := h.whoami(); got.Login != me.Login {
+		t.Fatalf("the phone is %+v", got)
+	}
+	d := h.w.Devices(me.Login, h.sessionID(added))
+	if len(d) != 2 || !slices.ContainsFunc(d, func(x DeviceInfo) bool {
+		return x.Current && x.Via == ViaDevice && x.Platform == "iPhone · Safari" && x.Device == DevicePhone && x.Bound
+	}) {
+		t.Fatalf("devices: %+v", d)
+	}
+
+	// The phone, come in so, allows no other device.
+	h.cookie, h.ua = "", uaWindows
+	w = h.do(req{method: "POST", path: "/_ir/api/app/start", body: appStartRequest{Device: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
+	other := decode[map[string]any](t, w)["id"].(string)
+	h.cookie = added
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/info", body: appIDRequest{ID: other}}), http.StatusForbidden)
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: other, Allow: true}}), http.StatusForbidden)
+	if p, _ := h.pollApp(other, "page secret"); p.Status != "pending" {
+		t.Fatalf("allowed by an added device: %+v", p)
+	}
+	// The one issued may.
+	h.cookie = issued
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/answer", body: appIDRequest{ID: other, Allow: true}}), http.StatusOK)
+
+	// One client holds a few at once at most: asking past that drops its oldest, never refused
+	// (a login page shown again and again; kumo, 2026-12-02), and never counted a failure.
+	h.cookie = ""
+	var first string
+	for i := 0; i < 4*maxAppPerKey; i++ {
+		w := h.do(req{method: "POST", path: "/_ir/api/app/start", body: appStartRequest{Device: true, Verifier: base64.RawURLEncoding.EncodeToString(v[:])}})
+		wantStatus(t, w, http.StatusOK)
+		if i == 0 {
+			first = decode[map[string]any](t, w)["id"].(string)
+		}
+		h.clock.Advance(time.Second)
+	}
+	if _, code := h.pollApp(first, "page secret"); code != http.StatusNotFound {
+		t.Fatalf("the oldest kept: %d", code)
+	}
+	h.w.apps.mu.Lock()
+	n := 0
+	for _, x := range h.w.apps.m {
+		if !x.answered && !x.app {
+			n++
+		}
+	}
+	h.w.apps.mu.Unlock()
+	if n > maxAppPerKey {
+		t.Fatalf("%d pending", n)
+	}
 	h.noSecretsLogged()
 }
 
@@ -120,6 +233,7 @@ func TestAppLoginDeniedAndExpired(t *testing.T) {
 
 	s = h.startApp("late", "s2")
 	h.clock.Advance(AppLoginTTL)
+	wantStatus(t, h.renew(h.dev, ""), http.StatusOK) // the browser's next cookie
 	if _, code := h.pollApp(s.ID, "s2"); code != http.StatusNotFound {
 		t.Fatalf("expired: %d", code)
 	}
@@ -131,8 +245,9 @@ func TestAppLoginDeniedAndExpired(t *testing.T) {
 	p, _ := h.pollApp(s.ID, "s3")
 	h.clock.Advance(AppTicketTTL)
 	h.cookie = ""
-	if w := h.do(req{path: "/_ir/app/finish?ticket=" + p.Ticket}); w.Header().Get("Location") != "/_ir/login" || h.cookie != "" {
-		t.Fatalf("a late ticket: %q", w.Header().Get("Location"))
+	wantStatus(t, h.do(req{method: "POST", path: "/_ir/api/app/finish", body: appFinishRequest{Ticket: p.Ticket}}), http.StatusForbidden)
+	if h.cookie != "" {
+		t.Fatal("a late ticket logged in")
 	}
 
 	// Bad starts.

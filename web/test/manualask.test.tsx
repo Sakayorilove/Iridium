@@ -15,7 +15,7 @@ import { LOCAL_ME } from "../src/data";
 function draw(node: ReactNode): HTMLDivElement {
   const host = document.createElement("div");
   document.body.append(host);
-  // The host: trusted, its keys (a basic login's are tested in trust.test.tsx).
+  // The host: non-guest, its keys (a guest's are tested in guest.test.tsx).
   queryClient.setQueryData(["me"], LOCAL_ME);
   act(() => createRoot(host).render(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>));
   return host;

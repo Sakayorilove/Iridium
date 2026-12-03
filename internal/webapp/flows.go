@@ -19,6 +19,7 @@ type flowKind int
 const (
 	flowJoin flowKind = iota + 1
 	flowLogin
+	flowBind // a passkey bound from a login's own page (devices.go)
 )
 
 // flow is one pending ceremony. Its ID goes to the page; it is taken once.
@@ -28,7 +29,8 @@ type flow struct {
 	expires  time.Time
 	inviteID string // join
 	name     string // join
-	handle   []byte // join: the new endpoint's user handle
+	handle   []byte // join, bind: the new passkey's user handle
+	login    string // bind: the login it is for
 }
 
 type flows struct {

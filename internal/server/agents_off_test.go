@@ -18,7 +18,7 @@ import (
 
 // A computer with agents pairs; what an older one wants (2026-11-30: no permissions) is read and
 // dropped. Its agents are on till turned off in its page; one turned off is marked in the list and
-// not started there. One on the host carries none. A bot allowed is trusted (newAppTrusted), a
+// not started there. One on the host carries none. A bot allowed is not a guest (newAppGuest), a
 // computer never.
 func TestAgentsOffAndHomeScope(t *testing.T) {
 	t.Parallel()
@@ -27,7 +27,6 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 		s.WatchMachines()
 	})
 	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
-	l.s.SetPairing(true)
 	ask := func(req api.PairRequest) (api.Pairing, api.Need) {
 		t.Helper()
 		code, p, e := l.pairFrom("", req)
@@ -46,8 +45,8 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 	var as api.Apps
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
 	i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "lab-pc" })
-	if i < 0 || as.Apps[i].Trusted {
-		t.Fatalf("a computer, not trusted: %+v", as.Apps)
+	if i < 0 || as.Apps[i].Guest {
+		t.Fatalf("a computer, no 访客模式 of its own: %+v", as.Apps)
 	}
 	if off, _ := l.s.st.AgentsOff(as.Apps[i].ID); !slices.Equal(off, []string{"dsh"}) {
 		t.Fatalf("turned off as allowed: %v", off)
@@ -70,12 +69,12 @@ func TestAgentsOffAndHomeScope(t *testing.T) {
 		t.Fatalf("taken from the app: %+v", nd.Pair)
 	}
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: false}, nil)
-	// A bot: trusted as it is allowed.
+	// A bot: not a guest as it is allowed.
 	_, nd = ask(api.PairRequest{Name: "bot", Type: "bot"})
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
-	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "bot" }); i < 0 || !as.Apps[i].Trusted {
-		t.Fatalf("the bot trusted: %+v", as.Apps)
+	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "bot" }); i < 0 || as.Apps[i].Guest {
+		t.Fatalf("the bot not a guest: %+v", as.Apps)
 	}
 
 	// An executor connects: its agents listed, dsh marked off.

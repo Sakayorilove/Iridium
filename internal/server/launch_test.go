@@ -103,10 +103,10 @@ func TestAskInEveryChannel(t *testing.T) {
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+room+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	agent := ms.Members[len(ms.Members)-1].Session
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"*"}}, nil)
-
-	// An app with no right to Claude: it cannot use the agent's session.
+	// An app with no right to Claude: it cannot use the agent's session. One of the channel's
+	// people: it hears the channels it is in (kumo, 2026-12-02).
 	bot := l.newApp("bot")
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*", "local/*", bot.App.ID + "/*"}}, nil)
 	var me satori.Meta
 	l.sat(bot.Token, "meta", nil, &me) // its login
 	w := l.satoriDial(nil)
@@ -144,7 +144,7 @@ func TestAskInEveryChannel(t *testing.T) {
 	if code := l.sat(bot.Token, "internal/button", map[string]any{"id": card + "#allow"}, nil); code == 200 {
 		t.Fatalf("answered by one not in the room")
 	}
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"*"}}, nil)
+	l.want(200, "web", "PUT", "/v1/internal/channels/"+room+"/people", api.People{People: []string{"ir_web/*", "local/*", bot.App.ID + "/*"}}, nil)
 	l.wantSat(200, bot.Token, "internal/button", map[string]any{"id": card + "#allow"}, nil)
 	w.event(func(ev satori.Event) bool {
 		return ev.Type == "message-updated" && ev.Message != nil && ev.Message.ID == card && ev.Channel != nil && ev.Channel.ID == room

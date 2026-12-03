@@ -9,6 +9,7 @@ TCP 上的请求先过网页层（`internal/webapp`），再到核心的 `gate.W
 - **应用的 TOKEN**：`Authorization: Bearer ir_…`。坏的 401。
 - **会话 TOKEN**：`irs_…`，那台电脑上 agent 的 `ir`，代那个应用、那个会话（`Identity.Session`）。
 - **登录**：应用用 `Satori-User-ID` 指明在替哪个登录说话；第一次说话要批（403 `login_pending`），见服务端 `withLogin`。网页也一样：网页层带着 ir_web 自己的 TOKEN 和登录 ID 转发；ir_web 的登录只认已有的（入邀请时就批了），别的 403 `no_such_login`。
+- **电脑的 TOKEN**（2026-12-03）：只连执行端 `/v1/internal/exec`；电脑有主人（`owner`，ir_web 的登录）时，也是主人在那台电脑上的 `ir cli` 聊天：按主人的登录算（权限同那个登录，不多），只限聊天用的路由（Satori 的方法和 `/v1/events`，`/v1/internal/` 里 `me`、`apps`、`agents`、`roles`、`button`、`block.*`、会话的读取和 `model`/`effort`/`mode`/`interrupt`、文件读取、频道的 `members`/`people` 和移出成员；见 `internal/server/computerchat.go`）。别的（凭据、审批、邀请、设置）403：TOKEN 在那台电脑的磁盘上，那边跑的 agent 也读得到。`Satori-User-ID` 给了就得是主人。没主人的电脑照旧只连执行端。电脑被移除、换主人或清空主人，TOKEN 不再代表谁，它开着的长连接断开（`Identity.Via`）。
 - **主机**：unix socket（本机的 `ir`；agent 的 `ir` 照旧按会话的发起人）；或下面那条信任边。
 - `Config.Open` 放行的路径（配对、`/v1/events` 由 IDENTIFY 带 TOKEN、图标和 manifest）：没 TOKEN 也进，算没人。
 - 其余 401。核心不读 Cookie，不查 Host、Origin，没有登录页。
@@ -20,7 +21,7 @@ TCP 上的请求先过网页层（`internal/webapp`），再到核心的 `gate.W
 ## 应用和登录
 
 - 一张表：`Kind` 为 `channel` 的是应用（`apps`），`panel` 的是 ir_web 的登录（`logins` 里 `app = 'ir_web'`）。主机 ID `local`，显示“主机”。
-- `Identity{App, Login, Name, Session}`：`Host()` 主机，`Web()` 网页的登录，`ID()` 存信任、用量的 ID。
+- `Identity{App, Login, Name, Session}`：`Host()` 主机，`Web()` 网页的登录，`ID()` 存访客模式、用量的 ID。
 - ir_web 自己是一行应用（ID `ir_web`，有 TOKEN 哈希），不列出、不能按名字找、不能改名或删除；TOKEN 每次启动重新生成（网页和核心在同一个进程，旧的没人用），写进状态目录 `web-token`（0600）（`webapp.AppToken` → `SetAppToken`）。Satori 的 IDENTIFY 不收它。
 - 应用只经配对进来：`CreateApp`、`RenewToken`（更新配对，旧连接断开）。ir_web 的登录只经邀请：`CreateWebLogin`（网页层调）。
 - 名字：1–12 个字，字母、数字、空格和 `- _ .`；全角转半角，空格合并；不分大小写查重，应用之间、网页的登录之间各自不重名（登录改名时也避开邀请占着的名字，`Config.LoginNameTaken`）。保留 `host`、`主机`、`本机`、`ir_web`、`local`、`未知`、`unknown`，单个 ASCII 字母不能用。`[ ] / : ·` 不收。
@@ -30,7 +31,7 @@ TCP 上的请求先过网页层（`internal/webapp`），再到核心的 `gate.W
 
 ## 防护
 
-- 坏 TOKEN 计失败：同一客户端 1 分钟内 10 次，它的坏 TOKEN 等 1 分钟（`ByTokenFrom` 也算）。先验 TOKEN，好的一律放行：同一地址（共用出口、ir_web 转来的浏览器）别人的失败挡不住它。客户端地址只在对端是回环时才信 `CF-Connecting-IP`；IPv6 按 /64。
+- 坏 TOKEN 不限速、不锁定（kumo，2026-11-18：TOKEN 作废的执行端拿到 429 而不是 401，不知道该重新配对），只记日志；TOKEN 是 256 位随机数，猜不中。网页登录的路由（签发、通行密钥、设备的钥匙、续期、添加设备）另有按客户端的限速，见 `docs/web.md`“防护”。客户端地址（`ClientKey`）只在对端是回环时才信 `CF-Connecting-IP`；IPv6 按 /64。
 - 长连接调 `Track(r, closeFn)`：应用或登录被删时调 `closeFn`。浏览器登出由网页层取消它转发的请求。
 - 日志不写 TOKEN。
 
@@ -46,7 +47,7 @@ http.Serve(tcp, w.Handler(core, webui.Handler()))
 ```
 
 - `PUT /v1/internal/public` 只换网页层（新开一个 `webapp.Web`，旧的 `CloseAll()` 结束它转发的浏览器请求）；核心和应用的连接不动。
-- 管理：`CreateApp`、`RenewToken`、`Access()`（应用和网页的登录）、`Find`、`Revoke`（ir_web 的登录先问网页层 `MayRemove`：最后一个有 Passkey 的不能删）、`UpdateProfile`、`CheckName`。
+- 管理：`CreateApp`、`RenewToken`、`Access()`（应用和网页的登录）、`Find`、`Revoke`（ir_web 的登录先问网页层 `MayRemove`：最后一个有通行密钥的不能删）、`UpdateProfile`、`CheckName`。
 
 ## 存储
 

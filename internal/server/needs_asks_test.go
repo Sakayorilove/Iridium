@@ -15,9 +15,9 @@ func TestNeedsAsks(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	now := time.Now()
-	// u1 a login of an app not trusted (no channel names it), u2 of a trusted one.
+	// u1 a login of an app in 访客模式 (no channel names it), u2 of one not a guest.
 	narrow, bot := l.newApp("narrow"), l.newApp("bot")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/narrow/trusted", api.AppTrust{Trusted: false}, nil)
+	l.want(200, "socket", "PUT", "/v1/internal/apps/narrow/guest", api.AppGuest{Guest: true}, nil)
 	for _, a := range []api.Token{narrow, bot} {
 		l.s.st.AddLogin(a.App.ID, "u", "u", 20, now)
 		if ok, err := l.s.st.ApproveLogin(a.App.ID, "u", now); !ok || err != nil {

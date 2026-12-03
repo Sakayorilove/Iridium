@@ -80,9 +80,9 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 				out = append(out, n)
 				continue
 			}
-			if !s.trusted(c) {
-				// One not trusted: the questions of turns it started (basic.go).
-				if s.mayAnswerUntrusted(c, n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":")) == nil {
+			if !s.nonGuest(c) {
+				// A guest: the questions of turns it started (guest.go).
+				if s.mayAnswerAsGuest(c, n.Session, strings.TrimPrefix(n.ID, "ask:"+n.Session+":")) == nil {
 					out = append(out, n)
 				}
 				continue
@@ -91,7 +91,8 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 				out = append(out, n)
 			}
 		default:
-			if s.panel(c) {
+			// A new computer's pairing: any person's on ir_web, its own once allowed (owncomputer.go).
+			if s.panel(c) || webPerson(c) && computerJoin(n) {
 				out = append(out, n)
 			}
 		}

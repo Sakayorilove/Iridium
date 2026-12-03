@@ -218,10 +218,17 @@ func (s *Service) Leave(channel, member string) error {
 	if _, own := s.Own(channel); !own && member == store.AgentMember(channel) {
 		return fmt.Errorf("%w: the channel is this session's", ErrNoMember)
 	}
-	defer s.changed()
+	var before []string
+	if _, agent := store.SessionOfMember(member); !agent && s.OnPeople != nil {
+		before = s.People(channel)
+	}
 	ok, err := s.st.RemoveChannelMember(channel, member)
+	s.changed()
 	if err == nil && !ok {
 		err = ErrNoMember
+	}
+	if err == nil && before != nil {
+		s.OnPeople(channel, before, s.People(channel))
 	}
 	return err
 }
@@ -381,8 +388,17 @@ func (s *Service) SetPeople(channel string, people []string, base func(session s
 	if err := s.written(channel, base); err != nil {
 		return err
 	}
+	// Told after the index is made anew (the defers run last first), and only when it is done.
+	before, done := s.People(channel), false
+	if s.OnPeople != nil {
+		defer func() {
+			if done {
+				s.OnPeople(channel, before, s.People(channel))
+			}
+		}()
+	}
 	defer s.changed()
-	for _, old := range s.People(channel) {
+	for _, old := range before {
 		if !slices.Contains(people, old) {
 			if _, err := s.st.RemoveChannelMember(channel, old); err != nil {
 				return err
@@ -397,6 +413,7 @@ func (s *Service) SetPeople(channel string, people []string, base func(session s
 			return err
 		}
 	}
+	done = true
 	return nil
 }
 

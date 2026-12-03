@@ -20,7 +20,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Web file browsing: list a folder, read a Range slice, honor the host guard, refuse app tokens.
@@ -161,15 +160,15 @@ func TestFileBrowserScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Basic, with no channels: the files are not for it.
-	basic := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
-	if _, err := l.s.browserScope(basic, gate.HostID); err == nil {
-		t.Fatal("a basic login browses the files")
+	// Guest, with no channels: the files are not for it.
+	guest := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
+	if _, err := l.s.browserScope(guest, gate.HostID); err == nil {
+		t.Fatal("a guest browses the files")
 	}
-	if _, err := l.s.st.SetLoginClass(login.ID, store.ClassTrusted); err != nil {
+	if _, err := l.s.st.SetLoginGuest(login.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	l.s.trustChanged(login.ID)
+	l.s.guestChanged(login.ID)
 	c := caller{Identity: gate.Identity{App: gate.WebApp, Login: login.ID}}
 	mux := http.NewServeMux()
 	l.s.fileRoutes(mux, false)
@@ -187,7 +186,7 @@ func TestFileBrowserScope(t *testing.T) {
 		}
 		return w
 	}
-	// Trusted: the host's folders, any (no scope); another computer's, its shared roots alone.
+	// Not guests: the host's folders, any (no scope); another computer's, its shared roots alone.
 	for machine, dir := range map[string]string{"": here, "pc": there} {
 		w := req(t, "", machine, dir, http.StatusOK)
 		var list api.DirListing

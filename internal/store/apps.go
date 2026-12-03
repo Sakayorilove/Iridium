@@ -71,7 +71,7 @@ const appsSchema = `ALTER TABLE logins RENAME TO web_sessions;
 	DELETE FROM push_subscriptions WHERE terminal <> 'local'
 		AND terminal NOT IN (SELECT id FROM logins WHERE app = 'ir_web');`
 
-// trustSchema is migration 51 (docs/api.md "身份", kumo, 2026-11-30): no scopes or agent lists,
+// peopleSchema is migration 51 (kumo, 2026-11-30; 56 made it 访客模式): no scopes or agent lists,
 // two classes of people instead.
 //
 //   - A login of ir_web is trusted or basic (class); every one there is trusted. A new row is
@@ -83,7 +83,7 @@ const appsSchema = `ALTER TABLE logins RENAME TO web_sessions;
 //     ir_web for every computer there, who approved it not being known.
 //   - An invite not yet taken that gave less than all goes (what it would give is no more); the
 //     rest make trusted logins.
-const trustSchema = `ALTER TABLE logins ADD COLUMN class TEXT NOT NULL DEFAULT 'basic';
+const peopleSchema = `ALTER TABLE logins ADD COLUMN class TEXT NOT NULL DEFAULT 'basic';
 	UPDATE logins SET class = 'trusted' WHERE app = 'ir_web';
 	CREATE TABLE IF NOT EXISTS login_channels (
 		login   TEXT NOT NULL,
@@ -103,6 +103,25 @@ const trustSchema = `ALTER TABLE logins ADD COLUMN class TEXT NOT NULL DEFAULT '
 		AND NOT (EXISTS (SELECT 1 FROM json_each(invites.perms, '$._perms.agents') WHERE value = '*')
 			AND EXISTS (SELECT 1 FROM json_each(invites.perms, '$._perms.scope') WHERE value = '*'));
 	UPDATE invites SET perms = '{"class":"trusted"}' WHERE login = '';`
+
+// deviceLoginsSchema is migration 53 (webapp.Session, webapp.Cred). The sessions from before get an
+// ID and keep their long cookie till their device binds a key.
+const deviceLoginsSchema = `ALTER TABLE web_sessions ADD COLUMN id TEXT NOT NULL DEFAULT '';
+	UPDATE web_sessions SET id = 'h' || substr(hash, 1, 9);
+	CREATE UNIQUE INDEX IF NOT EXISTS web_sessions_id ON web_sessions(id);
+	ALTER TABLE web_sessions ADD COLUMN cookie_until INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE web_sessions ADD COLUMN pub_key BLOB;
+	ALTER TABLE web_sessions ADD COLUMN via TEXT NOT NULL DEFAULT '';
+	ALTER TABLE web_sessions ADD COLUMN platform TEXT NOT NULL DEFAULT '';
+	ALTER TABLE web_sessions ADD COLUMN place TEXT NOT NULL DEFAULT '';
+	ALTER TABLE web_sessions ADD COLUMN fails INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE web_sessions ADD COLUMN renew_locked_until INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE web_sessions ADD COLUMN app INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE logins ADD COLUMN totp BLOB;
+	ALTER TABLE logins ADD COLUMN totp_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE logins ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE logins ADD COLUMN self_bind INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE invites ADD COLUMN self_bind INTEGER NOT NULL DEFAULT 0;`
 
 // Gate is the store as the core's (package gate's) Store: apps and the logins of ir_web.
 func (s *Store) Gate() gate.Store { return gateStore{s} }
@@ -162,6 +181,7 @@ func (g gateStore) Apply(c gate.Change) error {
 				`DELETE FROM logins WHERE app = ?1 OR (app = 'ir_web' AND id = ?1)`,
 				`DELETE FROM permissions WHERE terminal = ?1`,
 				`DELETE FROM login_channels WHERE login = ?1`,
+				`DELETE FROM login_guilds WHERE login = ?1`,
 			} {
 				if _, err := tx.Exec(q, id); err != nil {
 					return err
@@ -203,14 +223,15 @@ func (g gateStore) Apply(c gate.Change) error {
 func (w webStore) Load() (webapp.State, error) {
 	st := webapp.State{Creds: []webapp.Cred{}, Invites: []webapp.Invite{}, Sessions: []webapp.Session{}}
 	db := w.s.db
-	rows, err := db.Query(`SELECT id, user_handle, passkeys FROM logins WHERE app = ? ORDER BY created_at, id`, gate.WebApp)
+	rows, err := db.Query(`SELECT id, user_handle, passkeys, totp, totp_at, totp_step FROM logins WHERE app = ? ORDER BY created_at, id`, gate.WebApp)
 	if err != nil {
 		return st, err
 	}
 	for rows.Next() {
 		var c webapp.Cred
 		var passkeys string
-		if err := rows.Scan(&c.Login, &c.UserHandle, &passkeys); err != nil {
+		var totpAt int64
+		if err := rows.Scan(&c.Login, &c.UserHandle, &passkeys, &c.TOTP, &totpAt, &c.TOTPStep); err != nil {
 			rows.Close()
 			return st, err
 		}
@@ -221,6 +242,7 @@ func (w webStore) Load() (webapp.State, error) {
 		if len(c.Passkeys) == 0 {
 			c.Passkeys = nil
 		}
+		c.TOTPAt = fromNanos(totpAt)
 		st.Creds = append(st.Creds, c)
 	}
 	rows.Close()
@@ -249,18 +271,21 @@ func (w webStore) Load() (webapp.State, error) {
 	if err := rows.Err(); err != nil {
 		return st, err
 	}
-	rows, err = db.Query(`SELECT hash, login, passkey, device, created_at, last_seen_at, expires_at FROM web_sessions ORDER BY created_at, hash`)
+	rows, err = db.Query(`SELECT id, hash, cookie_until, pub_key, login, via, platform, place, fails, renew_locked_until, passkey, device,
+		created_at, last_seen_at, expires_at, app, machine FROM web_sessions ORDER BY created_at, id`)
 	if err != nil {
 		return st, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var l webapp.Session
-		var created, seen, expires int64
-		if err := rows.Scan(&l.Hash, &l.Login, &l.Passkey, &l.Device, &created, &seen, &expires); err != nil {
+		var created, seen, expires, cookie, locked int64
+		if err := rows.Scan(&l.ID, &l.Hash, &cookie, &l.PubKey, &l.Login, &l.Via, &l.Platform, &l.Place, &l.Fails, &locked, &l.Passkey, &l.Device,
+			&created, &seen, &expires, &l.App, &l.Machine); err != nil {
 			return st, err
 		}
 		l.CreatedAt, l.LastSeenAt, l.ExpiresAt = fromNanos(created), fromNanos(seen), fromNanos(expires)
+		l.CookieUntil, l.RenewLockedUntil = fromNanos(cookie), fromNanos(locked)
 		st.Sessions = append(st.Sessions, l)
 	}
 	return st, rows.Err()
@@ -275,8 +300,8 @@ func (w webStore) Apply(c webapp.Change) error {
 				return err
 			}
 		}
-		for _, h := range c.DeleteSessions {
-			if _, err := tx.Exec(`DELETE FROM web_sessions WHERE hash = ?`, h); err != nil {
+		for _, id := range c.DeleteSessions {
+			if _, err := tx.Exec(`DELETE FROM web_sessions WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}
@@ -288,8 +313,8 @@ func (w webStore) Apply(c webapp.Change) error {
 					return err
 				}
 			}
-			res, err := tx.Exec(`UPDATE logins SET user_handle = ?, passkeys = ? WHERE app = ? AND id = ?`,
-				x.UserHandle, string(passkeys), gate.WebApp, x.Login)
+			res, err := tx.Exec(`UPDATE logins SET user_handle = ?, passkeys = ?, totp = ?, totp_at = ?, totp_step = ? WHERE app = ? AND id = ?`,
+				x.UserHandle, string(passkeys), x.TOTP, nanos(x.TOTPAt), x.TOTPStep, gate.WebApp, x.Login)
 			if err != nil {
 				return err
 			}
@@ -307,10 +332,14 @@ func (w webStore) Apply(c webapp.Change) error {
 			}
 		}
 		for _, l := range c.Sessions {
-			_, err := tx.Exec(`INSERT INTO web_sessions (hash, login, passkey, device, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (hash) DO UPDATE SET login = excluded.login, passkey = excluded.passkey, device = excluded.device,
-					created_at = excluded.created_at, last_seen_at = excluded.last_seen_at, expires_at = excluded.expires_at`,
-				l.Hash, l.Login, l.Passkey, l.Device, nanos(l.CreatedAt), nanos(l.LastSeenAt), nanos(l.ExpiresAt))
+			// By its ID: its cookie's hash (the table's key) changes as the next cookie comes.
+			if _, err := tx.Exec(`DELETE FROM web_sessions WHERE id = ?`, l.ID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO web_sessions (id, hash, cookie_until, pub_key, login, via, platform, place, fails, renew_locked_until,
+					passkey, device, created_at, last_seen_at, expires_at, app, machine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				l.ID, l.Hash, nanos(l.CookieUntil), l.PubKey, l.Login, l.Via, l.Platform, l.Place, l.Fails, nanos(l.RenewLockedUntil),
+				l.Passkey, l.Device, nanos(l.CreatedAt), nanos(l.LastSeenAt), nanos(l.ExpiresAt), l.App, l.Machine)
 			if err != nil {
 				return err
 			}
@@ -375,4 +404,14 @@ func (s *Store) SetDevice(id, device string) error {
 		}
 		return nil
 	})
+}
+
+// Seal seals plain under the credentials' key (secrets.key), aad binding it to its place
+// (webapp.Sealer): a login's authenticator secret.
+func (w webStore) Seal(aad string, plain []byte) ([]byte, error) { return w.s.seal(aad, string(plain)) }
+
+// Open opens what Seal sealed with the same aad.
+func (w webStore) Open(aad string, sealed []byte) ([]byte, error) {
+	v, err := w.s.open(aad, sealed)
+	return []byte(v), err
 }

@@ -25,7 +25,7 @@ func (s *Server) shellRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/shell/{run}", s.shellers(s.shellRead))
 	mux.HandleFunc("DELETE /v1/internal/shell/{run}", s.shellers(s.shellStop))
 	// An agent's ir sh (draft 二「远端执行命令」: agents only, and the host): at an app's computer by
-	// ID or name, where its owner lets command lines run, for a trusted one.
+	// ID or name, where its owner lets command lines run, for one not a guest.
 	mux.HandleFunc("POST /v1/internal/computers/{id}/shell", func(w http.ResponseWriter, r *http.Request) {
 		if c := callerOf(r); !c.Host() && !c.agent && c.session == "" {
 			forbid(w, errors.New("command lines at another computer are agents' (ir sh)"))
@@ -35,11 +35,11 @@ func (s *Server) shellRoutes(mux *http.ServeMux) {
 	})
 }
 
-// shellers lets through who runs or reads command lines: the host, a trusted login of ir_web (its
-// session's $), an agent of a trusted one's turn (ir sh).
+// shellers lets through who runs or reads command lines: the host, a login of ir_web not a guest (its
+// session's $), an agent of a non-guest's turn (ir sh).
 func (s *Server) shellers(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c := callerOf(r); !c.Host() && !c.Web() && !c.agent && c.session == "" || !s.trusted(c) {
+		if c := callerOf(r); !c.Host() && !c.Web() && !c.agent && c.session == "" || !s.nonGuest(c) {
 			forbid(w, errors.New("command lines are the host's, ir_web's and agents'"))
 			return
 		}
@@ -63,7 +63,7 @@ func (s *Server) machineShell(w http.ResponseWriter, r *http.Request) {
 			id = mc.ID()
 		}
 	}
-	if err := s.needTrust(callerOf(r)); err != nil {
+	if err := s.needNonGuest(callerOf(r)); err != nil {
 		s.error(w, err)
 		return
 	}

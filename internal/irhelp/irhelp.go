@@ -8,8 +8,11 @@ import "strings"
 // Help is ir --help: at most 20 lines (plan "ir"). The agent part is before Admin.
 const Help = `ir: the host's Iridium on the command line (over its unix socket).
   ir api [METHOD] <path|satori.method> [k=v | k:=json | k==query]... [--wait]   Iridium's API as it is: ir api help
+  ir sh <computer>[:dir] -- command …   a command line at a computer (host: Iridium's own), its output as it comes, its exit code (ir api's shell)
+  ir cp <from> <to>   a file copied: a path here or <computer>:<path>; again resumes (ir api's files/copy)
   ir run [--secret name,…] -- command …   a command line with secrets in it ({{name}}, {{file:name}}, env vars); their values masked in its output
 Admin, a person at a terminal:
+  ir cli [-c <channel>] [--agent <agent>]...   experimental, at a terminal: a channel's chat; that one; a new one with that agent (ir help cli)
   ir start [--headless] [--no-server] [--join <address>]... | stop | status   ir as this computer's service (at login too), its window unless --headless | stopped and taken away | what runs here
   ir server on|off | join <address> [--no-shell] [--agents a,b] [--roots d,…] [--proxy] | leave <address>   this computer's own Iridium on or off | joined to another Iridium, kept | not any more
   ir serve [--no-server] [--join <address>]...   the same in this terminal, till it closes
@@ -30,7 +33,7 @@ func Remote() string {
 	var b strings.Builder
 	b.WriteString("ir: the Iridium hosting this session, reached over HTTPS as this computer's app. A folder is this computer's.\n")
 	for _, l := range strings.Split(Agent(), "\n") {
-		if strings.HasPrefix(l, "  ir api ") {
+		if strings.HasPrefix(l, "  ir api ") || strings.HasPrefix(l, "  ir sh ") || strings.HasPrefix(l, "  ir cp ") {
 			b.WriteString(l + "\n")
 		}
 	}

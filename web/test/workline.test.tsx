@@ -24,7 +24,7 @@ function draw(node: ReactNode): HTMLDivElement {
 }
 /** The line: the one row of a fixed height. */
 const lineOf = (el: HTMLElement) => el.firstElementChild!.firstElementChild as HTMLElement;
-// The host: trusted, its agents' records read (a basic login's line does not open).
+// The host: non-guest, its agents' records read (a guest's line does not open).
 beforeEach(() => void queryClient.setQueryData(["me"], LOCAL_ME));
 afterEach(() => {
   for (const r of roots.splice(0)) act(() => r.unmount());

@@ -143,7 +143,7 @@ input[aria-invalid=true] { color: var(--danger); }
 .note { font-size: .8125rem; color: var(--muted); text-align: center; }
 #setup { margin-top: .875rem; }
 /* No passkey yet: only the title and one line, read left to right, close together. */
-#login[hidden] + #setup { margin-top: 0; text-align: left; font-size: .875rem; }
+.pick[hidden] ~ #setup { margin-top: 0; text-align: left; font-size: .875rem; }
 #join { margin-top: .5rem; }
 /* The line under the key: always there, the name's problem and the status in the same place. */
 .msg { display: grid; min-height: 1.25rem; margin-top: .625rem; }
@@ -170,3 +170,29 @@ input[aria-invalid=true] { color: var(--danger); }
 .done { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: .5rem 0 .25rem; color: var(--fg, currentColor); }
 .done[hidden] { display: none; }
 .done-title { margin: .25rem 0 0; font-size: 1.125rem; font-weight: 600; }
+
+/* 添加设备 on the login page, once pressed: the code a logged-in device types. */
+/* The two ways and 添加设备 in one cell: the taller's height, one fading into the other. */
+.pick { display: grid; }
+.pick[hidden] { display: none; }
+.pick > * { grid-area: 1 / 1; align-self: center; transition: opacity .18s cubic-bezier(0, 0, .2, 1), visibility .18s; }
+.pick > .off { opacity: 0; visibility: hidden; pointer-events: none; }
+.ways { display: flex; flex-direction: column; gap: .5rem; }
+.add { display: flex; flex-direction: column; gap: .5rem; }
+/* Its code large, one line under it, in a box as wide as the keys. */
+.add-box { display: flex; flex-direction: column; align-items: center; gap: .25rem; padding: 1rem .75rem; border-radius: .75rem; box-shadow: inset 0 0 0 1px var(--edge); }
+.add .code { margin: 0; font-size: 1.75rem; letter-spacing: .12em; }
+
+/* 添加设备's code typed on a logged-in device. */
+#code-form { gap: .5rem; }
+#dev-code { text-align: center; text-transform: uppercase; letter-spacing: .12em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+#dev-code:placeholder-shown { letter-spacing: normal; font-family: var(--font); text-transform: none; }
+#v-code .adds { text-align: center; }
+
+/* 续期: the code and its key; the other ways under it. */
+#renew-form { gap: .5rem; }
+#code { text-align: center; font-variant-numeric: tabular-nums; }
+#code:not(:placeholder-shown) { letter-spacing: .3em; }
+.link { text-decoration: none; margin-top: .875rem; align-self: center; font: inherit; font-size: .8125rem; color: var(--muted); background: none; border: 0; cursor: pointer; }
+.link:hover { color: var(--fg); }
+.adds span { white-space: pre-line; }

@@ -19,9 +19,9 @@ import { t, useLang } from "../../i18n";
 import { ModeMark, modeName } from "../../modes";
 import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
-import { useTrusted } from "../../data";
+import { useManages } from "../../data";
 import { openChat } from "../../route";
-import { agentName, cn, Lamp, own, PopSurface, sessionStatusText, useEver, useLongPress, useMenuAt, usePointAnchor, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
+import { agentName, cn, Lamp, own, PopSurface, sessionStatusText, useEver, useLongPress, useMenuAt, usePointAnchor, useRoomSide, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
 import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
 import { EditBody } from "./edit";
@@ -130,14 +130,14 @@ export function AgentCard({ channel, a, call, record, may, talk, done }: { chann
 function CardOf({ channel, a, call, record, may, talk, done, edit }: Parameters<typeof AgentCard>[0] & { edit: () => void }) {
   const mine = ownAgent(channel, a);
   const qc = useQueryClient();
-  // A basic login sees no agent's own session or record and changes no agent (docs/api.md "身份"):
+  // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
   // its card keeps 提及, and 发消息 where that is this channel's composer.
-  const trusted = useTrusted();
+  const full = useManages();
   const keys: CardKey[] = [];
-  if ((!mine && trusted) || (talk && may)) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.talk"), run: () => (done(), mine ? talk?.() : openChat(a.session)) });
+  if ((!mine && full) || (talk && may)) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.talk"), run: () => (done(), mine ? talk?.() : openChat(a.session)) });
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(a.nick)) });
-  if (may && trusted) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
-  if (mine && record && trusted) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session)) });
+  if (may && full) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
+  if (mine && record && full) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session)) });
   return (
     <ProfileCard
       face={
@@ -317,13 +317,13 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
 /** A member's menu, at a point: its items (MemberItems) in a menu of their own. */
 function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | null; close: () => void } & Parameters<typeof MemberItems>[0]) {
   const anchor = usePointAnchor(at);
+  const room = useRoomSide(at);
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
       <MenuPortal>
-        {/* Always below what opened it, never turned up over the finger (kumo, 2026-11-26: a menu
-            turned up had 移出 under the finger as it let go): too little room, it is lower, its
-            items scrolled, inside the window. */}
-        <Menu.Positioner anchor={anchor} side="bottom" align="start" sideOffset={4} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift" }} className="z-50">
+        {/* Toward the more room, chosen as it opens and not turned over after (useRoomSide); still
+            too little, it is lower, its items scrolled, inside the window. */}
+        <Menu.Positioner anchor={anchor} side={room.side} align="start" sideOffset={room.sideOffset} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift" }} className="z-50">
           <Menu.Popup finalFocus={false} className={cn(POPUP, "no-bar max-h-(--available-height) min-w-52 overflow-x-hidden overflow-y-auto p-1.5")}>
             {/* In the phone's layout its next levels are its pages, no menu beside a row (kumo, 2026-11-25). */}
             <Paged>
@@ -348,10 +348,10 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
   const real = useSession(a.session);
   const row = useList()?.find((x) => x.id === a.session);
   const s = real ?? (row && ghostOf(row));
-  // A basic login's: 提及 alone; it sees no agent's own session to read the rest from (docs/api.md
+  // A guest's: 提及 alone; it sees no agent's own session to read the rest from (docs/api.md
   // "身份").
-  const trusted = useTrusted();
-  if (!trusted)
+  const full = useManages();
+  if (!full)
     return call && a.nick ? (
       <Menu.Item onClick={() => requestAnimationFrame(() => call(a.nick))} style={{ "--i": 0 } as CSSProperties} className={ITEM}>
         <span className="text-ink-2">
@@ -367,10 +367,10 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
 function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof MemberItems>[0] & { s: LiveSession }) {
   useLang();
   const qc = useQueryClient();
-  // A basic login's: 提及 alone (docs/api.md "身份"; menu.ts memberMenu).
-  const trusted = useTrusted();
+  // A guest's: 提及 alone (docs/api.md "身份"; menu.ts memberMenu).
+  const full = useManages();
   // What its items open in the popover at its face, asked as the menu opens: 编辑资料.
-  useAhead(() => trusted && prefetchEdit(qc, channel, a.session, true), [a.session, channel, trusted]);
+  useAhead(() => full && prefetchEdit(qc, channel, a.session, true), [a.session, channel, full]);
   const mode = useMode(s);
   const m = useModelMenu(s);
   const mine = ownAgent(channel, a);
@@ -388,7 +388,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   // Each after a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
   // Its session: by the page's own way there; with none, opened, unless it is this one.
-  const view = !trusted ? undefined : record ? () => record(a.session) : mine ? undefined : () => openChat(a.session);
+  const view = !full ? undefined : record ? () => record(a.session) : mine ? undefined : () => openChat(a.session);
   const item = (i: number, icon: ReactNode, label: string, run: () => void, o: { tone?: string; disabled?: boolean; note?: string; key?: string; keep?: boolean } = {}) => (
     <Menu.Item key={o.key ?? label} onClick={run} closeOnClick={!o.keep} disabled={o.disabled} style={{ "--i": i } as CSSProperties} className={cn(ITEM, o.tone, "data-disabled:text-ink-3")}>
       <span className={o.disabled ? "text-ink-4" : (o.tone ?? "text-ink-2")}>{icon}</span>
@@ -438,7 +438,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     // The session the channel is stays in it: shown, not offered.
     remove: (i, disabled) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), disabled ? { disabled, note: t("channel.ownAgent") } : { tone: "text-err" }),
   };
-  const list = memberMenu({ may: may && trusted, own: mine, call: !!call && !!a.nick, models: m.models.length, modes: mode.modes.length, busy: BUSY.has(s.status), session: !!view });
+  const list = memberMenu({ may: may && full, own: mine, call: !!call && !!a.nick, models: m.models.length, modes: mode.modes.length, busy: BUSY.has(s.status), session: !!view });
   return <>{list.map((x, i) => draw[x.key](i, x.disabled))}</>;
 }
 

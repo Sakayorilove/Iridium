@@ -13,7 +13,7 @@ export const everyone = (people: string[]) => !people.length || people.includes(
 /** A channel's people as its members say them: those that are no agent's. */
 export const peopleOf = (m?: Pick<ChannelMembers, "members">) => (m?.members ?? []).filter((x) => !x.session && !x.member.startsWith("agent:")).map((x) => x.member);
 
-/** A member brought in by its own name alone (a basic login: docs/api.md "身份", its name among a
+/** A member brought in by its own name alone (a guest: docs/api.md "身份", its name among a
  *  channel's people gives it the channel; everyone or its app's all do not). None: no such one. */
 export type Apart = (member: string) => boolean;
 const none: Apart = () => false;

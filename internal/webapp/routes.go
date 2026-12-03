@@ -69,7 +69,11 @@ func (w *Web) serveGate(rw http.ResponseWriter, r *http.Request) {
 	case p == "/_ir/api/session" && get:
 		w.apiSession(rw, r)
 	case p == "/_ir/app/finish" && get && w.public:
-		w.appFinish(rw, r)
+		// The desktop app's web view with its ticket: the page makes the device's key, then
+		// POSTs /_ir/api/app/finish.
+		data, _ := webFS.ReadFile("web/gate.html")
+		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+		http.ServeContent(rw, r, "", time.Time{}, bytes.NewReader(data))
 	case (p == "/_ir/api/app/start" || p == "/_ir/api/app/poll") && r.Method == http.MethodPost && w.public:
 		// The app's own requests, not a page's: no cookie, no Origin; its secret is what counts.
 		key := gate.ClientKey(r, w.ipHeader)
@@ -96,22 +100,35 @@ func (w *Web) serveAPI(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := gate.ClientKey(r, w.ipHeader)
+	// A client that failed too often in a while is turned away from the ways in (limiter.go).
+	if w.tries.blocked(key, w.now()) {
+		writeJSON(rw, http.StatusTooManyRequests, apiError{"too_many"})
+		return
+	}
 	r.Body = http.MaxBytesReader(rw, r.Body, maxBody)
 	switch r.URL.Path {
 	case "/_ir/api/join/check":
 		w.apiJoinCheck(rw, r, key)
-	case "/_ir/api/join/options":
-		w.apiJoinOptions(rw, r, key)
-	case "/_ir/api/join/verify":
-		w.apiJoinVerify(rw, r, key)
+	case "/_ir/api/join/enter":
+		w.apiJoinEnter(rw, r, key)
 	case "/_ir/api/login/options":
 		w.apiLoginOptions(rw, r)
 	case "/_ir/api/login/verify":
 		w.apiLoginVerify(rw, r, key)
+	case "/_ir/api/device/challenge":
+		w.apiChallenge(rw, r)
+	case "/_ir/api/device/renew":
+		w.apiRenew(rw, r, key)
+	case "/_ir/api/device/bind":
+		w.apiBindKey(rw, r, key)
+	case "/_ir/api/app/code":
+		w.apiAppCode(rw, r, key)
 	case "/_ir/api/app/info":
 		w.apiAppInfo(rw, r)
 	case "/_ir/api/app/answer":
 		w.apiAppAnswer(rw, r, key)
+	case "/_ir/api/app/finish":
+		w.apiAppFinish(rw, r, key)
 	default:
 		writeJSON(rw, http.StatusNotFound, apiError{"not_found"})
 	}
@@ -125,11 +142,19 @@ func decodeJSON(rw http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-func sessionCookie(token string) *http.Cookie { return cookieFor(token, AbsoluteTimeout) }
-
-func cookieFor(token string, life time.Duration) *http.Cookie {
-	return &http.Cookie{Name: CookieName, Value: token, Path: "/", MaxAge: int(life / time.Second),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+// setCookie sets s's cookie token: till its end (CookieUntil) for a device with its key; for one
+// without, the browser's session's alone. The desktop app's is Lax: its window comes to this site
+// from its own page each time it is opened, and a Strict cookie is not sent then (kumo,
+// 2026-11-22); unsafe requests are still checked for their origin (originOK).
+func (w *Web) setCookie(rw http.ResponseWriter, token string, s Session, now time.Time) {
+	c := &http.Cookie{Name: CookieName, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	if len(s.PubKey) > 0 {
+		c.MaxAge = max(1, int(s.CookieUntil.Sub(now)/time.Second))
+	}
+	if s.App {
+		c.SameSite = http.SameSiteLaxMode
+	}
+	http.SetCookie(rw, c)
 }
 
 func clearedCookie() *http.Cookie {
@@ -137,8 +162,9 @@ func clearedCookie() *http.Cookie {
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
 }
 
-// failed counts a failure against the client and answers.
+// failed counts a failure against the client (limiter.go) and answers.
 func (w *Web) failed(rw http.ResponseWriter, key, what string, status int, code string, err error) {
+	w.tries.fail(key, w.now())
 	args := []any{"client", key}
 	var pe *protocol.Error
 	if errors.As(err, &pe) {
@@ -153,8 +179,20 @@ func (w *Web) failed(rw http.ResponseWriter, key, what string, status int, code 
 type sessionReply struct {
 	Authenticated bool   `json:"authenticated"`
 	Name          string `json:"name,omitempty"`
-	Local         bool   `json:"local,omitempty"` // local-only mode: no login
-	Setup         bool   `json:"setup,omitempty"` // no panel has a passkey yet
+	Local         bool   `json:"local,omitempty"`   // local-only mode: no login
+	Setup         bool   `json:"setup,omitempty"`   // no login of ir_web yet
+	Passkey       bool   `json:"passkey,omitempty"` // some login has a passkey: the button is there
+	// Device: this device's login, logged in: its ID, whether it has a key of its own (bound),
+	// whether it is from before device keys (legacy: the page binds one now), its cookie's end
+	// (ms), when the page gets the next ahead of.
+	Device *deviceReply `json:"device,omitempty"`
+}
+
+type deviceReply struct {
+	ID     string `json:"id"`
+	Bound  bool   `json:"bound"`
+	Legacy bool   `json:"legacy,omitempty"`
+	Until  int64  `json:"until"`
 }
 
 func (w *Web) apiSession(rw http.ResponseWriter, r *http.Request) {
@@ -162,27 +200,27 @@ func (w *Web) apiSession(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, http.StatusOK, sessionReply{Authenticated: true, Name: w.core.HostName(), Local: true})
 		return
 	}
-	sess, ok := w.identify(r, w.now())
+	sess, until, ok := w.identifyCookie(r, w.now())
 	reply := sessionReply{Authenticated: ok}
 	if ok {
 		info, _ := w.core.Endpoint(sess.Login)
 		reply.Name = info.Name
+		reply.Device = &deviceReply{ID: sess.ID, Bound: len(sess.PubKey) > 0, Legacy: sess.legacy(), Until: until.UnixMilli()}
 	}
 	w.mu.Lock()
-	reply.Setup = !w.hasPasskeyLocked()
+	reply.Passkey = w.hasPasskeyLocked()
 	w.mu.Unlock()
+	reply.Setup = !w.core.HasWebLogin()
 	writeJSON(rw, http.StatusOK, reply)
 }
 
 func (w *Web) apiLogout(rw http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(CookieName); err == nil && gate.WellFormedSecret(c.Value) {
-		h := gate.HashSecret(c.Value)
+	// Logging out ends this device's login: its row goes, and its key with it.
+	if s, ok := w.identify(r, w.now()); ok {
 		w.mu.Lock()
-		if _, ok := w.st.sessions[h]; ok {
-			w.commitLocked(Change{DeleteSessions: []string{h}})
-		}
+		w.commitLocked(Change{DeleteSessions: []string{s.ID}})
 		w.mu.Unlock()
-		w.cancel(func(f *inFlight) bool { return f.session == h })
+		w.cancel(func(f *inFlight) bool { return f.session == s.ID })
 	}
 	http.SetCookie(rw, clearedCookie())
 	writeJSON(rw, http.StatusOK, map[string]bool{"ok": true})
@@ -205,16 +243,18 @@ func (w *Web) inviteLocked(token string, now time.Time) (Invite, bool) {
 type joinRequest struct {
 	Token string  `json:"token"`
 	Name  *string `json:"name"`
+	// Key: the device's key's public half (devicekey.go); "" none, 未绑定.
+	Key string `json:"key,omitempty"`
 }
 
 type joinReply struct {
 	Name      string `json:"name,omitempty"` // the inviter's suggestion; the login's, for Add
 	NameError string `json:"nameError,omitempty"`
-	// Add: the link adds a passkey to the login Name, no new login: no name to choose.
+	// Add: the link was issued for the login Name, no new login: no name to choose.
 	Add bool `json:"add,omitempty"`
 }
 
-// boundLocked is the login invite inv adds a passkey to, if it is one, and whether that login is
+// boundLocked is the login invite inv was issued for, if it is one, and whether that login is
 // still there.
 func (w *Web) boundLocked(inv Invite) (gate.EndpointInfo, bool) {
 	info, ok := w.core.Endpoint(inv.Login)
@@ -254,101 +294,60 @@ type ceremony struct {
 	Options any    `json:"options"` // publicKey options for navigator.credentials
 }
 
-func (w *Web) apiJoinOptions(rw http.ResponseWriter, r *http.Request, key string) {
+type verifyRequest struct {
+	Flow     string          `json:"flow"`
+	Response json.RawMessage `json:"response"`
+	Key      string          `json:"key,omitempty"` // the device's key (joinRequest.Key)
+}
+
+// apiJoinEnter takes an issued link (签发): the device that opened it is logged in, a new login
+// made by its name first unless the link was issued for one. One link, one device.
+func (w *Web) apiJoinEnter(rw http.ResponseWriter, r *http.Request, key string) {
 	var req joinRequest
 	if !decodeJSON(rw, r, &req) {
+		return
+	}
+	pub, err := parseDeviceKey(req.Key)
+	if err != nil {
+		writeJSON(rw, http.StatusBadRequest, apiError{"bad_key"})
 		return
 	}
 	now := w.now()
 	w.mu.Lock()
 	inv, ok := w.inviteLocked(req.Token, now)
-	var name string
-	var err error
-	if ok && inv.Login != "" {
-		var info gate.EndpointInfo
-		info, ok = w.boundLocked(inv)
-		name = info.Name
-	} else if ok {
-		raw := inv.Name
-		if req.Name != nil {
-			raw = *req.Name
-		}
-		name, err = w.checkNameLocked(raw, inv.ID)
-	}
-	w.mu.Unlock()
 	if !ok {
+		w.mu.Unlock()
 		w.failed(rw, key, "invite", http.StatusForbidden, "invalid_invite", nil)
 		return
 	}
-	if err != nil {
-		writeJSON(rw, http.StatusConflict, joinReply{NameError: gate.NameCode(err)})
-		return
-	}
-	// Each registration gets its own random user handle and no excludeCredentials. A
-	// synced provider (iCloud Keychain, Google Password Manager) shared by two devices may
-	// know a passkey it cannot use on this one: excluding it would block the new device,
-	// and reusing the handle would make the provider overwrite the existing passkey.
-	handle := gate.RandomBytes(32)
-	creation, session, err := w.wa.BeginRegistration(waUser{name: name, cred: Cred{UserHandle: handle}},
-		webauthn.WithCredentialParameters(webauthn.CredentialParametersRecommendedL3()))
-	if err != nil {
-		w.log.Error("webapp: registration options", "err", err)
-		writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
-		return
-	}
-	id := w.flows.put(&flow{kind: flowJoin, session: session, inviteID: inv.ID, name: name, handle: handle}, now)
-	writeJSON(rw, http.StatusOK, ceremony{Flow: id, Options: creation.Response})
-}
-
-type verifyRequest struct {
-	Flow     string          `json:"flow"`
-	Response json.RawMessage `json:"response"`
-}
-
-func (w *Web) apiJoinVerify(rw http.ResponseWriter, r *http.Request, key string) {
-	var req verifyRequest
-	if !decodeJSON(rw, r, &req) {
-		return
-	}
-	now := w.now()
-	f := w.flows.take(req.Flow, flowJoin, now)
-	if f == nil {
-		w.failed(rw, key, "join", http.StatusForbidden, "flow_expired", errors.New("unknown or expired flow"))
-		return
-	}
-	parsed, err := protocol.ParseCredentialCreationResponseBytes(req.Response)
-	var cred *webauthn.Credential
-	if err == nil {
-		cred, err = w.wa.CreateCredential(waUser{name: f.name, cred: Cred{UserHandle: f.handle}}, *f.session, parsed)
-	}
-	if err != nil {
-		w.failed(rw, key, "join", http.StatusBadRequest, "verification_failed", err)
-		return
-	}
-
-	// The ceremony took time: check the invite and the name again.
-	w.mu.Lock()
-	inv, ok := w.st.invites[f.inviteID]
-	if !ok || (!inv.Setup && !now.Before(inv.ExpiresAt)) {
-		w.mu.Unlock()
-		writeJSON(rw, http.StatusForbidden, apiError{"invalid_invite"})
-		return
-	}
-	for _, c := range w.st.creds {
-		for _, pk := range c.Passkeys {
-			if bytes.Equal(pk.Credential.ID, cred.ID) {
-				w.mu.Unlock()
-				writeJSON(rw, http.StatusConflict, apiError{"already_registered"})
-				return
-			}
-		}
-	}
-	pk := Passkey{Credential: *cred, CreatedAt: now, LastUsedAt: now, UserHandle: f.handle, Platform: platformOf(r.UserAgent())}
 	if inv.Login != "" {
-		w.addPasskeyLocked(rw, r, key, inv, pk, now)
+		info, ok := w.boundLocked(inv)
+		if !ok {
+			w.mu.Unlock()
+			w.failed(rw, key, "invite", http.StatusForbidden, "invalid_invite", nil)
+			return
+		}
+		token, s := w.newSessionLocked(info.ID, ViaIssue, nil, pub, r, now)
+		err := w.commitLocked(Change{DeleteInvites: []string{inv.ID}, Sessions: []Session{s}})
+		w.mu.Unlock()
+		if err != nil {
+			writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
+			return
+		}
+		w.core.Seen(info.ID)
+		w.log.Info("webapp: device issued", "endpoint", info.ID, "name", info.Name, "device", s.ID, "bound", len(pub) > 0, "client", key)
+		if w.cfg.OnPasskey != nil {
+			w.cfg.OnPasskey(info.ID)
+		}
+		w.setCookie(rw, token, s, now)
+		writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name, "device": s.ID})
 		return
 	}
-	name, err := w.checkNameLocked(f.name, inv.ID)
+	raw := inv.Name
+	if req.Name != nil {
+		raw = *req.Name
+	}
+	name, err := w.checkNameLocked(raw, inv.ID)
 	if err != nil {
 		w.mu.Unlock()
 		writeJSON(rw, http.StatusConflict, joinReply{NameError: gate.NameCode(err)})
@@ -364,11 +363,10 @@ func (w *Web) apiJoinVerify(rw http.ResponseWriter, r *http.Request, key string)
 		}
 		return
 	}
-	c := Cred{Login: info.ID, UserHandle: f.handle, Passkeys: []Passkey{pk}}
-	token, s := w.newSessionLocked(info.ID, cred.ID, r, now)
+	token, s := w.newSessionLocked(info.ID, ViaIssue, nil, pub, r, now)
 	// With a login there, the first-run link has done its part, whichever invite was used.
 	del := append(w.setupInvitesLocked(), inv.ID)
-	err = w.commitLocked(Change{DeleteInvites: del, Creds: []Cred{c}, Sessions: []Session{s}})
+	err = w.commitLocked(Change{DeleteInvites: del, Creds: []Cred{{Login: info.ID}}, Sessions: []Session{s}})
 	w.mu.Unlock()
 	if err != nil {
 		w.core.Revoke(info.ID)
@@ -376,12 +374,13 @@ func (w *Web) apiJoinVerify(rw http.ResponseWriter, r *http.Request, key string)
 		return
 	}
 	w.removeSetupFile()
-	w.log.Info("webapp: login joined", "endpoint", info.ID, "name", info.Name, "client", key, "setup", inv.Setup, "perms", len(inv.Perms) > 0)
+	w.log.Info("webapp: login joined", "endpoint", info.ID, "name", info.Name, "client", key, "setup", inv.Setup,
+		"perms", len(inv.Perms) > 0, "device", s.ID, "bound", len(pub) > 0)
 	if w.cfg.OnJoin != nil {
 		w.cfg.OnJoin(Joined{Endpoint: info, Perms: inv.Perms, Setup: inv.Setup})
 	}
-	http.SetCookie(rw, sessionCookie(token))
-	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name})
+	w.setCookie(rw, token, s, now)
+	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name, "device": s.ID})
 }
 
 func (w *Web) apiLoginOptions(rw http.ResponseWriter, r *http.Request) {
@@ -412,6 +411,11 @@ var (
 func (w *Web) apiLoginVerify(rw http.ResponseWriter, r *http.Request, key string) {
 	var req verifyRequest
 	if !decodeJSON(rw, r, &req) {
+		return
+	}
+	pub, err := parseDeviceKey(req.Key)
+	if err != nil {
+		writeJSON(rw, http.StatusBadRequest, apiError{"bad_key"})
 		return
 	}
 	now := w.now()
@@ -468,7 +472,7 @@ func (w *Web) apiLoginVerify(rw http.ResponseWriter, r *http.Request, key string
 	c.Passkeys = slices.Clone(c.Passkeys)
 	c.Passkeys[i].Credential = *cred
 	c.Passkeys[i].LastUsedAt = now
-	token, s := w.newSessionLocked(login, cred.ID, r, now)
+	token, s := w.newSessionLocked(login, ViaPasskey, cred.ID, pub, r, now)
 	err = w.commitLocked(Change{Creds: []Cred{c}, Sessions: []Session{s}})
 	w.mu.Unlock()
 	if err != nil {
@@ -476,40 +480,12 @@ func (w *Web) apiLoginVerify(rw http.ResponseWriter, r *http.Request, key string
 		return
 	}
 	w.core.Seen(login)
-	w.log.Info("webapp: login logged in", "endpoint", login, "name", info.Name, "client", key)
-	http.SetCookie(rw, sessionCookie(token))
-	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name})
-}
-
-// addPasskeyLocked ends a join by a link to add a passkey (inv.Login): pk goes to that login, and
-// this browser is logged in as it. w.mu is held; it is released.
-func (w *Web) addPasskeyLocked(rw http.ResponseWriter, r *http.Request, key string, inv Invite, pk Passkey, now time.Time) {
-	info, ok := w.boundLocked(inv)
-	if !ok {
-		w.mu.Unlock()
-		writeJSON(rw, http.StatusForbidden, apiError{"invalid_invite"})
-		return
-	}
-	c := w.st.creds[inv.Login]
-	c.Login = inv.Login
-	if len(c.UserHandle) == 0 {
-		c.UserHandle = pk.UserHandle
-	}
-	c.Passkeys = append(slices.Clone(c.Passkeys), pk)
-	token, s := w.newSessionLocked(inv.Login, pk.Credential.ID, r, now)
-	err := w.commitLocked(Change{DeleteInvites: []string{inv.ID}, Creds: []Cred{c}, Sessions: []Session{s}})
-	w.mu.Unlock()
-	if err != nil {
-		writeJSON(rw, http.StatusInternalServerError, apiError{"internal"})
-		return
-	}
-	w.core.Seen(inv.Login)
-	w.log.Info("webapp: passkey added", "endpoint", inv.Login, "name", info.Name, "client", key, "passkeys", len(c.Passkeys))
+	w.log.Info("webapp: login logged in", "endpoint", login, "name", info.Name, "client", key, "device", s.ID, "bound", len(pub) > 0)
 	if w.cfg.OnPasskey != nil {
-		w.cfg.OnPasskey(inv.Login)
+		w.cfg.OnPasskey(login)
 	}
-	http.SetCookie(rw, sessionCookie(token))
-	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name})
+	w.setCookie(rw, token, s, now)
+	writeJSON(rw, http.StatusOK, map[string]any{"ok": true, "name": info.Name, "device": s.ID})
 }
 
 // waUser presents a login to the WebAuthn library.

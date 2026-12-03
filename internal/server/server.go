@@ -61,9 +61,11 @@ type Server struct {
 	m   *session.Manager
 	hub *hub.Hub
 
-	turns  origins // whose turn each session runs (origin.go)
-	trust  trust   // who is trusted, as read from the store (perms.go)
-	handed handed  // the input each agent was last handed, its turn going on (basic.go)
+	turns  origins    // whose turn each session runs (origin.go)
+	guests guestCache // who is not a guest, as read from the store (perms.go)
+	// watching: the open streams' WATCH by whose trust filters them, begun again as it changes.
+	watching watching
+	handed   handed // the input each agent was last handed, its turn going on (guest.go)
 	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
 	stoppedBy    sync.Map
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
@@ -177,8 +179,6 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	h.Set("voice", map[string][]voice.Member{})
 	s.asks = newNeeds(h)
 	s.pairs = newPairs()
-	s.pairs.open = cfg.Pairing
-	s.publishPairing()
 	s.vault = newVault()
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
@@ -187,6 +187,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
 	s.sat = satori.New(satoriBackend{s}, logf)
+	s.ch.OnPeople = s.sat.PeopleChanged
 	s.sat.Channels(s.ch)
 	s.sat.OnSaid(s.routeSaid)
 	s.sat.OnAsk(s.askCalls) // manual.go
@@ -224,7 +225,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.Watch(s.chain.saw)
 	// A call held for its agent's background tasks is let go once they are over (calls.settle).
 	m.Watch(s.tasksChanged)
-	// Which input each agent was handed last, as it is handed (basic.go handed).
+	// Which input each agent was handed last, as it is handed (guest.go handed).
 	m.Watch(s.handed.notice)
 	// Whose turn each runs, kept across a restart while it goes on (origin.go).
 	m.Watch(s.originNotice)
@@ -299,6 +300,7 @@ func (s *Server) Handler(local bool) http.Handler {
 		reply(w, http.StatusOK, st.Commands)
 	})
 	s.appRoutes(mux)
+	s.appMakeRoutes(mux)
 	s.secretRoutes(mux)
 	s.githubRoutes(mux)
 	s.approvalRoutes(mux)
@@ -746,17 +748,17 @@ func stopperName(s *Server, session string, c ...caller) string {
 	return ""
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|pairing|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
-// out (unknown, or not this caller's: needs and pairing are a person's on ir_web or at the
-// host).
+// out (unknown, or not this caller's: needs are a person's on ir_web or at the host; pairing,
+// asked by a page from before 2026-12-02, is no more).
 func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored []api.StateEvent) {
 	for _, k := range keys {
 		switch {
 		case !stateKey.MatchString(k):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "unknown"})
-		case (k == "pairing" || k == "public") && !s.panel(c), k == "needs" && !s.watchesNeeds(c):
+		case k == "public" && !s.panel(c), k == "needs" && !s.watchesNeeds(c):
 			ignored = append(ignored, api.StateEvent{Key: k, Ignored: "forbidden"})
 		case !slices.Contains(carried, k):
 			carried = append(carried, k)
@@ -767,10 +769,40 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 
 // watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
 // through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.
+// What c is let see is read as it begins; c's trust changing (a login made a guest or not, a
+// guest's channels, an app not a guest or not: guestChanged) begins it again on the same
+// connection, every state sent whole as now filtered. A state that did not change is not sent
+// again by the hub, so a list filtered for what it was before stayed on the page (kumo, 2026-12-02).
 func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
 	if len(keys) > api.MaxWatch {
 		keys = keys[:api.MaxWatch]
 	}
+	again, done := s.watching.add(accessKey(c))
+	defer done()
+	for {
+		wctx, cancel := context.WithCancel(ctx)
+		var restarted atomic.Bool
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			select {
+			case <-again:
+				restarted.Store(true)
+				cancel()
+			case <-wctx.Done():
+			}
+		}()
+		err := s.watchOnce(wctx, c, keys, emit)
+		cancel()
+		<-exited
+		if err != nil || ctx.Err() != nil || !restarted.Load() {
+			return err
+		}
+	}
+}
+
+// watchOnce is watchStates as c's trust is now, till ctx ends.
+func (s *Server) watchOnce(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
 	carried, ignored := s.stateKeys(c, keys)
 	for _, e := range ignored {
 		b, _ := json.Marshal(e)
@@ -787,8 +819,8 @@ func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit 
 	sub := s.hub.Subscribe(carried)
 	defer sub.Close()
 	sub.Filter = s.streamFilter(c)
-	if !s.trusted(c) {
-		// The drafts of what is said in a channel it enters, as said there (basic.go draftsFor).
+	if !s.nonGuest(c) {
+		// The drafts of what is said in a channel it enters, as said there (guest.go draftsFor).
 		sub.Drafts = s.draftsFor(c)
 	}
 	// A session's state carries its transcript's tail: the credentials' values masked, as every

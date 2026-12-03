@@ -32,9 +32,9 @@ type App struct {
 	Connections int   `json:"connections,omitempty"` // its live connections (a Bot's)
 	CreatedAt   int64 `json:"createdAt,omitempty"`
 	LastSeenAt  int64 `json:"lastSeenAt,omitempty"`
-	// Trusted: the app and its logins see every channel (docs/api.md "身份"); else only those
-	// whose people name it or its logins. Not the host's or ir_web's.
-	Trusted   bool  `json:"trusted,omitempty"`
+	// Guest: 访客模式, the app and its logins see only the channels whose people name it or its
+	// logins (docs/api.md "身份"); else every channel. Not the host's, ir_web's or a computer's.
+	Guest     bool  `json:"guest,omitempty"`
 	UsedToday int64 `json:"usedToday"` // tokens of the turns it started today
 	// Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
 	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
@@ -129,47 +129,49 @@ type Login struct {
 	ApprovedAt  int64  `json:"approvedAt,omitempty"` // 0: waits to be approved
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
-	// Class: a login of ir_web's, trusted or basic (docs/api.md "身份"); another app's are what
-	// their app is. Channels: a basic one's, the channels it enters (to who manages only).
-	Class    Class    `json:"class,omitempty"`
+	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's are what their app
+	// is. Guilds: a guest's folder groups, each channel in which it enters; Channels: those it was
+	// given one by one (to who manages only).
+	Guest    bool     `json:"guest,omitempty"`
+	Guilds   []int64  `json:"guilds,omitempty"`
+	Channels []string `json:"channels,omitempty"`
+	// Of a login of ir_web: Authenticator, it has one (身份验证器); RenewLocked, wrong codes stopped
+	// some device of it from renewing (for an hour, or till one not a guest unlocks it:
+	// …/devices/{device}/unlock).
+	Authenticator bool `json:"authenticator,omitempty"`
+	RenewLocked   bool `json:"renewLocked,omitempty"`
+}
+
+// SetGuest is PUT /v1/internal/apps/ir_web/logins/{login}/guest: the login out of 访客模式, or in
+// it with the folder groups it is given (Guilds: it enters every channel of its own in them,
+// those made there later too). Channels: of those it was given one by one before, the ones it
+// keeps; none is given this way any more (kumo, 2026-12-02).
+type SetGuest struct {
+	Guest    bool     `json:"guest"`
+	Guilds   []int64  `json:"guilds,omitempty"`
 	Channels []string `json:"channels,omitempty"`
 }
 
-// SetClass is PUT /v1/internal/apps/ir_web/logins/{login}/class: the login trusted, or basic with
-// the channels it enters (each a channel of its own, not an agent's session nor two people's).
-type SetClass struct {
-	Class    Class    `json:"class"`
-	Channels []string `json:"channels,omitempty"`
-}
-
-// ClassState answers PUT …/class: the login's class and channels now. Warn: each agent of a
-// channel given that runs unattended (an approval mode that asks nobody): what a basic login
-// asks of it there it does with no one asked.
-type ClassState struct {
-	Class    Class       `json:"class"`
+// GuestState answers PUT …/guest: whether the login is a guest, its folder groups and channels
+// now. Warn: each agent of a channel it enters that runs unattended (an approval mode that asks
+// nobody): what a guest asks of it there it does with no one asked.
+type GuestState struct {
+	Guest    bool        `json:"guest"`
+	Guilds   []int64     `json:"guilds"`
 	Channels []string    `json:"channels"`
-	Warn     []ClassWarn `json:"warn,omitempty"`
+	Warn     []GuestWarn `json:"warn,omitempty"`
 }
 
-// ClassWarn is an agent that runs unattended in a channel a basic login is given: the channel
-// (its id, its name), the agent's kind, its nick there, its approval mode (the agent's own id
-// for it: auto, dontAsk, bypassPermissions, danger-full-access).
-type ClassWarn struct {
+// GuestWarn is an agent that runs unattended in a channel a guest is given: the channel (its id,
+// its name), the agent's kind, its nick there, its approval mode (the agent's own id for it:
+// auto, dontAsk, bypassPermissions, danger-full-access).
+type GuestWarn struct {
 	Channel string `json:"channel"`
 	Name    string `json:"name,omitempty"`
 	Agent   Agent  `json:"agent"`
 	Nick    string `json:"nick"`
 	Mode    string `json:"mode"`
 }
-
-// Class is a login of ir_web's (docs/api.md "身份"): trusted, everything; basic, only the
-// channels it was given.
-type Class string
-
-const (
-	ClassTrusted Class = "trusted"
-	ClassBasic   Class = "basic"
-)
 
 // Device is what an app or login runs on, set in its settings (PUT /v1/internal/me/device, ir apps
 // device): a computer, the default, a laptop, a phone, or none shown (no badge).
@@ -209,18 +211,86 @@ type Passkey struct {
 	LastUsedAt int64  `json:"lastUsedAt"`
 }
 
-// Passkeys is GET /v1/internal/apps/ir_web/logins/{login}/passkeys: its passkeys, oldest first,
-// and its links to add one not used yet.
+// Passkeys is GET /v1/internal/apps/ir_web/logins/{login}/passkeys: its passkeys, oldest first.
 type Passkeys struct {
-	Passkeys []Passkey     `json:"passkeys"`
-	Links    []PasskeyLink `json:"links"`
+	Passkeys []Passkey `json:"passkeys"`
 }
 
-// PasskeyLink is a link to add a passkey to a login, not used yet (its secret is not listed).
-type PasskeyLink struct {
+// IssuedLink is a link issued for a login (签发), not used yet (its secret is not listed).
+type IssuedLink struct {
 	ID        string `json:"id"`
 	CreatedAt int64  `json:"createdAt"`
 	ExpiresAt int64  `json:"expiresAt"`
+}
+
+// PasskeyCeremony is POST …/passkeys/options: the creation options for
+// navigator.credentials.create (publicKey), and the ceremony's ID to bind it with.
+type PasskeyCeremony struct {
+	Flow    string `json:"flow"`
+	Options any    `json:"options"`
+}
+
+// BindPasskey is POST …/passkeys: the ceremony's ID and the browser's response.
+type BindPasskey struct {
+	Flow     string          `json:"flow"`
+	Response json.RawMessage `json:"response" tstype:"unknown"`
+}
+
+// DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
+// 续期 (renew); "" from before.
+type DeviceVia string
+
+const (
+	ViaIssue   DeviceVia = "issue"
+	ViaDevice  DeviceVia = "device"
+	ViaPasskey DeviceVia = "passkey"
+	ViaRenew   DeviceVia = "renew"
+)
+
+// DeviceLogin is a device's login (设备登录) of a login of ir_web, as listed: 180 days from when it
+// was made (Bound: its device holds a key of its own; not: 未绑定, the browser's session only;
+// Legacy: from before device keys, bound as it is next used).
+type DeviceLogin struct {
+	ID       string    `json:"id"`
+	Platform string    `json:"platform,omitempty"` // its browser ("Mac · Chrome"), or the desktop app's computer
+	Device   Device    `json:"device,omitempty"`
+	Via      DeviceVia `json:"via,omitempty"`
+	App      bool      `json:"app,omitempty"`   // the desktop app
+	Place    string    `json:"place,omitempty"` // its country as it came (ISO 3166 code), "" not known
+	Bound    bool      `json:"bound"`
+	Legacy   bool      `json:"legacy,omitempty"`
+	Current  bool      `json:"current,omitempty"` // the one asking
+	Expired  bool      `json:"expired,omitempty"` // its 180 days are over: kept for 续期
+	// RenewLockedUntil: wrong codes stopped its renewal till then (ms; 0 not).
+	RenewLockedUntil int64 `json:"renewLockedUntil,omitempty"`
+	CreatedAt        int64 `json:"createdAt"`
+	LastSeenAt       int64 `json:"lastSeenAt"`
+	ExpiresAt        int64 `json:"expiresAt"`
+}
+
+// Devices is GET /v1/internal/apps/ir_web/logins/{login}/devices: its devices' logins (newest
+// first), the links issued for it not used yet, its authenticator, whether it may bind a passkey
+// and an authenticator (MayBind: it is the one asking, in person).
+type Devices struct {
+	Devices         []DeviceLogin `json:"devices"`
+	Links           []IssuedLink  `json:"links"`
+	Authenticator   bool          `json:"authenticator"`
+	AuthenticatorAt int64         `json:"authenticatorAt,omitempty"`
+	MayBind         bool          `json:"mayBind,omitempty"`
+}
+
+// AuthenticatorSetup answers POST …/authenticator: a new secret to bind, shown this once (its
+// text, its otpauth:// URI and that as a QR code); bound as a code from it is given (PUT).
+type AuthenticatorSetup struct {
+	Secret    string `json:"secret"`
+	URI       string `json:"uri"`
+	QR        string `json:"qr,omitempty"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+// AuthenticatorCode is PUT …/authenticator: a code from the secret just shown.
+type AuthenticatorCode struct {
+	Code string `json:"code"`
 }
 
 // PasskeyDevice is PUT …/passkeys/{id}/device: a device, or "" by the browser it is used in.
@@ -239,7 +309,7 @@ type PendingInvite struct {
 
 // Apps is GET /v1/internal/apps (ir apps): the host first, ir_web (with a public origin), the apps; the
 // logins of ir_web; the invites not taken. Public (draft 二「消息」): any caller gets the apps
-// (names, types, avatars, online, computers) and the approved logins; their classes and
+// (names, types, avatars, online, computers) and the approved logins; their 访客模式 and
 // usage, the logins waiting and the invites only one that manages (Full).
 type Apps struct {
 	Apps    []App           `json:"apps"`
@@ -261,25 +331,31 @@ type Me struct {
 	// Iridium's.
 	Named bool `json:"named,omitempty"`
 	Web   bool `json:"web,omitempty"` // a login of ir_web
-	// Trusted: it sees every channel and manages (docs/api.md "身份"); the host always.
-	Trusted   bool   `json:"trusted,omitempty"`
+	// Guest: 访客模式, it sees only the channels it is given and manages nothing (docs/api.md
+	// "身份"); the host never.
+	Guest     bool   `json:"guest,omitempty"`
 	UsedToday int64  `json:"usedToday"`
 	Device    Device `json:"device,omitempty"`
 	Public    bool   `json:"public"` // a public origin is set: passkeys are on
 }
 
-// NewInvite asks for a slot for a new login of ir_web: trusted (the default), or basic with the
-// channels it is to enter. An agent's goes to a confirmation that a trusted person (or the host)
-// allows, who picks its class and channels there (NeedAnswer).
+// NewInvite asks for a slot for a new login of ir_web: not a guest (the default), or a guest with
+// the folder groups it is given (Guilds). An agent's goes to a confirmation that one not a guest
+// (or the host) allows, who says there whether it is a guest and its channels (NeedAnswer). Channels: refused, but
+// for none (one channel is given by naming the login among its people, or by an agent's invite).
 type NewInvite struct {
 	Name     string   `json:"name,omitempty"`
-	Class    Class    `json:"class,omitempty"`
+	Guest    bool     `json:"guest,omitempty"`
+	Guilds   []int64  `json:"guilds,omitempty"`
 	Channels []string `json:"channels,omitempty"`
+	// Login: 签发 again for this login there (its ID or name): the link logs in one more device
+	// of it; Name, Guest, Guilds and Channels are not read then.
+	Login string `json:"login,omitempty"`
 }
 
-// AppTrust is PUT /v1/internal/apps/{id}/trusted: the app (and its logins) trusted or not.
-type AppTrust struct {
-	Trusted bool `json:"trusted"`
+// AppGuest is PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not.
+type AppGuest struct {
+	Guest bool `json:"guest"`
 }
 
 // Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
@@ -289,11 +365,31 @@ type Invite struct {
 	Name      string `json:"name,omitempty"`
 	URL       string `json:"url"`
 	ExpiresAt int64  `json:"expiresAt"`
-	// QR is URL as a QR code, an SVG data URL for <img src>.
-	QR string `json:"qr,omitempty"`
 }
 
-// Token is an app's new TOKEN, as a pairing allowed gives it to the app alone.
+// NewApp is POST /v1/internal/apps: an app made by hand (a Bot connecting the standard Satori
+// way, its TOKEN filled in there; kumo, 2026-12-02), answered with its Token, shown this once.
+type NewApp struct {
+	Name string `json:"name"`
+	// Secret: an agent's call (202, a need a person allows): the credential its TOKEN is stored
+	// as, never shown to it (ir run --secret); none said: <NAME>_TOKEN.
+	Secret string `json:"secret,omitempty"`
+}
+
+// RenewAppToken is POST /v1/internal/apps/{id}/token's body, an agent's alone: the credential the
+// new TOKEN is stored as (NewApp.Secret).
+type RenewAppToken struct {
+	Secret string `json:"secret,omitempty"`
+}
+
+// AppToken answers POST /v1/internal/apps/{id}/token: the app's new TOKEN, shown this once; the
+// old one is void and its connections are closed.
+type AppToken struct {
+	Token string `json:"token"`
+}
+
+// Token is an app's new TOKEN, as a pairing allowed gives it to the app alone, or as an app made
+// by hand is answered (NewApp).
 type Token struct {
 	App   App    `json:"app"`
 	Token string `json:"token,omitempty"`
@@ -309,6 +405,10 @@ const (
 	NeedInvite    NeedKind = "invite"     // an agent's ir invite
 	NeedSecretSet NeedKind = "secret_set" // an agent's ir secret set: a person types the value
 	NeedSecretUse NeedKind = "secret_use" // an agent's ir run with credentials
+	// An agent's app made by hand, or its new TOKEN: the TOKEN stored as the credential
+	// Need.Secrets[0], never shown to it (kumo, 2026-12-02). Need.App: app_token's app.
+	NeedAppMake  NeedKind = "app_make"
+	NeedAppToken NeedKind = "app_token"
 	// NeedMachineGrant: a computer turned down an agent's request (command lines off there, a
 	// path outside its folders): allowed, the computer asks the person at its terminal.
 	NeedMachineGrant NeedKind = "machine_grant"
@@ -319,7 +419,7 @@ const (
 
 // Need is what waits for a person (docs/next/k_glossary.md "需要"): an app's or a login's request,
 // or what an agent's ir asked for that only a person may give. It waits in the carried state
-// "needs" till the host or a trusted login of ir_web answers it. No secrets.
+// "needs" till the host or a login of ir_web not a guest answers it. No secrets.
 type Need struct {
 	ID   string   `json:"id"`
 	Kind NeedKind `json:"kind"`
@@ -356,7 +456,7 @@ type Need struct {
 	// the app or login of ir_web that began the turn, if known.
 	Card   *Card  `json:"card,omitempty"`
 	Origin string `json:"origin,omitempty"`
-	// Channels: invite, the channels the asking agent was called in, which a basic login it
+	// Channels: invite, the channels the asking agent was called in, which a guest it
 	// makes enters unless the answer says other ones.
 	Channels []string `json:"channels,omitempty"`
 }
@@ -387,8 +487,8 @@ type NeedAnswer struct {
 	Name string `json:"name,omitempty"`
 	// AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
 	AgentsOff []string `json:"agentsOff,omitempty"`
-	// Class, Channels: invite, the login it makes (none said: basic, with Need.Channels).
-	Class    Class    `json:"class,omitempty"`
+	// Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
+	Guest    *bool    `json:"guest,omitempty"`
 	Channels []string `json:"channels,omitempty"`
 }
 
@@ -489,12 +589,6 @@ type PairState struct {
 	Token  string `json:"token,omitempty"`
 }
 
-// PairWindow is whether apps may ask to pair now (GET /v1/internal/pairing, the carried state "pairing"):
-// a switch, on till turned off (PUT /v1/internal/pairing), kept across restarts.
-type PairWindow struct {
-	Open bool `json:"open"`
-}
-
 // NeedState is how a Need went, as the asker sees it: never a secret.
 type NeedState struct {
 	ID        string   `json:"id"`
@@ -503,6 +597,11 @@ type NeedState struct {
 	Name      string   `json:"name,omitempty"`
 	ExpiresAt int64    `json:"expiresAt,omitempty"` // allowed invite: until when the link works
 	Error     string   `json:"error,omitempty"`
+	// App, Secret, Endpoint: an allowed app_make or app_token: the app's ID, the credential its
+	// TOKEN is stored as, the Satori address to connect at. Never the TOKEN.
+	App      string `json:"app,omitempty"`
+	Secret   string `json:"secret,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // NeedReply answers the one that allowed a Need: the secret is for it alone.
