@@ -38,7 +38,7 @@ export type Run = { id: string; name: string; phase: string; done: number; total
  *  listed one (standing). unlisted: those not listed, in 归档 or found by the jump box (a group at
  *  another machine no one opened a session in, their subagents too). */
 /** workspaces: every group listed, in the order dragged to, each drawn at the top; top: those
- *  drawn (a guest's list: its one group, flatTree). */
+ *  drawn (a guest's: guestTree). */
 export type Tree = { workspaces: WsNode[]; top: WsNode[]; archived: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
 
 /** The channel a session was spawned for and is still a member of (Session.spawned, Session.in):
@@ -385,13 +385,15 @@ const drawnIn = (w: WsNode): Session[] => w.rows.flatMap((r) => (r.kind === "ses
 /** The sessions as the sidebar shows them from top to bottom, for Alt+↑↓ and the jump box. */
 export const flat = (t: Tree) => t.top.flatMap(drawnIn).flatMap((s) => family(t, s));
 
-/** A guest's list (docs/api.md "身份"; kumo, 2026-11-30): its channels in one group with no
- *  row of its own, no folder: the pinned first, then the latest (where dragged to, else its last
- *  activity). */
-export function flatTree(t: Tree): Tree {
-  const all = t.top.flatMap(drawnIn);
-  if (!all.length) return { ...t, workspaces: [], top: [] };
-  all.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.order || b.updatedAt) - (a.order || a.updatedAt));
-  const w: WsNode = { key: "w0", id: 0, name: "", root: "", rows: all.map((s) => ({ kind: "session", s })), count: all.length };
-  return { ...t, workspaces: [w], top: [w] };
+/** A guest's list (docs/api.md "身份"): the folder groups given it, each with its folders, as a
+ *  non-guest's (kumo, 2026-12-03); the channels given one by one in a group not given (未归类
+ *  here) flat under them, no row of their own: the pinned first, then the latest (where dragged
+ *  to, else its last activity). */
+export function guestTree(t: Tree): Tree {
+  const loose = t.top.find((w) => w.id === 0);
+  if (!loose) return t;
+  const all = drawnIn(loose).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.order || b.updatedAt) - (a.order || a.updatedAt));
+  const w: WsNode = { ...loose, name: "", root: "", rows: all.map((s) => ({ kind: "session", s })), count: all.length };
+  const swap = (ws: WsNode[]) => ws.map((x) => (x === loose ? w : x));
+  return { ...t, workspaces: swap(t.workspaces), top: swap(t.top) };
 }

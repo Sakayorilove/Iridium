@@ -1153,7 +1153,6 @@ export const zh = {
   "guest.folders": "群组",
   "guest.noFolders": "无文件夹",
   "guest.lastNonGuest": "已是最后一个非访客登录",
-  "guest.warn": "{channel}：{agent} 为「{mode}」，操作不经确认",
   "guest.failed": "未改动",
   "bot.sameUserHere": "此 Bot 报的电脑和主目录与 Iridium 相同，多半是同一系统用户，能直接读取 Iridium 的数据库和密钥文件",
   "code.added_device": "由其他设备添加的设备不能再添加设备",

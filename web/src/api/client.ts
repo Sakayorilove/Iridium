@@ -327,6 +327,9 @@ export const api = {
   patchRole: (id: string, p: RolePatch) => write<Role>("PATCH", `/v1/internal/roles/${enc(id)}`, p),
   /** A role made from what is given (设置 · 角色's +): its name and agent at least. */
   newRole: (p: Omit<NewRole, "id" | "session">) => write<Role>("POST", "/v1/internal/roles", p),
+  /** The roles of the Iridium computer id runs of its own, faces as data: URLs (docs/exec.md
+   *  iridium.roles); none for one that runs none. */
+  computerRoles: (id: string) => get<Role[]>(`/v1/internal/computers/${enc(id)}/roles`),
   /** The personas the agents' hosts give, to take as a persona (docs/exec.md agent.personas). */
   personas: () => get<HostPersona[]>("/v1/internal/personas"),
   deleteRole: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/roles/${enc(id)}`),

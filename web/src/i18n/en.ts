@@ -1153,7 +1153,6 @@ export const en: Dict = {
   "guest.folders": "Groups",
   "guest.noFolders": "No folders",
   "guest.lastNonGuest": "The last non-guest login",
-  "guest.warn": "{channel}: {agent} on “{mode}”, acting without confirmation",
   "guest.failed": "Not changed",
   "bot.sameUserHere": "This bot reports Iridium's computer and home folder, likely the same system user: it can read Iridium's database and key files",
   "code.added_device": "A device added by another cannot add one",

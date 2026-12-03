@@ -188,6 +188,50 @@ func TestInviteAsGuest(t *testing.T) {
 	}
 }
 
+// A person's invite, guest with folder groups, taken by its link: the new login a guest in
+// exactly those groups from its first request; one not a guest, not.
+func TestInviteGuestJoined(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	l.want(200, "socket", "PUT", "/v1/internal/public", api.SetPublic{Origin: "https://ir.example.com"}, nil)
+	ga, err := l.s.st.CreateWorkspace("ga", l.work+"/ga")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.s.st.CreateWorkspace("gb", l.work+"/gb"); err != nil {
+		t.Fatal(err)
+	}
+	var inv api.Invite
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "pad", Guest: true, Guilds: []int64{ga}}, &inv)
+	pad := enter(l, inv.URL)
+	l.want(200, "socket", "POST", "/v1/internal/invites", api.NewInvite{Name: "kumo"}, &inv)
+	kumo := enter(l, inv.URL)
+	var pm, km api.Me
+	if pad.do("GET", "/v1/internal/me", nil, &pm); !pm.Guest {
+		t.Fatalf("pad: %+v", pm)
+	}
+	if kumo.do("GET", "/v1/internal/me", nil, &km); km.Guest {
+		t.Fatalf("kumo: %+v", km)
+	}
+	var apps api.Apps
+	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
+	seen := 0
+	for _, lg := range apps.Logins {
+		if lg.Name == "pad" || lg.Name == "kumo" {
+			seen++
+		}
+		if lg.Name == "pad" && (!lg.Guest || !slices.Equal(lg.Guilds, []int64{ga}) || len(lg.Channels) != 0) {
+			t.Fatalf("pad's 访客模式 and folder groups: %+v", lg)
+		}
+		if lg.Name == "kumo" && (lg.Guest || len(lg.Guilds) != 0) {
+			t.Fatalf("kumo: %+v", lg)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("logins: %+v", apps.Logins)
+	}
+}
+
 // An agent of a turn a guest started starts a session only into the channel it works for,
 // one the login enters; never an existing one, never elsewhere.
 func TestGuestLaunch(t *testing.T) {
@@ -1058,6 +1102,21 @@ func TestFolderGrants(t *testing.T) {
 	// Its group, no other (the stream's "guilds", Satori's guild.list: guildSeen).
 	if !s.guildSeen(c, api.Workspace{ID: w.groupA}) || s.guildSeen(c, api.Workspace{ID: w.groupB}) {
 		t.Fatal("its folder groups: not A's alone")
+	}
+	// Its stream as its sidebar draws it (kumo, 2026-12-03): A's group in "guilds", E's row in
+	// "list" in that group.
+	filter := s.stateFilter(c)
+	all, _ := json.Marshal(api.Guilds{Guilds: []api.Workspace{{ID: w.groupA}, {ID: w.groupB}}, Folders: []api.FolderMark{{Path: l.work, Pinned: true}}})
+	var g api.Guilds
+	if err := json.Unmarshal(filter("guilds", all), &g); err != nil || len(g.Guilds) != 1 || g.Guilds[0].ID != w.groupA || len(g.Folders) != 0 {
+		t.Fatalf("its stream's guilds: %+v (%v)", g, err)
+	}
+	ls, _ := s.m.List(context.Background())
+	raw, _ := json.Marshal(ls)
+	var rows []api.Session
+	json.Unmarshal(filter("list", raw), &rows)
+	if i := slices.IndexFunc(rows, func(x api.Session) bool { return x.ID == e }); i < 0 || rows[i].Workspace != w.groupA {
+		t.Fatalf("its stream's list: E not in A's group: %+v", rows)
 	}
 	// The group gone: the grant with it.
 	if err := s.st.DeleteWorkspace(w.groupA); err != nil {

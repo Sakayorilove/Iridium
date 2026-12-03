@@ -35,7 +35,7 @@ import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
 import { ToastList, toasts } from "./toast";
-import { buildTree, flat, flatTree, FOLD_STEP } from "./tree";
+import { buildTree, flat, guestTree, FOLD_STEP } from "./tree";
 import { usePlaces } from "./reorder";
 import { SESSION_DROP } from "./chat/refs";
 import { reloadAgain } from "./upgrade";
@@ -243,14 +243,13 @@ export function App() {
   // Each minute too: a subagent long quiet is let go.
   const minute = useMinute();
   const places = usePlaces();
-  // Non-guest, or a guest (docs/api.md "身份"): a guest's list is its channels, flat
-  // (tree.ts flatTree); a non-guest's by its groups and folders.
+  // Non-guest, or a guest (docs/api.md "身份"): both by their groups and folders, a guest's
+  // channels given one by one flat (tree.ts guestTree).
   const full = manages(useMe().data);
-  const flatOnly = !full;
   const treeNow = useMemo(() => {
     const tree = buildTree(list ?? [], ws.data ?? [], t("nav.unsorted"), Math.max(minute, Date.now()), undefined, places);
-    return flatOnly ? flatTree(tree) : tree;
-  }, [list, ws.data, t("nav.unsorted"), minute, places, flatOnly]);
+    return full ? tree : guestTree(tree);
+  }, [list, ws.data, t("nav.unsorted"), minute, places, full]);
   // The list reorders at most once a beat as sessions work (motion.ts usePaced); what you did
   // yourself (a row dragged, a session made) is drawn at once.
   const tree = usePaced(treeNow, flat(treeNow).map((s) => s.id).join());

@@ -76,6 +76,9 @@ type Options struct {
 	// IR: an ir program (this binary) for the agents started with their session's own TOKEN: linked
 	// as <State>/bin/ir, first on their PATH (docs/exec.md "远端的 ir"). "": none.
 	IR string
+	// Iridium: the socket of this computer's own Iridium, if one runs here: its roles are given
+	// (iridium.roles, roles.go), said in the hello while it answers. "": none.
+	Iridium string
 	// HTTPClient dials the Iridium; nil: http.DefaultClient.
 	HTTPClient *http.Client
 	// Connected is told each time the hello is answered: the terminal name the Iridium knows it by.
@@ -297,6 +300,9 @@ func (e *Executor) hello() wire.Hello {
 	if !e.o.NoWritePart {
 		caps = append(caps, wire.CapWritePart)
 	}
+	if e.iridiumAnswers() {
+		caps = append(caps, wire.CapRoles)
+	}
 	e.mu.Lock()
 	shell, roots := e.shell, slices.Clone(e.roots)
 	var agents []wire.AgentInfo
@@ -453,6 +459,12 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 			return nil, bad("%v", err)
 		}
 		return e.stopRun(rp.Run)
+	case "iridium.roles":
+		var rp wire.RolesParams
+		if err := json.Unmarshal(params, &rp); err != nil {
+			return nil, bad("%v", err)
+		}
+		return e.iridiumRoles(ctx, rp.ID)
 	case "grant":
 		var gp wire.GrantParams
 		if err := json.Unmarshal(params, &gp); err != nil {

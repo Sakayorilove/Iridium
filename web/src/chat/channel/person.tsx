@@ -12,7 +12,7 @@ import { openChat } from "../../route";
 import { isComputer, selfQ, useApps, useManages } from "../../data";
 import { useQueryClient } from "@tanstack/react-query";
 import { errText, toast } from "../../toast";
-import { Avatar, cn, isHost, usePointAnchor, useRoomSide, MenuPortal } from "../../ui";
+import { Avatar, cn, isHost, usePointAnchor, ROOM_SIDE, MenuPortal } from "../../ui";
 import { ITEM, POPUP } from "./invite";
 import { mayDM, userOf, type AgentRow } from "./lib";
 import { SelfEdit } from "./edit";
@@ -83,13 +83,12 @@ export function PersonItems({ user, name, call, dm = true }: { user: string; nam
  *  face has one, a person's had none): 提及, 私聊, as their card has them. */
 export function PersonMenu({ user, name, call, dm: other = true, at, close }: { user: string; name: string; call?: (name: string) => void; dm?: boolean; at: { x: number; y: number } | null; close: () => void }) {
   const anchor = usePointAnchor(at);
-  const room = useRoomSide(at);
   const items = usePersonActs(user, name, call, other);
   if (!items.length) return null;
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
       <MenuPortal>
-        <Menu.Positioner anchor={anchor} side={room.side} align="start" sideOffset={room.sideOffset} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift" }} className="z-50">
+        <Menu.Positioner anchor={anchor} {...ROOM_SIDE} align="start" collisionPadding={8} className="z-50">
           <Menu.Popup finalFocus={false} className={cn(POPUP, "no-bar max-h-(--available-height) min-w-52 overflow-y-auto p-1.5")}>
             <div className="g-stagger flex flex-col">
               <PersonItems user={user} name={name} call={call} dm={other} />

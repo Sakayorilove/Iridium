@@ -8,8 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, FolderOpen } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "./api/client";
-import type { GuestWarn, Login, Session, Workspace } from "./api/types.gen";
-import { modeName } from "./modes";
+import type { Login, Session, Workspace } from "./api/types.gen";
 import { Face } from "./chat/channel/face";
 import { t } from "./i18n";
 import { Field } from "./rows";
@@ -165,7 +164,7 @@ export function GrantPicker({ label, none, options, picked, set }: { label: stri
 
 /** What a change of 访客模式 said back: the server's lines on agents run unattended in the
  *  channels given, shown as they are; or why it was not made. */
-export type GuestNote = { warn?: GuestWarn[]; error?: string };
+export type GuestNote = { error?: string };
 
 /** A login's 访客模式 and what a guest is given in 管理, changed at once (PUT …/guest): drawn
  *  changed as it is pressed, put back if refused (the last login not a guest making itself one:
@@ -189,7 +188,7 @@ export function useGuest(l: Login) {
       const r = await api.setGuest(l.id, next.guest, next.guilds, next.channels);
       if (n !== seq.current) return;
       setNow({ guest: r.guest, guilds: r.guilds ?? [], channels: r.channels ?? [] });
-      setNote(r.warn?.length ? { warn: r.warn } : {});
+      setNote({});
       await qc.invalidateQueries({ queryKey: ["apps"] });
     } catch (e) {
       if (n !== seq.current) return;
@@ -202,31 +201,13 @@ export function useGuest(l: Login) {
   return { now, note, put };
 }
 
-/** The warn lines and a refusal of useGuest, under where the change was made. */
+/** What changing it went wrong with, a faint line; nothing when it went (kumo, 2026-12-03: no
+ *  list of the agents run unattended in the channels given, in red). */
 export function GuestLines({ note }: { note: GuestNote }) {
-  if (!note.warn?.length && !note.error) return null;
+  if (!note.error) return null;
   return (
-    <div role="status" className="g-fade flex flex-col gap-0.5 pb-2 text-xs leading-5">
-      {note.error && <p className="m-0 text-ink-3">{note.error}</p>}
-      {note.warn?.map((w) => (
-        <WarnLine key={`${w.channel} ${w.nick}`} w={w} />
-      ))}
-    </div>
-  );
-}
-
-/** An agent run unattended in a channel given (GuestWarn): the channel, the agent as a name is
- *  drawn inline (@nick and its logo), its mode by the product's name for it. */
-export function WarnLine({ w }: { w: GuestWarn }) {
-  const [before, after = ""] = t("guest.warn", { channel: w.name || w.channel, mode: modeName({ id: w.mode }), agent: "\u0000" }).split("\u0000");
-  return (
-    <p className="m-0 text-err">
-      {before}
-      <span className="inline-flex items-baseline gap-1 align-baseline">
-        <span>@{w.nick}</span>
-        <Logo agent={w.agent} size={12} className="self-center" />
-      </span>
-      {after}
+    <p role="status" className="g-fade m-0 pb-2 text-xs leading-5 text-ink-3">
+      {note.error}
     </p>
   );
 }

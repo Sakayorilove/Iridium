@@ -151,8 +151,8 @@ const FAV_HEAD = "fav-head";
 
 export function Sidebar(p: Props) {
   const machines = useMachines();
-  // A guest's list is its channels, flat (app.tsx, tree.ts flatTree): no group's or folder's
-  // row, no "+", nothing dragged into a new place (docs/api.md "身份").
+  // A guest's list is its groups and folders as a non-guest's, its channels given one by one flat
+  // (app.tsx, tree.ts guestTree); no "+", nothing dragged into a new place (docs/api.md "身份").
   const full = useManages();
   saidNow = useSaidLine();
   const list = useRef<HTMLDivElement>(null);
@@ -170,7 +170,9 @@ export function Sidebar(p: Props) {
   for (const [at, ss] of p.tree.hung) if (ss.some((s) => lampOf(s) === "waiting")) asked.add(at);
   const loose = p.confirms.filter((c) => !c.session || !listed.has(c.session));
   const last = p.tree.top.at(-1);
-  const lastOpen = last ? p.expanded(last.key) && last.rows.length > 0 : loose.length > 0;
+  // Open, or a guest's rows given one by one (always shown).
+  const shown = (w: WsNode) => (p.expanded(w.key) || (!full && w.id === 0)) && w.rows.length > 0;
+  const lastOpen = last ? shown(last) : loose.length > 0;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
   const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting";
@@ -410,6 +412,8 @@ export function Sidebar(p: Props) {
   // A group's row and what is in it: every group at the top (kumo, 2026-12-01: none in another).
   const groupBody = (w: WsNode) => {
     const open = p.expanded(w.key);
+    // A guest's rows stay where they are (no lane to be dragged in).
+    const laneOf = (key: string) => (full ? key : undefined);
     // Its rows under its folder at the far left.
     const base = 0;
     // A folder of the group and its sessions; pinned ones above the sessions at the root.
@@ -437,10 +441,10 @@ export function Sidebar(p: Props) {
             lane={lane}
             place={placeFolderAt}
             pin={pinFolderOn}
-            newSub={gone(f.path) ? undefined : () => setPlusOpen(f.key)}
+            newSub={!full || gone(f.path) ? undefined : () => setPlusOpen(f.key)}
             // As a workspace's: not its count, the "+" that opens a session in the folder
             // (the user, 2026-11-06).
-            plus={!gone(f.path) && p.wsPlus(
+            plus={full && !gone(f.path) && p.wsPlus(
               { ...w, key: f.key, root: f.path },
               <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("nav.newHere", { ws: f.name })} className={plusKey(fOpen)}>
                 <Plus size={15} />
@@ -452,7 +456,7 @@ export function Sidebar(p: Props) {
           {fOpen && (
             <>
               {f.children.flatMap((c) => (c.pinned ? [folderEl(c, f.key, level + 1)] : []))}
-              {folded(f.sessions, f.key, at + 1, (s) => row(s, at + 1, !!w.machine, undefined, f.key, first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined))}
+              {folded(f.sessions, f.key, at + 1, (s) => row(s, at + 1, !!w.machine, undefined, laneOf(f.key), full && first && f.children.length > 0 ? dropMark({ kind: "s", id: first.id, lane: f.key }) : undefined))}
               {f.children.flatMap((c) => (c.pinned ? [] : [folderEl(c, f.key, level + 1)]))}
             </>
           )}
@@ -474,7 +478,7 @@ export function Sidebar(p: Props) {
           open={open}
           onToggle={() => (open && p.foldBack(wKeys), p.toggle(w.key))}
           foldBack={foldBackOf(wKeys)}
-          newSub={w.id !== 0 && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
+          newSub={full && w.id !== 0 && !gone(w.root) ? () => setPlusOpen(w.key) : undefined}
           wkey={w.key}
           place={placeGroup}
           // Not its count: the "+" that opens a session here, at the row's end (the user,
@@ -485,7 +489,7 @@ export function Sidebar(p: Props) {
               <>
                 {/* Who is in the group's voice; the way in is its menu. */}
                 <VoiceMark guild={w.id} />
-                {p.wsPlus(
+                {full && p.wsPlus(
                   w,
                   <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("nav.newHere", { ws: w.name })} className={plusKey(open)}>
                     <Plus size={15} />
@@ -498,7 +502,7 @@ export function Sidebar(p: Props) {
           }
         />
         {open && w.rows.flatMap((r) => (r.kind === "folder" && r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
-        {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, w.key, firstRoot && dropMark({ kind: "s", id: firstRoot.id, lane: w.key })))}
+        {open && folded(roots(w), w.key, base, (s) => row(s, base, !!w.machine, undefined, laneOf(w.key), full && firstRoot ? dropMark({ kind: "s", id: firstRoot.id, lane: w.key }) : undefined))}
         {open && w.rows.flatMap((r) => (r.kind === "folder" && !r.f.pinned ? [folderEl(r.f, w.key, base)] : []))}
       </>
     );
@@ -507,10 +511,11 @@ export function Sidebar(p: Props) {
     // A gap after what is open above; folded groups one under another stay close (the user,
     // 2026-11-08).
     const prev = ws[i - 1];
-    const apart = prev ? p.expanded(prev.key) && prev.rows.length > 0 : loose.length > 0 || (favs.length > 0 && favOpen);
+    const apart = prev ? shown(prev) : loose.length > 0 || (favs.length > 0 && favOpen);
     return (
       <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
-        {groupBody(w)}
+        {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
+        {!full && w.id === 0 ? roots(w).map((s) => row(s, 0)) : groupBody(w)}
       </div>
     );
   };
@@ -614,13 +619,7 @@ export function Sidebar(p: Props) {
             ))}
           </div>
         )}
-        {full
-          ? p.tree.top.map(group)
-          : p.tree.top.map((w) => (
-              <div key={w.key} className={loose.length > 0 || (favs.length > 0 && favOpen) ? "mt-4" : "mt-1"} role="group">
-                {roots(w).map((s) => row(s, 0))}
-              </div>
-            ))}
+        {p.tree.top.map(group)}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
             <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
@@ -906,7 +905,9 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, open, on
   const lane = "";
   const machines = useMachines();
   const me = useMe().data;
-  const real = id !== 0 && manages(me);
+  // A guest: no change to the group or its sessions (docs/api.md "身份").
+  const full = manages(me);
+  const real = id !== 0 && full;
   const [at, setAt] = useMenuAt();
   const [renaming, setRenaming] = useState(false);
   // Held and moved: dragged among all groups' rows, as with a mouse (reorder.ts touchDrag).
@@ -919,12 +920,12 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, open, on
   // Its colour tag, as a folder's (its folder's mark): here only, a colour going on a folder of
   // this machine (kumo, 2026-11-26).
   const color = useFolderColors()[root];
-  const tags: Tags | undefined = id > 0 && !remote ? { value: color, set: (c) => void api.markFolder(root, { color: c as Color }).catch(failed) } : undefined;
+  const tags: Tags | undefined = id > 0 && full && !remote ? { value: color, set: (c) => void api.markFolder(root, { color: c as Color }).catch(failed) } : undefined;
   const items = [
     ...(id > 0 ? [voice] : []),
     // Those hung under its sessions go with them (the server's cascade): counted, not sent. The way
     // a group at another machine is no longer listed (the user, 2026-11-10).
-    ...(sessions.length
+    ...(full && sessions.length
       ? [{ icon: <Archive size={15} />, label: t("menu.archiveHere", { n: sessions.length + hung.length }), sure: t("menu.archiveSure"), run: () => void patchSessions(sessions.map((s) => s.id), { archived: true }).then(() => toast(t("toast.archived")), failed) }]
       : []),
     // What was opened of its folded sessions, folded again (the user, 2026-11-22).
@@ -1620,17 +1621,17 @@ function FolderRow({ f, depth, label, hung, open, onToggle, foldBack, newSub, pl
   const done = (what: string) => () => toast(what);
   const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
   const color = useFolderColors()[f.path];
-  const tags: Tags = { value: color, set: (c) => void api.markFolder(f.path, { color: c as Color }).catch(failed) };
+  const tags: Tags | undefined = real ? { value: color, set: (c) => void api.markFolder(f.path, { color: c as Color }).catch(failed) } : undefined;
   // Archive first, as in a session's menu (the user, 2026-11-06); those of the folders in it too
   // (the user, 2026-11-10).
   const all = folderSessions(f);
   const items = [
-    ...(all.length
+    ...(real && all.length
       ? [{ icon: <Archive size={15} />, label: t("menu.archiveHere", { n: all.length + hung.length }), sure: t("menu.archiveSure"), run: () => void patchSessions(all.map((s) => s.id), { archived: true }).then(done(t("toast.archived")), failed) }]
       : []),
     ...(foldBack ? [{ icon: <ListCollapse size={15} />, label: t("menu.foldSessions"), run: foldBack }] : []),
     ...(newSub ? [{ icon: <FolderPlus size={15} />, label: t("new.subFolder"), run: newSub }] : []),
-    { icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) },
+    ...(real ? [{ icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(f.path, machines).real).then(done(t("toast.copied")), failed) }] : []),
     // Pinned: above the sessions at its group's root (reorder.ts).
     ...(real ? [f.pinned ? { icon: <PinOff size={15} />, label: t("menu.unpin"), run: () => pin(f.path, false) } : { icon: <Pin size={15} />, label: t("menu.pin"), run: () => pin(f.path, true) }] : []),
   ];

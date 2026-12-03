@@ -22,7 +22,7 @@ import { t } from "../src/i18n";
 import { LoginDetail, ManagePage, NewInvite } from "../src/manage";
 import { sessionActions, sessionTags, Sidebar } from "../src/sidebar";
 import { setCarried } from "../src/store";
-import { buildTree, flat, flatTree } from "../src/tree";
+import { buildTree, flat, guestTree, type Tree } from "../src/tree";
 import { watchUnread } from "../src/unread";
 import { ChannelPicker, grantable, offered, sendable } from "../src/guest";
 
@@ -144,7 +144,7 @@ describe("the invite form", () => {
 describe("a login's 访客模式 in 管理", () => {
   const mika: Login = { app: "ir_web", id: "m1", name: "mika", online: false, usedToday: 0, approvedAt: 1, guest: false };
 
-  test("访客模式 at once, a folder group given: the server's warn lines under it", async () => {
+  test("访客模式 at once, a folder group given: no list of unattended agents under it", async () => {
     as(FULL);
     const put = vi.spyOn(api, "setGuest").mockResolvedValueOnce({ guest: true, guilds: [], channels: [] }).mockResolvedValueOnce({ guest: true, guilds: [1], channels: [], warn: [{ channel: "c1", name: "Alpha", agent: "claude", nick: "builder", mode: "bypassPermissions" }] });
     const el = await draw(<LoginDetail l={mika} />);
@@ -153,8 +153,8 @@ describe("a login's 访客模式 in 管理", () => {
     expect(toggle(el)!.getAttribute("aria-checked")).toBe("true");
     await choose(el, ["proj"], t("guest.folders"));
     expect(put).toHaveBeenLastCalledWith("m1", true, [1], []);
-    // Worded here, the mode by the product's name for it.
-    expect(el.querySelector('[role="status"]')?.textContent).toBe(t("guest.warn", { channel: "Alpha", agent: "@builder", mode: t("mode.bypass") }));
+    // The server's warn is not drawn (kumo, 2026-12-03).
+    expect(el.querySelector('[role="status"]')).toBeNull();
     expect(folders(el)!.textContent).toBe(`${t("guest.folders")}proj`);
   });
 
@@ -221,9 +221,11 @@ const has = (words: string) => (el: HTMLElement) => !!el.textContent?.includes(w
 const label = (words: string) => (el: HTMLElement) => !!el.querySelector(`[aria-label="${words}"]`);
 const agent = { session: "a1", member: "agent:a1", agent: "claude" as const, nick: "builder", name: "Claude", status: "idle" as const, on: [] };
 const plan: Ask = { requestId: "p1", kind: "plan", tool: "ExitPlanMode", input: { plan: "1. do it" } };
+const sidebarOf = (tree: Tree) =>
+  draw(<Sidebar tree={tree} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />);
 const sidebar = (full: boolean) => {
   const tree = buildTree(LIST.map((s) => ({ ...s, workspace: 1 })), [{ id: 1, name: "proj", path: "/w" }], "未归类", 0);
-  return draw(<Sidebar tree={full ? tree : flatTree(tree)} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />);
+  return draw(<Sidebar tree={full ? tree : guestTree(tree)} expanded={() => true} toggle={() => {}} more={() => 0} showMore={() => {}} foldBack={() => {}} selected="" onSelect={() => {}} phone={false} searching={false} search={null} onSearch={() => {}} confirms={[]} onConfirm={() => {}} wsPlus={(_w, el) => el} me={null} chatCode={() => {}} panelsCode={() => {}} />);
 };
 const listOf = (items: { label: string }[]) => {
   const el = document.createElement("div");
@@ -260,19 +262,31 @@ describe("a guest's page: what it may not do is not there", () => {
       as(FULL);
       expect(e.present(await e.draw())).toBe(true);
     });
-  test("guest: its channels in the sidebar, flat, no group's row", async () => {
+  // Given a folder group (kumo, 2026-12-03: its sidebar was a flat list, no folder): the group's
+  // row and its folders, as a non-guest's, nothing to change them by.
+  test("guest: its folder group in the sidebar, its channels and folders in it", async () => {
     as(GUEST);
-    const el = await sidebar(false);
+    const list = [{ ...LIST[0]!, workspace: 1 }, { ...LIST[1]!, cwd: "/w/sub", workspace: 1 }];
+    const el = await sidebarOf(guestTree(buildTree(list, [{ id: 1, name: "kumo OC", path: "/w" }], "未归类", 0)));
+    const group = el.querySelector('[data-flip="w:w1"]');
+    expect(group?.textContent).toContain("kumo OC");
+    expect(el.querySelector('[data-flip="f:w1/sub"]')?.textContent).toContain("sub");
     const rows = [...el.querySelectorAll('[role="treeitem"]')].map((r) => r.textContent ?? "");
-    expect(rows.some((r) => r.includes("Alpha"))).toBe(true);
-    expect(el.querySelector('[data-flip^="w:"]')).toBeNull();
+    expect(rows.some((r) => r.includes("Alpha")) && rows.some((r) => r.includes("Beta"))).toBe(true);
+    expect(el.querySelector(`[aria-label="${t("nav.newHere", { ws: "kumo OC" })}"]`)).toBeNull();
+    expect(el.querySelector(`[aria-label="${t("nav.newHere", { ws: "sub" })}"]`)).toBeNull();
   });
-  test("guest: its channels flat whatever the groups (a group in another's folder too)", () => {
-    const list = [{ ...LIST[0]!, workspace: 1 }, { ...LIST[1]!, cwd: "/w/sub", workspace: 2 }];
-    const ws = [{ id: 1, name: "proj", path: "/w" }, { id: 2, name: "sub", path: "/w/sub" }];
-    const tree = flatTree(buildTree(list, ws, "未归类", 0));
-    expect(tree.top.length).toBe(1);
-    expect(flat(tree).map((s) => s.id).sort()).toEqual(["c1", "c2"]);
+  test("guest: a channel given by itself, its group not given, flat under its groups", async () => {
+    as(GUEST);
+    const list = [{ ...LIST[0]!, workspace: 1 }, { ...LIST[1]!, cwd: "/x/deep", workspace: 2 }];
+    const tree = guestTree(buildTree(list, [{ id: 1, name: "proj", path: "/w" }], "未归类", 0));
+    expect(tree.top.map((w) => w.id)).toEqual([1, 0]);
+    expect(tree.top[1]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.kind))).toEqual(["c1"]);
+    expect(flat(tree).map((s) => s.id)).toEqual(["c2", "c1"]);
+    const el = await sidebarOf(tree);
+    expect(el.querySelector('[data-flip="w:w0"]')).toBeNull();
+    expect(el.querySelector('[data-flip^="f:w0"]')).toBeNull();
+    expect(el.querySelector('[data-flip="s:c1"]')).not.toBeNull();
   });
   test("guest: 标为已读 on its channel's row where something is unread", () => {
     const w = watchUnread(() => ({ chat: "", visible: true, focused: true }));

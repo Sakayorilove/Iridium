@@ -671,7 +671,6 @@ export function LoginDetail({ l, computers = [], open: openComputer = () => {}, 
           <GuestLines note={{ error: gst.note.error }} />
           <Unfold open={gst.now.guest} bleed>
             <FolderPicker given={gst.now} set={(g) => void gst.put({ guest: true, ...g })} />
-            <GuestLines note={{ warn: gst.note.warn }} />
           </Unfold>
         </Block>
       )}

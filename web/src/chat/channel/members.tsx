@@ -21,7 +21,7 @@ import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
 import { useManages } from "../../data";
 import { openChat } from "../../route";
-import { agentName, cn, Lamp, own, PopSurface, sessionStatusText, useEver, useLongPress, useMenuAt, usePointAnchor, useRoomSide, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
+import { agentName, cn, Lamp, own, PopSurface, sessionStatusText, useEver, useLongPress, useMenuAt, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
 import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
 import { EditBody } from "./edit";
@@ -82,7 +82,9 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
           if (lp.onContextMenu(e) || !own(e)) return;
           e.preventDefault();
           setDetail(false);
-          setMenuAt({ x: e.clientX, y: roomBelow(e.clientY) });
+          // At the pointer itself: below it, or above when it does not fit (ROOM_SIDE). It was moved up
+          // first to fit below, then opened above it too: up the window (kumo, 2026-12-03).
+          setMenuAt({ x: e.clientX, y: e.clientY });
         }}
         style={{ width: size, height: size }}
         className="g-press grid shrink-0 place-items-center rounded-full bg-fill select-none hover:g-picked [-webkit-touch-callout:none]"
@@ -109,11 +111,6 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
   );
 }
 
-/** Where a menu opened by the mouse at y begins: there, or higher where too little of the window
- *  is below it for the menu, so that it is still below its start, whole (kumo, 2026-11-26: not
- *  from the pointer at any cost). A finger's menu stays under the face, the finger above it. */
-const MENU_ROOM = 360;
-const roomBelow = (y: number) => Math.max(8, Math.min(y, innerHeight - 8 - Math.min(MENU_ROOM, innerHeight - 16)));
 
 /** An agent's card (the user, 2026-11-13, as QQ's; the one card, profilecard.tsx): its
  *  background, its face, nick, what it runs as, its state, its intro; not its context or usage,
@@ -317,13 +314,12 @@ export function MemberAsks({ channel, anchor, asked, done }: { channel: string; 
 /** A member's menu, at a point: its items (MemberItems) in a menu of their own. */
 function MemberMenu({ at, close, ...items }: { at: { x: number; y: number } | null; close: () => void } & Parameters<typeof MemberItems>[0]) {
   const anchor = usePointAnchor(at);
-  const room = useRoomSide(at);
   return (
     <Menu.Root open={at !== null} onOpenChange={(o) => !o && close()}>
       <MenuPortal>
-        {/* Toward the more room, chosen as it opens and not turned over after (useRoomSide); still
-            too little, it is lower, its items scrolled, inside the window. */}
-        <Menu.Positioner anchor={anchor} side={room.side} align="start" sideOffset={room.sideOffset} collisionPadding={8} collisionAvoidance={{ side: "none", align: "shift" }} className="z-50">
+        {/* Below the point, above only when it does not fit there (ROOM_SIDE); fitting neither,
+            it is lower, its items scrolled, inside the window. */}
+        <Menu.Positioner anchor={anchor} {...ROOM_SIDE} align="start" collisionPadding={8} className="z-50">
           <Menu.Popup finalFocus={false} className={cn(POPUP, "no-bar max-h-(--available-height) min-w-52 overflow-x-hidden overflow-y-auto p-1.5")}>
             {/* In the phone's layout its next levels are its pages, no menu beside a row (kumo, 2026-11-25). */}
             <Paged>
