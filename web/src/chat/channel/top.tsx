@@ -17,7 +17,7 @@ import { prefetchComputerRoles, prefetchRoles } from "../../roles";
 import { useCarried, useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, ServerFace, Tip, MenuPortal } from "../../ui";
 import { openEdit } from "./editing";
 import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
@@ -446,9 +446,10 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
         apps.length > 0 ? (
           <>
             {apps.map((a) => {
-            const name = a.web ? t("term.panel") : a.name;
+            // Ir-Web's logins are Iridium's own, through a browser: named and faced as it (kumo, 2026-12-03).
+            const name = a.web ? "Iridium" : a.name;
             const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
-            const icon = <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
+            const icon = a.web ? <ServerFace size={16} /> : <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
             return (
               <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
                 {loginRows(a.id)}

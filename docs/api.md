@@ -153,6 +153,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 - **认文件**（`Block.files`）：只认单独一行的 `` [文件] `路径` ``（绝对路径或 `~/`），你的话里另认 `` [附件] `路径` ``；`Write` 调用的 `file_path` 只给引用、不显示。行内的路径、链接、`![]()`、围栏代码块里的都不算。只认存在的普通文件。
 - **类型**：先看扩展名，没有再嗅前 512 字节。图片、音视频、PDF、纯文本内联显示，其余下载。所有文件都带 `Content-Security-Policy: …; sandbox` 和 `nosniff`，SVG、HTML 里的脚本不会跑。
 - **上传位置**：会话目录的 `.iridium/uploads/`（建目录时写一个只有 `*` 的 `.gitignore`）。会话目录是 `$HOME`、写不进或不许写时，放状态目录 `uploads/files/<会话>/`。同名不覆盖，改叫 `名 (2).扩展名`。先写 `.<id>.part`，核对后用硬链接放到位（原子、不覆盖）。上传记录在状态目录 `uploads/records/`，重启后能续传。
+- **给别的电脑上的 agent**（kumo，2026-12-03）：附件是主机上的文件，那边的 agent 打不开主机路径。交给跑在别的电脑上的会话时（频道里叫醒它的那条、直接发给它的），每行 `[附件] \`路径\`` 先拷到那台电脑的 `~/Iridium/uploads/<频道>/`（`internal/server/attach_remote.go`），这一行写成那边的路径；同一台电脑同一个文件只拷一次，那边同名的另一个文件改叫 `名-2.扩展名`。拷不成的（电脑断开、超过 64MB、旧执行端超过 4MB）留主机路径，下面一行写用 `ir cp host:<路径> .` 拷过去。格式照原样（webp 不转）。频道上下文里没叫它的消息照旧只写文件名。
 - **清理**：`uploads.keep`（默认 `720h`，`"0"` 不清）以前的上传连同文件（没改过的才删）和缩略图，每小时一次。
 - **附件**：`Send.attachments` 是引用。每个附件在消息末尾占一行 `` [附件] `路径` ``；图片另作为图片块给 Claude（超过 5MB 或边长 8000 时给缩到 1568 的副本，一条消息的图片共 20MB 以内），最多 20 个附件。
 - **路径检查**（`pathsafe.Guard`）：先解析符号链接（不存在的路径解析到最深的已有上层）再比允许的目录；写着的路径和解析后的都不能落在 Iridium 的状态和配置目录、`~/.ssh`、`~/.claude`（及 `CLAUDE_CONFIG_DIR`）、`~/.codex`（及 `CODEX_HOME`）、`~/.pi`、`~/.dsh`、`/proc` 里，状态目录的 `uploads/files` 例外。被拒是 403。
@@ -326,7 +327,7 @@ Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配�
 | `DELETE /v1/internal/apps/ir_web/logins/{login}/passkeys/{id}` | → `{ok}` | 删一个，用它登录的浏览器退出；最后一个 409 `last_passkey` |
 | `DELETE /v1/internal/apps/ir_web/logins/{login}/passkeys/links/{id}` | → `{ok}` | 撤掉没用的加设备链接 |
 | `POST /v1/internal/invites` | `NewInvite` → `Invite` | 网页的一次性邀请（10 分钟），进来的是非访客登录；先要公网地址。只有能批的人；agent 调的回 202 `Pending` |
-| `GET /v1/internal/usage?days=N&terminal=<ID、名字或 me>` | → `Usage` | 按日期、应用或登录、agent、模型合计的用量（`by=hour`、`by=weekhour` 同前）；`machine=<应用>` 只算在那台电脑上的会话（页面从别的电脑上的会话打开用量时用）。看别人的要管理权 |
+| `GET /v1/internal/usage?days=N&terminal=<ID、名字或 me>` | → `Usage` | 按日期、应用或登录、agent、模型合计的用量（`by=hour`、`by=weekhour` 同前）；`machine=<应用>` 只算在那台电脑上的会话（页面从别的电脑上的会话打开用量时用）。子代理花的算进开它的回合和会话（会话的 `tokens` 同样），记在主线程的模型下（Claude 按 `modelUsage` 分模型）；回合结束后才花的另记一笔（Codex：子代理回合结束时；dsh：子代理结束或下个回合开始时；Claude 算进下一回合）。上下文只算主线程（kumo，2026-12-03）。行带 `via`：经哪个应用来的（kumo，2026-12-03）——电脑用自己的 TOKEN 代主人说话时是那台电脑，记在主人的登录上；应用（Bot）的某个登录说的是那个应用，记成 `<应用>/<登录>`，`terminals` 里有它的名字；网页登录和主机自己的为空。按应用查（`app=`）也包括经它来的。看别人的要管理权 |
 | `GET /v1/internal/quota` | → `Quota` | 按 agent + 账号（Claude：邮箱和套餐）+ 机器（`machine`，执行端的会话是那台机器的登录）的额度窗口或余额（dsh）、读到的时间 `at`、`live`（有进程在跑）。能读到的：Claude 5 小时、7 天和单个模型的窗口；Codex 各窗口；agy 按模型组；dsh 余额；pi 没有。不推送：网页每分钟取一次，取不到就显示上次读到是多久前（kumo，2026-11-24）。管理权 |
 
 ## 配对

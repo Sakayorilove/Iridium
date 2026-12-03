@@ -17,6 +17,10 @@ type Usage struct {
 type UsageRow struct {
 	Day        string `json:"day"`
 	Terminal   string `json:"terminal"` // its ID; "" when who began the turns is not known
+	// Via: the app the turns came by, where not Iridium's own (kumo, 2026-12-03): a computer whose
+	// own TOKEN spoke as its owner (Terminal that login), an app whose login spoke (Terminal
+	// "<app>/<login>"); "" for ir_web's logins and the host. Named in Terminals too.
+	Via        string `json:"via,omitempty"`
 	Agent      Agent  `json:"agent"`
 	Model      string `json:"model"`
 	Turns      int    `json:"turns"`
@@ -29,7 +33,8 @@ type UsageRow struct {
 	CostUSD float64 `json:"costUsd,omitempty"`
 }
 
-// UsageWho names who began turns in Usage: an app, a login (of ir_web), or the host.
+// UsageWho names who began turns in Usage: an app, a login (of ir_web, or another app's: App its
+// app), or the host.
 type UsageWho struct {
 	Name   string `json:"name"`
 	App    string `json:"app"` // the app's ID; WebApp for a login of ir_web; HostID for the host

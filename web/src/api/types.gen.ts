@@ -557,7 +557,9 @@ export interface FullText {
   text: string;
 }
 /**
- * NewSession starts a hosted session. Cwd must exist; Text, if any, is its first message.
+ * NewSession starts a hosted session. Cwd must exist; none (and no session of the caller's at
+ * that computer to go from): the computer's scratch folder, ~/Iridium, made if not there (kumo,
+ * 2026-12-03). Text, if any, is its first message.
  */
 export interface NewSession {
   agent: Agent;
@@ -1702,7 +1704,8 @@ export interface ChannelMembers {
 /**
  * NewMember adds an agent to a channel: Session, a session there is; else a new session of
  * Agent (Model, Mode, Effort, Preset as NewSession's) started in Cwd at Machine (none: the
- * channel's folder), listed there as any session. Nick: what it is called by ("": the one it
+ * channel's folder; Machine "host": here), listed there as any session. Machine another computer
+ * than the channel's and no Cwd: that computer's scratch folder (~/Iridium, made if not there). Nick: what it is called by ("": the one it
  * has, else one made); On: what wakes it beside what names it (none: nothing).
  */
 export interface NewMember {
@@ -2119,7 +2122,17 @@ export interface Workspace {
    * machine, one split before splitting went, 2026-12-01: kept so), none in a folder under it.
    */
   only?: boolean;
+  /**
+   * Scratch: the group of a computer's scratch folder (ScratchDir in its home), where agents
+   * started with no folder chosen work; the page names it 临时 and puts it last, folded
+   * (kumo, 2026-12-03).
+   */
+  scratch?: boolean;
 }
+/**
+ * ScratchDir is the scratch folder's name in a computer's home: ~/Iridium, %USERPROFILE%\Iridium.
+ */
+export const ScratchDir = "Iridium";
 /**
  * Guilds is the carried state "guilds": the folder groups in the order they were dragged to (those
  * never dragged after them, newest last), those with no session shown too; and the folders marked
@@ -2992,6 +3005,12 @@ export interface Usage {
 export interface UsageRow {
   day: string;
   terminal: string; // its ID; "" when who began the turns is not known
+  /**
+   * Via: the app the turns came by, where not Iridium's own (kumo, 2026-12-03): a computer whose
+   * own TOKEN spoke as its owner (Terminal that login), an app whose login spoke (Terminal
+   * "<app>/<login>"); "" for ir_web's logins and the host. Named in Terminals too.
+   */
+  via?: string;
   agent: Agent;
   model: string;
   turns: number /* int */;
@@ -3006,7 +3025,8 @@ export interface UsageRow {
   costUsd?: number /* float64 */;
 }
 /**
- * UsageWho names who began turns in Usage: an app, a login (of ir_web), or the host.
+ * UsageWho names who began turns in Usage: an app, a login (of ir_web, or another app's: App its
+ * app), or the host.
  */
 export interface UsageWho {
   name: string;

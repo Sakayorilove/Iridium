@@ -22,6 +22,8 @@ export const foldersQ = (path: string, machine?: string) => ({ queryKey: ["folde
 
 /** Its children's height, glided to as it changes (a folder of more or fewer folders): the popover
  *  grows and shrinks instead of jumping (the user, 2026-11-06). */
+const GLIDE = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "height var(--dur-3) var(--ease-out), opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out)";
+
 export function Tall({ children, className }: { children: ReactNode; className?: string }) {
   const inner = useRef<HTMLDivElement>(null);
   const [h, setH] = useState<number | undefined>(undefined);
@@ -34,7 +36,9 @@ export function Tall({ children, className }: { children: ReactNode; className?:
     return () => ro.disconnect();
   }, []);
   return (
-    <div className={cn("overflow-hidden transition-[height] duration-(--dur-3) ease-(--ease-out) motion-reduce:transition-none", className)} style={{ height: h }}>
+    // Its glide said on itself: a menu's rows rising one after another (motion.css g-stagger) set
+    // the transition of its children, and this one's height jumped there (kumo, 2026-12-03).
+    <div className={cn("overflow-hidden", className)} style={{ height: h, transition: GLIDE }}>
       <div ref={inner}>{children}</div>
     </div>
   );

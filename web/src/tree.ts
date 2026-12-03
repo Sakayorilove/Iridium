@@ -26,8 +26,25 @@ export type Folder = { key: string; name: string; path: string; sessions: Sessio
 export type Row = { kind: "session"; s: Session } | { kind: "folder"; f: Folder };
 /** machine: the machine its folder is at, by ID; none for this machine's, nor 未归类. only: it holds
  *  only the sessions right in its folder (Workspace.only). Groups are one level, each a row at the
- *  top, one whose folder is in another's too (kumo, 2026-12-01: no 显示方式, no group in a group). */
-export type WsNode = { key: string; id: number; name: string; root: string; rows: Row[]; count: number; machine?: string; only?: boolean };
+ *  top, one whose folder is in another's too (kumo, 2026-12-01: no 显示方式, no group in a group).
+ *  scratch: a computer's scratch folder's (Workspace.scratch): 临时, last, folded at first. */
+export type WsNode = { key: string; id: number; name: string; root: string; rows: Row[]; count: number; machine?: string; only?: boolean; scratch?: boolean };
+
+/** The groups as the page names them: a computer's scratch folder's (~/Iridium, where an agent
+ *  started with no folder chosen works; Workspace.scratch) is scratch ("临时"), at another computer
+ *  "临时 · <its name>", whatever its folder is called (kumo, 2026-12-03). The same list if none is. */
+export function scratchNamed(ws: Workspace[], scratch: string, machines: readonly { id: string; name: string }[]): Workspace[] {
+  if (!ws.some((w) => w.scratch)) return ws;
+  return ws.map((w) => {
+    if (!w.scratch) return w;
+    const at = machineOf(w.path);
+    const name = at && machines.find((m) => m.id === at)?.name;
+    return { ...w, name: name ? `${scratch} · ${name}` : scratch };
+  });
+}
+
+/** The keys of the scratch folders' groups (WsNode.key): folded until opened by hand. */
+export const scratchKeys = (ws: readonly Workspace[] | null | undefined) => new Set(ws?.filter((w) => w.scratch).map((w) => `w${w.id}`));
 /** A workflow run at work under the session that started it, as Claude Code's /workflows shows it:
  *  its name, the phase its latest agent at work is in, how many of the agents seen so far are done,
  *  and those at work. */
@@ -236,7 +253,7 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
     const ws = workspaces.some((w) => w.id === s.workspace) ? s.workspace! : 0;
     byWs.set(ws, [...(byWs.get(ws) ?? []), s]);
   }
-  const node = (key: string, id: number, name: string, root: string, sessions: Session[], only?: boolean): WsNode => {
+  const node = (key: string, id: number, name: string, root: string, sessions: Session[], only?: boolean, scratch?: boolean): WsNode => {
     const machine = id ? machineOf(root) : undefined;
     const folders = new Map<string, Folder>();
     const rows: Row[] = [];
@@ -273,11 +290,11 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
     const sub = arrange(top);
     const folder = (f: Folder): Row => ({ kind: "folder", f });
     // Pinned folders above the sessions at the root, the rest under them.
-    return { key, id, name, root, rows: [...sub.filter((f) => f.pinned).map(folder), ...rows, ...sub.filter((f) => !f.pinned).map(folder)], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}) };
+    return { key, id, name, root, rows: [...sub.filter((f) => f.pinned).map(folder), ...rows, ...sub.filter((f) => !f.pinned).map(folder)], count: sessions.length, ...(machine ? { machine } : {}), ...(only ? { only } : {}), ...(scratch ? { scratch } : {}) };
   };
   // A group is a folder sessions are in (the user, 2026-11-08): one with none shown is not listed.
   // One row a group, wherever its sessions run (2026-11-10: no group listed at two machines).
-  const nodes = workspaces.filter((w) => byWs.get(w.id)?.length).map((w) => node(`w${w.id}`, w.id, w.name, w.path, byWs.get(w.id)!, w.only));
+  const nodes = workspaces.filter((w) => byWs.get(w.id)?.length).map((w) => node(`w${w.id}`, w.id, w.name, w.path, byWs.get(w.id)!, w.only, w.scratch));
   // 未归类 has no root: its folders are grouped under the directory all its sessions share, and shown
   // by their whole path (~ for the home directory, not its bare name). One, this machine's: one of
   // another machine's in it only as a person opened it (2026-11-10).
@@ -285,10 +302,12 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
   if (none?.length) nodes.push(node("w0", 0, unsorted, commonDir(none.map(groupPath)), none));
   // The groups' rows in the order they were dragged to, whichever machine each is at (the user,
   // 2026-11-09, no longer a section a machine); those never dragged after them, as the groups are
-  // listed. 未归类 last.
+  // listed. The scratch folders' (临时) after them all, this machine's first (kumo, 2026-12-03);
+  // 未归类 last.
   const n = places.groups.length;
-  const rank = (w: WsNode) => (w.id === 0 ? n + 2 : places.groups.indexOf(w.key) + 1 || n + 1);
-  nodes.sort((a, b) => rank(a) - rank(b));
+  const tier = (w: WsNode) => (w.id === 0 ? 3 : w.scratch ? (w.machine ? 2 : 1) : 0);
+  const rank = (w: WsNode) => places.groups.indexOf(w.key) + 1 || n + 1;
+  nodes.sort((a, b) => tier(a) - tier(b) || rank(a) - rank(b));
   // In 归档: one of this machine's, one a person opened, one in a group listed, one another started
   // (restored with it); not those of a group at another machine no one opened (DSH Desktop's
   // archive there).

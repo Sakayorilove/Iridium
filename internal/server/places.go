@@ -1,6 +1,8 @@
 package server
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote"
+	"github.com/kumoSleeping/iridium/internal/remote/wire"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -16,7 +19,9 @@ import (
 // server makes them whole. A place is <app>:<path> at that app's computer, host:<path> here;
 // without a prefix, the computer the caller's own session runs at (here, if none). There, ~ and
 // ~/x are the home; ".", "" and a relative path go from the caller's session's folder, when it
-// runs at that computer.
+// runs at that computer. No folder at all ("") and no session of the caller's there: that
+// computer's scratch folder (scratchAt; kumo, 2026-12-03). Machine "host" (place.HostNames) is
+// here, whatever computer the caller's session runs at.
 
 // errWhole: a relative folder with no session of the caller's at that computer to go from.
 func errWhole(p string) error {
@@ -36,8 +41,12 @@ func (s *Server) base(c caller) (machine, cwd string, ok bool) {
 }
 
 // where makes req's folder whole: req.Machine the app's ID ("" here), req.Cwd a whole path there.
-func (s *Server) where(c caller, req *api.NewSession) error {
+func (s *Server) where(ctx context.Context, c caller, req *api.NewSession) error {
 	dir, machine := req.Cwd, req.Machine
+	host := place.IsHost(machine)
+	if host {
+		machine = ""
+	}
 	bm, bcwd, hasBase := s.base(c)
 	if machine == "" {
 		if name, path, ok := place.Split(dir); ok {
@@ -45,7 +54,7 @@ func (s *Server) where(c caller, req *api.NewSession) error {
 			if !place.IsHost(name) {
 				machine = name
 			}
-		} else if hasBase {
+		} else if hasBase && !host {
 			machine = bm // no prefix: the caller's computer
 		}
 	}
@@ -57,6 +66,11 @@ func (s *Server) where(c caller, req *api.NewSession) error {
 		machine = info.ID
 	}
 	own := hasBase && bm == machine
+	if machine == "" && dir == "" && !own {
+		p, err := s.scratchAt(ctx, "")
+		req.Machine, req.Cwd = "", p
+		return err
+	}
 	if machine == "" {
 		p, err := s.hostPath(c, dir)
 		if err != nil {
@@ -73,7 +87,13 @@ func (s *Server) where(c caller, req *api.NewSession) error {
 	switch {
 	case (dir == "." || dir == "") && own:
 		dir = bcwd
-	case dir == "." || dir == "" || dir == "~":
+	case dir == "":
+		p, err := s.scratchAt(ctx, machine)
+		if err != nil {
+			return err
+		}
+		dir = p
+	case dir == "." || dir == "~":
 		dir = m.Home
 	case strings.HasPrefix(dir, "~/") || (m.Sep == `\` && strings.HasPrefix(dir, `~\`)):
 		dir = remote.Join(m.Sep, m.Home, dir[2:])
@@ -110,4 +130,49 @@ func (s *Server) hostPath(c caller, p string) (string, error) {
 		return filepath.Join(cwd, p), nil
 	}
 	return "", errWhole(p)
+}
+
+// scratchAt is the scratch folder of computer machine ("" here): Iridium in its home (~/Iridium,
+// %USERPROFILE%\Iridium), where an agent started with no folder chosen works (kumo, 2026-12-03);
+// made if it is not there (here mkdir, there its executor's fs.mkdir). Its group is 临时 in the
+// list (discover: Workspace.Scratch). Nothing in it is ever cleaned away.
+func (s *Server) scratchAt(ctx context.Context, machine string) (string, error) {
+	if machine == "" {
+		home, err := s.hostHome()
+		if err != nil {
+			return "", err
+		}
+		p := filepath.Join(home, api.ScratchDir)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			return "", fmt.Errorf("the scratch folder %s: %w", p, err)
+		}
+		return p, nil
+	}
+	m := s.computerOf(machine)
+	if m == nil || m.Home == "" {
+		return "", fmt.Errorf("%w: cwd: a folder at %s", session.ErrBadRequest, machine)
+	}
+	p := remote.Join(cmp.Or(m.Sep, "/"), m.Home, api.ScratchDir)
+	var mc *remote.Machine
+	if s.Remote != nil {
+		mc = s.Remote.Find(machine)
+	}
+	if mc == nil {
+		return p, nil // not connected: starting it there says so
+	}
+	if _, ok := mc.Hello(); !ok {
+		return p, nil
+	}
+	if err := mc.Mkdir(ctx, p); err != nil && !wire.IsCode(err, wire.CodeExists) {
+		return "", fmt.Errorf("the scratch folder %s at %s: %w", p, machine, err)
+	}
+	return p, nil
+}
+
+// hostHome is the home folder here: Home if set (tests), else the user's.
+func (s *Server) hostHome() (string, error) {
+	if s.Home != "" {
+		return s.Home, nil
+	}
+	return os.UserHomeDir()
 }

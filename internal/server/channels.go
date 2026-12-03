@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1028,15 +1027,12 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Role: req.Role, RemoteRole: req.RemoteRole, Persona: req.Persona, Avatar: req.Avatar, ForChannel: true}
 		if req.Cwd != "" {
 			ns.Machine = req.Machine
-		} else if req.Machine != "" && req.Machine != st.Machine {
-			// At another computer than the channel's, no folder said: its home there. The
-			// channel's folder is a path of the channel's computer, and the computer asked for was
-			// let go with it: the agent started here, with this computer's agent and model.
-			m := s.computerOf(req.Machine)
-			if m == nil || m.Home == "" {
-				return "", fmt.Errorf("%w: cwd: a folder at %s", session.ErrBadRequest, req.Machine)
-			}
-			ns.Machine, ns.Cwd = req.Machine, m.Home
+		} else if req.Machine != "" && req.Machine != st.Machine && !(place.IsHost(req.Machine) && st.Machine == "") {
+			// At another computer than the channel's (host: here), no folder said: its scratch
+			// folder there (where; kumo, 2026-12-03; its home before). The channel's folder is a
+			// path of the channel's computer, and the computer asked for was let go with it: the
+			// agent started here, with this computer's agent and model.
+			ns.Machine, ns.Cwd = req.Machine, ""
 		}
 		var err error
 		if id, err = s.create(ctx, c, ns); err != nil {
@@ -1195,8 +1191,9 @@ func (s *Server) bareRow(c store.Channel) api.Session {
 
 // lastSaid is message m as a row of the list shows it under its name: who said it, what.
 func (s *Server) lastSaid(m channel.Message) *api.LastSaid {
-	// Its files by what they are ([图片], [文件]), not their paths; a message of files alone too.
-	text := transcript.FilesAsWords(m.Text)
+	// Render forwards before clipping the preview, while their closing tags are still present.
+	// Files are shown by kind ([图片], [文件]), never by path.
+	text := transcript.FilesAsWords(satori.ForwardWords(m.Text))
 	for _, f := range m.D.Files {
 		word := "[文件]"
 		if f.Kind == api.FileKindImage {
@@ -2764,6 +2761,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	// One at a time for an agent: each is given what it has not seen, once.
 	defer s.chain.lock(to)()
 	said = satori.ForwardWords(said) // a forward in it as lines
+	said = s.farAttachments(ctx, to, ch, said) // at another computer: its attachments there
 	list, by := s.agentsOf(ch)
 	me, ok := by[to]
 	if !ok {
@@ -3484,7 +3482,7 @@ func (s *Server) isDM(id string) bool {
 
 // dmPost opens the channel of two people (POST /v1/internal/dm {user}): the caller and the login
 // whose Satori user id user is (the host's: "local"). The same two always have the same one,
-// made at first with no agent, its people the two, in the home folder (docs/channels.md "私聊");
+// made at first with no agent, its people the two, in the scratch folder here (docs/channels.md "私聊");
 // only the two see it, whatever folders they may see.
 func (s *Server) dmPost(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
@@ -3530,7 +3528,8 @@ func (s *Server) dmPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	home, err := os.UserHomeDir()
+	// In the scratch folder here (kumo, 2026-12-03; the home before): no folder of its own.
+	home, err := s.scratchAt(r.Context(), "")
 	if err != nil {
 		s.fault(w, err)
 		return

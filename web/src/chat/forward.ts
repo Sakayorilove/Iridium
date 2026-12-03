@@ -2,6 +2,7 @@
 // keeps one as written; the page draws it as a card (forwardcard.tsx), pure here for tests. Each message of it: who said it, its words, and the
 // forwards inside it, opened level by level.
 import { parse, type El } from "../satori";
+import type { Msg } from "./channel/lib";
 
 export type FwdMsg = { id: string; who: string; user: string; text: string; forwards: Fwd[] };
 export type Fwd = { msgs: FwdMsg[] };
@@ -118,4 +119,14 @@ export function forwardContent(msgs: readonly FwdMsg[]): string {
   const one = (m: FwdMsg): string => `<message id="${esc(m.id)}"><author id="${esc(m.user)}" name="${esc(m.who)}"/>${esc(m.text)}${m.forwards.map(fwd).join("")}</message>`;
   const fwd = (f: Fwd): string => `<message forward>${f.msgs.map(one).join("")}</message>`;
   return fwd({ msgs: [...msgs] });
+}
+
+/** A channel's message as a message of a forward: its number, who said it (who: as the page names
+ *  them; else its author's nick or name), its words with its files as [name], the forwards in it. */
+export function fwdMsgOf(m: Msg, who?: string): FwdMsg {
+  const a = m.author;
+  const w = msgWords(m);
+  const name = who ?? (a.kind === "agent" ? a.nick || a.name : a.kind === "person" || a.kind === "script" ? a.name : "Iridium");
+  const user = a.kind === "agent" ? `agent:${a.session}` : a.kind === "person" ? a.id : a.kind === "script" ? `script:${a.name}` : "iridium";
+  return { id: String(m.n), who: name, user, text: [w.words, ...m.files.map((f) => `[${f.name}]`)].filter(Boolean).join("\n"), forwards: w.forwards };
 }

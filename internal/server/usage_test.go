@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -142,6 +143,65 @@ func TestUsagePriced(t *testing.T) {
 	for _, r := range u.Rows {
 		if math.Abs(r.CostUSD-want[r.Model]) > 1e-9 {
 			t.Errorf("%s: $%v, want $%v", r.Model, r.CostUSD, want[r.Model])
+		}
+	}
+}
+
+// Usage by what it came by (kumo, 2026-12-03: 经哪台电脑来的): a login of an app is counted as
+// "<app>/<login>", named as the app has it, the app its via; asked for, an app's own takes in what
+// came by it. The turn's origin says both (Owner).
+func TestUsageVia(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	tok := l.newApp("bot")
+	bot, botID := tok.Token, tok.App.ID
+	st := l.s.st
+	if _, err := st.AddApprovedLogin(botID, "u1", "Uno", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	for _, u := range []store.Usage{
+		{At: now, Terminal: "local", Session: "a", Agent: "claude", Model: "haiku", Input: 1},
+		{At: now, Terminal: botID + "/u1", Via: botID, Session: "b", Agent: "claude", Model: "haiku", Input: 2},
+		{At: now, Terminal: "local", Via: botID, Session: "c", Agent: "claude", Model: "haiku", Input: 4},
+	} {
+		if err := st.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var all api.Usage
+	l.want(200, "socket", "GET", "/v1/internal/usage", nil, &all)
+	if len(all.Rows) != 3 {
+		t.Fatalf("rows: %+v", all.Rows)
+	}
+	vias := map[string]string{}
+	for _, r := range all.Rows {
+		vias[fmt.Sprint(r.Input)] = r.Via
+	}
+	if vias["1"] != "" || vias["2"] != botID || vias["4"] != botID {
+		t.Fatalf("vias: %v", vias)
+	}
+	if w := all.Terminals[botID+"/u1"]; w.Name != "Uno" || w.App != botID {
+		t.Fatalf("the app's login: %+v", w)
+	}
+	if all.Terminals[botID].Name != "bot" {
+		t.Fatalf("the app it came by, named: %+v", all.Terminals)
+	}
+	var own api.Usage
+	l.want(200, bot, "GET", "/v1/internal/usage", nil, &own)
+	if len(own.Rows) != 2 {
+		t.Fatalf("the app's own, what came by it too: %+v", own.Rows)
+	}
+	// Whose a turn is, and what it came by: a computer's ir as its owner; an app's login.
+	l.s.turns.mu.Lock()
+	l.s.turns.init()
+	l.s.turns.turn["s1"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo", Via: "pc"}}
+	l.s.turns.turn["s2"] = &turnOf{base: &gate.Identity{App: botID, Login: "u1"}}
+	l.s.turns.turn["s3"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo"}}
+	l.s.turns.mu.Unlock()
+	for id, want := range map[string][2]string{"s1": {"kumo", "pc"}, "s2": {botID + "/u1", botID}, "s3": {"kumo", ""}} {
+		if w, v := l.s.Owner(id); w != want[0] || v != want[1] {
+			t.Errorf("Owner(%s) = %q, %q; want %v", id, w, v, want)
 		}
 	}
 }

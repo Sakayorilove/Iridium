@@ -10,7 +10,14 @@ type Workspace struct {
 	// Only: it holds only the sessions right in its folder (/, a home, a drive's root at another
 	// machine, one split before splitting went, 2026-12-01: kept so), none in a folder under it.
 	Only bool `json:"only,omitempty"`
+	// Scratch: the group of a computer's scratch folder (ScratchDir in its home), where agents
+	// started with no folder chosen work; the page names it 临时 and puts it last, folded
+	// (kumo, 2026-12-03).
+	Scratch bool `json:"scratch,omitempty"`
 }
+
+// ScratchDir is the scratch folder's name in a computer's home: ~/Iridium, %USERPROFILE%\Iridium.
+const ScratchDir = "Iridium"
 
 // Guilds is the carried state "guilds": the folder groups in the order they were dragged to (those
 // never dragged after them, newest last), those with no session shown too; and the folders marked

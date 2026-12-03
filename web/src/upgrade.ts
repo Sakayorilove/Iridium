@@ -1,6 +1,7 @@
 // A page left open over an upgrade (plan "弱网", Rhodium architecture §2): it loads itself again for
-// the new build only as it comes back in front, with nothing you would lose, once per build and
-// never twice within 10 s. The build is the HTML's first module script, whose name has its hash;
+// the new build as soon as it is served, with nothing you would lose, at most twice for one build
+// and never twice within 10 s (kumo, 2026-12-03: it waited for the tab to come back in front, and
+// sat on the old build with 刷新 in the corner). The build is the HTML's first module script, whose name has its hash;
 // the served one is read from the HTML each time the stream opens.
 import { useSyncExternalStore } from "react";
 import { anyUnsent } from "./chats";
@@ -9,9 +10,9 @@ import { opened } from "./stream";
 
 /** When the page last loaded itself again, and for which build, as this tab keeps it; null for
  *  storage that cannot be used. */
-export function lastReload(): { at: number; build: string | null } | null {
+export function lastReload(): { at: number; build: string | null; times?: number } | null {
   try {
-    return { at: Number(sessionStorage.getItem("reloaded")), build: sessionStorage.getItem("reloadedFor") };
+    return { at: Number(sessionStorage.getItem("reloaded")), build: sessionStorage.getItem("reloadedFor"), times: Number(sessionStorage.getItem("reloadedTimes")) || 0 };
   } catch {
     return null;
   }
@@ -20,7 +21,11 @@ export function lastReload(): { at: number; build: string | null } | null {
 export function reload(build: string | null) {
   try {
     sessionStorage.setItem("reloaded", String(Date.now()));
-    if (build) sessionStorage.setItem("reloadedFor", build);
+    if (build) {
+      const again = sessionStorage.getItem("reloadedFor") === build;
+      sessionStorage.setItem("reloadedTimes", String(again ? (Number(sessionStorage.getItem("reloadedTimes")) || 0) + 1 : 1));
+      sessionStorage.setItem("reloadedFor", build);
+    }
   } catch {
     return;
   }
@@ -33,10 +38,12 @@ export function reloadAgain() {
 }
 
 /** Whether to load the page again now: mine and served, the entry scripts of this page's build and
- *  of the daemon's; you just came back and are busy with nothing; not within 10 s of the last time,
- *  nor twice for one build. */
-export function reloadNow(mine: string | null, served: string | null, you: { back: boolean; busy: boolean }, last: { at: number; build: string | null }, now: number): boolean {
-  return mine !== null && served !== null && served !== mine && served !== last.build && now - last.at >= 10_000 && you.back && !you.busy;
+ *  of the daemon's; you are busy with nothing; not within 10 s of the last time, nor a third time
+ *  for one build (one that did not take, a cache: once more; then 刷新 is left to you). */
+export const RELOADS = 2;
+export function reloadNow(mine: string | null, served: string | null, you: { busy: boolean }, last: { at: number; build: string | null; times?: number }, now: number): boolean {
+  const times = last.build === served ? (last.times ?? 1) : 0;
+  return mine !== null && served !== null && served !== mine && times < RELOADS && now - last.at >= 10_000 && !you.busy;
 }
 
 /** The first module script an HTML loads. */
@@ -44,9 +51,7 @@ export const entryOf = (html: string) => /<script[^>]*type="module"[^>]*src="([^
 
 const MINE = document.querySelector('script[type="module"][src]')?.getAttribute("src") ?? null;
 let served: string | null = null;
-let back = !document.hidden;
-/** An update pressed on this page: once the new build is served, load it without waiting for you
- *  to come back. */
+/** An update pressed on this page: the settings' dialog it was pressed in counts as nothing to lose. */
 let asked = false;
 const seen = new Set<() => void>();
 const tell = () => seen.forEach((f) => f());
@@ -81,13 +86,12 @@ function busy() {
 }
 function mayReload() {
   const last = lastReload();
-  if (last && reloadNow(MINE, served, { back: back || asked, busy: busy() }, last, Date.now())) reload(served);
+  if (last && reloadNow(MINE, served, { busy: busy() }, last, Date.now())) reload(served);
 }
 
 export function watchUpgrade() {
   addEventListener("vite:preloadError", reloadAgain);
-  for (const t of ["pointerdown", "keydown", "wheel", "input"]) addEventListener(t, () => (back = false), { capture: true, passive: true });
-  document.addEventListener("visibilitychange", () => ((back = !document.hidden), mayReload()));
+  document.addEventListener("visibilitychange", mayReload);
   opened.add(() => {
     served = null;
     void request("/", { cache: "no-cache" })

@@ -429,3 +429,31 @@ func TestWorkspacesOnly(t *testing.T) {
 		}
 	}
 }
+
+// A computer's scratch folder's group (~/Iridium, where an agent started with no folder chosen
+// works; kumo, 2026-12-03) says so (Workspace.scratch), here and at another machine (not
+// connected: Iridium in a folder where homes are); a folder in it, or one named so elsewhere, not.
+func TestWorkspacesScratch(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	x := New(Options{Store: st, Home: "/home/u", Logf: t.Logf})
+	want := map[string]bool{"/home/u/Iridium": true, "/home/u/Iridium/x": false, "/home/u": false, "/srv/Iridium": false,
+		"m:C:/Users/o/Iridium": true, "m:/home/k/Iridium": true, "m:/Users/k/Iridium/": true, "m:/srv/Iridium": false, "m:/home/k": false}
+	for p := range want {
+		if _, err := st.CreateWorkspace(filepath.Base(p), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := x.Workspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range got {
+		if w.Scratch != want[w.Path] {
+			t.Errorf("%s: scratch %v, want %v", w.Path, w.Scratch, want[w.Path])
+		}
+	}
+}

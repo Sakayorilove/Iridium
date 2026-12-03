@@ -577,7 +577,7 @@ export function NewInvite({ done }: { done: (id?: string) => void }) {
       <Head face={<Pending />} name={t("manage.newInvite")} />
       <Block>
         <Field label={t("term.name")}>
-          <input autoFocus value={name} maxLength={12} onChange={(e) => setName(e.target.value)} placeholder={t("manage.nameLater")} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />
+          <input autoFocus value={name} maxLength={12} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />
         </Field>
         <GuestField on={guest} onChange={setGuest} />
         <Unfold open={guest} bleed>

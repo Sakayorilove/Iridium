@@ -7,7 +7,7 @@
 // card (input, output, diff) from that row. Which lines are open is kept in this browser.
 import { Popover } from "@base-ui/react/popover";
 import { ChevronRight, FoldVertical, Plug } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Block, SessionState } from "../api/types.gen";
 import { useManages } from "../data";
 import { useCarriedPick } from "../store";
@@ -178,18 +178,19 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
     return () => clearTimeout(id);
   }, [reached, began, work?.running, work?.steps]);
   const reveal = useRef<HTMLDivElement>(null);
-  // All its steps, a row each (kumo, 2026-11-24: 直接全展开): as many rows as the work says it
-  // has, so that it is whole as it opens, before they are read.
-  const rows = work ? Math.max(steps, 1) : undefined;
-  const read = () => full && from !== undefined && void (work ? readSteps(session, from, undefined, steps) : readSteps(session, from, to)).catch(() => {});
+  // Once the record's end is known, use it instead of the live tool count, which can differ
+  // from what was recorded. This also bounds steps already cached while the work was live.
+  const end = !running && to !== undefined && from !== undefined && to > from ? to : undefined;
+  const read = () => full && from !== undefined && void readSteps(session, from, end, work && end === undefined ? steps : undefined).catch(() => {});
   // When brief summary blocks are already seeded (from /first or device cache) and the line is
   // collapsed and done, avoid firing block.list on mount; full blocks load on hover/focus/press/open.
   const hasSpan = !!blocks?.length;
   useEffect(() => {
     if (open || running || !hasSpan) void read();
   }, [open, steps, running, to, hasSpan]);
-  const limit = work ? Math.max(steps, 1) : undefined;
-  const all = useMemo(() => (blocks ? allStepsOf(blocks, running, limit) : undefined), [blocks, running, limit]);
+  const limit = work && end === undefined ? Math.max(steps, 1) : undefined;
+  const recorded = useMemo(() => (end === undefined ? blocks : blocks?.filter((b) => parseInt(b.at) < end)), [blocks, end]);
+  const all = useMemo(() => (recorded ? allStepsOf(recorded, running, limit) : undefined), [recorded, running, limit]);
   const runs = useMemo(() => (all ? foldLine(all) : []), [all]);
   const diff = useMemo(() => diffSum(runs), [runs]);
   // Its shell commands sent to the background: begun, not done (the work bar has them).
@@ -235,7 +236,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
   // drawn again at each thing its agent's state says (its tokens, as it writes).
   const since = useCarriedPick<SessionState, number>(running ? `session:${session}` : null, (st) => (st?.status === "compacting" ? (st.compactingSince ?? 0) : -1));
   const compacting = running && since >= 0;
-  const compacted = useMemo(() => (blocks ?? []).filter((b) => b.kind === "system" && b.event === "compact"), [blocks]);
+  const compacted = useMemo(() => (recorded ?? []).filter((b) => b.kind === "system" && b.event === "compact"), [recorded]);
   const parts = did && !work ? didParts(did) : [];
   // An older message's span read and nothing in it: no line.
   if (!work && !parts.length && !runs.length) return null;
@@ -365,7 +366,7 @@ export function WorkLine({ channel, n, session, work, did, span, may, esc }: { c
         {running && !!steps && !!work?.at && <Elapsed since={work.at} />}
         {running && may && full && <StopKey session={session} esc={esc} />}
       </div>
-      {opens && <StepList reveal={reveal} session={session} steps={all} only={only} rows={only || !rows ? undefined : rows} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
+      {opens && <StepList reveal={reveal} session={session} steps={all} only={only} open={open} card={card} setCard={setCard} wasOn={wasOn} clearWasOn={() => clearTimeout(wasOnTimer.current)} shut={() => toggle()} />}
     </div>
   );
 }
@@ -386,7 +387,7 @@ const aside = (el: Element) => ({
 
 /** The steps under a line, opened in place: a row each, all of them, none scrolled in the list
  *  itself. A row pressed: its card out of the row; pressed again, or a press elsewhere, puts it away. */
-function StepList({ reveal, session, steps, only, rows, open, card, setCard, wasOn, clearWasOn, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; only: Only | null; rows?: number; open: boolean; card: Card | null; setCard: (c: Card | null) => void; wasOn: RefObject<string>; clearWasOn: () => void; shut: () => void }) {
+function StepList({ reveal, session, steps, only, open, card, setCard, wasOn, clearWasOn, shut }: { reveal: RefObject<HTMLDivElement | null>; session: string; steps?: Step[]; only: Only | null; open: boolean; card: Card | null; setCard: (c: Card | null) => void; wasOn: RefObject<string>; clearWasOn: () => void; shut: () => void }) {
   const list = useMemo(() => (steps ?? []).filter((s) => isOnly(s, only)), [steps, only]);
   // Made as it is first opened.
   const ever = useEver(open);
@@ -438,13 +439,12 @@ function StepList({ reveal, session, steps, only, rows, open, card, setCard, was
     const ms = tookAll(ss);
     return ms !== undefined && <span className="ml-auto shrink-0 pl-2 text-xs text-ink-4 tabular-nums">{lasted(ms)}</span>;
   };
-  const sized = !!steps && !!rows;
   return (
     <>
       <div ref={reveal} inert={!open || undefined} aria-hidden={!open || undefined} className={cn("g-reveal", snap && "g-snap")} data-open={open ? "" : undefined}>
         <div className="min-h-0 min-w-0 overflow-hidden">
           {ever && (
-            <div style={sized ? ({ "--rows": Math.max(rows, list.length) } as CSSProperties) : undefined} className={cn("ml-[3px] flex min-w-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]", sized && "min-h-[calc(var(--rows)*28px)] pointer-coarse:min-h-[calc(var(--rows)*36px)]")}>
+            <div className="ml-[3px] flex min-w-0 flex-col overflow-hidden pl-3 shadow-[inset_1px_0_0_var(--edge)]">
               {list.map((s) =>
                 row(
                   s.at,

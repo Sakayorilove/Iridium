@@ -104,7 +104,7 @@
 接入的电脑自己也可能跑着一个 Iridium（同一个二进制），有自己的角色。这边加成员时选了那台，列的是那台的角色，不是这边的；加进来的就照那个角色在那台跑。
 
 - `iridium.roles {id?}` → `{roles: [{id, name, agent, model?, preset?, persona?, avatar?}]}`：执行端经那台 Iridium 的 unix socket（`ir join` 用本机配置的 socket，桌面应用用它自己的）读 `GET /v1/internal/roles`，只回在那台跑的（`machine` 为空），`avatar` 是取来的头像转成的 data: URL（每张最多 2MB，一次最多约 6MB）；给了 `id` 只回那一个。
-- `caps` 报 `iridium.roles` 只在握手时那台 Iridium 答得上；没设 socket、没在跑都不报（之后才起来的，重连后才报）。和这边在同一台电脑上的不算（它的角色就是这边的）。
+- `caps` 报 `iridium.roles` 只在握手时那台 Iridium 答得上；没设 socket、没在跑都不报。握手时还没起来的（桌面应用、`iridium run` 里它和接入一起启动，接入先连上；kumo，2026-12-03），执行端每 5 秒看一次，答得上了就断开重连，重新握手时报上。和这边在同一台电脑上的不算（它的角色就是这边的）。
 - 这边：`GET /v1/internal/computers/{id}/roles` 列出（只列用它带着、没关掉的 agent 的），`remoteRole` 开会话时再问一次，照角色抄一份：agent、默认模型、预设、名字当称呼、设定、头像。思考强度、审批模式照旧当场选。这边不记那个角色，会话也不算这边哪个角色的。
 
 ## 命令（可选，`run`，2026-11-10）

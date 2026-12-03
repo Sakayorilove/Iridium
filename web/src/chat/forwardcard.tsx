@@ -1,12 +1,19 @@
 // A merged forward in what is said (forward.ts), drawn as a card (聊天记录 · N 条, a line per
-// message, who and what; its rows are also a channel's context's new messages, context.tsx): folded to its head line;
-// pressed, it opens in place, its height gliding as a tool's fold does; a forward inside one of
-// its messages is a card of its own, opened in turn.
+// message, who and what; its rows are also a channel's context's new messages, context.tsx): its
+// head line and its first messages, a line each, unopened (kumo, 2026-12-03: a preview); pressed,
+// the whole of it in the usage's window (forwardpage.tsx, kumo 2026-12-03: as 用量 and 设置, its
+// messages drawn as a channel's), a forward inside it opened over them there.
+import { Dialog } from "@base-ui/react/dialog";
 import { ChevronRight, MessagesSquare } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
+import { FileWindow } from "../file-window";
 import { t } from "../i18n";
-import { cn } from "../ui";
+import { cn, PHONE, useMedia } from "../ui";
 import { forwardCount, msgWords, type Fwd } from "./forward";
+
+/** The window's body, loaded as it is first opened (it draws messages as said.tsx does, which
+ *  draws these cards). */
+const ForwardPage = lazy(() => import("./forwardpage"));
 
 /** A message of a forward as its line: who said it, its words (dim: an earlier one, faint).
  *  inline: who as written before the words, in one flow (a line of a channel's context, its head
@@ -28,7 +35,7 @@ export function ForwardRow({ who, dim, clamp, inline, children }: { who: string;
 }
 
 /** The card's ground: a forward's, a relay's. */
-export const FORWARD_CARD = "flex max-w-[min(560px,100%)] min-w-0 flex-col self-start rounded-xl rounded-tl-sm bg-fill px-3.5 py-2.5";
+export const FORWARD_CARD = "flex max-w-[min(560px,100%)] min-w-0 flex-col rounded-xl bg-fill px-3.5 py-2.5";
 
 /** Its head's mark and words: 聊天记录 · N 条. */
 export function ForwardHead({ n }: { n: number }) {
@@ -40,43 +47,69 @@ export function ForwardHead({ n }: { n: number }) {
   );
 }
 
-export function ForwardCard({ f, inner }: { f: Fwd; inner?: boolean }) {
-  const [open, setOpen] = useState(false);
-  // What it holds is drawn once it has been opened.
-  const [ever, setEver] = useState(false);
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+
+/** How many of its messages a card shows unopened. */
+const PREVIEW = 3;
+
+/** A message of a forward in a line: who, its words on one line (a forward inside: its head). */
+function PreviewLine({ m }: { m: Fwd["msgs"][number] }) {
+  const words = m.text.replace(/\s+/g, " ").trim() || (m.forwards.length ? t("channel.forward", { n: forwardCount(m.forwards[0]!) }) : "");
   return (
-    <div className={cn(FORWARD_CARD, inner && "w-full rounded-lg px-3 py-2")}>
-      <button type="button" aria-expanded={open} onClick={() => (setEver(true), setOpen(!open))} className="flex min-w-0 items-center gap-1.5 text-left text-xs text-ink-3 hover:text-ink-2">
-        <ForwardHead n={forwardCount(f)} />
-        <ChevronRight size={12} className={cn("shrink-0 text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />
-      </button>
-      <div inert={!open || undefined} aria-hidden={!open || undefined} className="g-reveal" data-open={open ? "" : undefined}>
-        <div className="min-h-0 overflow-hidden">
-          {ever && (
-            <div className="flex min-w-0 flex-col gap-1 pt-1.5">
-              {f.msgs.map((m, i) => (
-                <ForwardRow key={`${m.id}:${i}`} who={m.who || "?"}>
-                  {m.text && <span>{m.text}</span>}
-                  {m.forwards.map((g, j) => (
-                    <ForwardCard key={j} f={g} inner />
-                  ))}
-                </ForwardRow>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+    <div className="flex min-w-0 gap-1.5 text-sm text-ink-3">
+      <span className="min-w-0 max-w-[40%] shrink-0 truncate font-medium text-ink-2">{m.who || "?"}</span>
+      <span className="min-w-0 truncate">{words}</span>
     </div>
   );
 }
 
+/** A forward's card: its head and its first messages; pressed, all of it in a window over the
+ *  page (open: in the one it is in, over what it shows). */
+export function ForwardCard({ f, inner, right, open: openIn }: { f: Fwd; inner?: boolean; right?: boolean; open?: (f: Fwd) => void }) {
+  const [open, setOpen] = useState(false);
+  const phone = useMedia(PHONE);
+  const more = f.msgs.length - PREVIEW;
+  return (
+    <>
+      <button
+        type="button"
+        aria-haspopup={openIn ? undefined : "dialog"}
+        onClick={() => (openIn ? openIn(f) : setOpen(true))}
+        className={cn(FORWARD_CARD, "g-press gap-1 text-left hover:bg-fill-2", right ? "self-end rounded-tr-sm" : "self-start rounded-tl-sm", inner && "w-full rounded-lg px-3 py-2")}
+      >
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
+          <ForwardHead n={forwardCount(f)} />
+          <ChevronRight size={12} className="shrink-0 text-ink-4" />
+        </span>
+        {f.msgs.slice(0, PREVIEW).map((m, i) => (
+          <PreviewLine key={`${m.id}:${i}`} m={m} />
+        ))}
+        {more > 0 && <span className="text-xs text-ink-4">{t("channel.forwardMore", { n: more })}</span>}
+      </button>
+      {!openIn && (
+        <Dialog.Root open={open} onOpenChange={setOpen}>
+          <FileWindow className={cn("@container", phone ? "h-[min(640px,86dvh)]" : "h-[min(720px,90dvh)]")}>
+            {/* Presses in it are its own: not the message's under it in React's tree (its
+                double click answering, its long press). */}
+            <div className="contents" onClick={stop} onDoubleClick={stop} onContextMenu={stop} onPointerDown={stop} onMouseDown={stop} onTouchStart={stop}>
+              <Suspense fallback={<Dialog.Title className="sr-only">{t("channel.forward", { n: forwardCount(f) })}</Dialog.Title>}>
+                <ForwardPage f={f} />
+              </Suspense>
+            </div>
+          </FileWindow>
+        </Dialog.Root>
+      )}
+    </>
+  );
+}
+
 /** The forwards of a message, each its card, under its words. */
-export function Forwards({ fs }: { fs?: Fwd[] }) {
+export function Forwards({ fs, right }: { fs?: Fwd[]; right?: boolean }) {
   if (!fs?.length) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className="flex min-w-0 max-w-full flex-col gap-1.5">
       {fs.map((f, i) => (
-        <ForwardCard key={i} f={f} />
+        <ForwardCard key={i} f={f} right={right} />
       ))}
     </div>
   );

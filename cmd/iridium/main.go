@@ -178,7 +178,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	d := discover.New(do)
 	var srv *server.Server // names terminals in source tags, once it is there
 	tag := func(id string) string { return srv.Tag(id) }
-	owner := func(id string) string { return srv.Owner(id) }
+	owner := func(id string) (string, string) { return srv.Owner(id) }
 	executors := &remote.Hub{Logf: log.Printf, Self: machineid.Hash()}
 	// The harnesses' own channels (internal/harness): only here is an agent's own code wired in.
 	dshChannel := hdsh.New(hdsh.Options{

@@ -30,7 +30,9 @@
   /* The same, its shadow kept within a menu's 6px of padding (a menu's item: kumo, 2026-11-30, a
      scrolling menu cut the larger one off, and a line inside alone looked a box): the same
      hairline, a shorter shadow. */
-  --picked-in: 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.06), 0 2px 5px -2px oklch(0 0 0 / 0.08);
+  /* Its hairline inside the row (kumo, 2026-12-03: WebKit dropped an outside 0.5px line on a
+     side of a menu as wide as its words, at a fraction of a pixel): the shadow outside as before. */
+  --picked-in: inset 0 0 0 0.5px oklch(0 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.06), 0 2px 5px -2px oklch(0 0 0 / 0.08);
   --wash: oklch(0 0 0 / 0.036);
   --disc: oklch(0.996 0 0);
   --disc-edge: oklch(0 0 0 / 0.08);
@@ -115,7 +117,7 @@
   --rail-edge: oklch(1 0 0 / 0.06);
   --picked: oklch(0.235 0 0);
   --picked-shadow: inset 0 0.5px 0 oklch(1 0 0 / 0.11), 0 0 0 0.5px oklch(1 0 0 / 0.08), 0 2px 6px oklch(0 0 0 / 0.35);
-  --picked-in: inset 0 0.5px 0 oklch(1 0 0 / 0.11), 0 0 0 0.5px oklch(1 0 0 / 0.08), 0 1px 4px oklch(0 0 0 / 0.3);
+  --picked-in: inset 0 0.5px 0 oklch(1 0 0 / 0.11), inset 0 0 0 0.5px oklch(1 0 0 / 0.08), 0 1px 4px oklch(0 0 0 / 0.3);
   --wash: oklch(1 0 0 / 0.045);
   --disc: oklch(0.21 0 0);
   --disc-edge: oklch(1 0 0 / 0.09);
@@ -469,6 +471,11 @@ body {
   animation: inherit;
   animation-name: row-halo;
 }
+/* The halo is the breathing ones' alone: a lamp that holds still (error, elsewhere, offline) took
+   its green from the pop it came in with, held at its end (kumo, 2026-12-03: red over green). */
+.row-lamp:not([data-s="running"], [data-s="starting"], [data-s="needs"], [data-s="compacting"])::after {
+  display: none;
+}
 .row-lamp[data-s="running"] {
   background: var(--run);
   animation: row-breathe 2s ease-in-out infinite;
@@ -528,6 +535,76 @@ body {
   50% {
     opacity: 0.35;
     transform: scale(0.78);
+  }
+}
+
+/* A message picked, on its grey plate (chat/channel/pickplates.tsx): its bubble the paper of a
+   chosen row, so it is not lost in the plate (kumo, 2026-12-03). */
+[data-picked] [data-bubble-bg] {
+  background-color: var(--picked);
+  box-shadow: var(--picked-in);
+}
+
+/* A context's ring while it is compacted (meters.tsx Ring, kumo, 2026-12-03: 神秘特效): a yellow
+   glow behind it breathing, what is used ebbing, a comet circling it, a dust of light turning the
+   other way about it; transform and opacity alone, on the compositor. Without motion, the glow
+   and the comet held still. */
+.ring-spell {
+  position: relative;
+}
+.ring-spell::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in oklch, var(--compact) 55%, transparent), transparent);
+  animation: ring-glow 2.4s ease-in-out infinite;
+}
+.ring-spell > svg {
+  position: relative;
+}
+.ring-ebb {
+  animation: ring-ebb 2.4s ease-in-out infinite;
+}
+.ring-orbit,
+.ring-dust {
+  transform-box: view-box;
+  transform-origin: center;
+}
+.ring-orbit {
+  animation: ring-turn 1.3s linear infinite;
+}
+.ring-dust {
+  opacity: 0.75;
+  animation: ring-turn 7s linear infinite reverse;
+}
+@keyframes ring-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ring-ebb {
+  50% {
+    opacity: 0.3;
+  }
+}
+@keyframes ring-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring-spell::before,
+  .ring-ebb,
+  .ring-orbit,
+  .ring-dust {
+    animation: none;
   }
 }
 
@@ -878,6 +955,25 @@ html[data-ir-part="chat"] aside {
 }
 /* Its line is the app's then (internal/desktop/rail.go gripView). */
 html[data-ir-part="side"] aside [role="separator"][aria-orientation="vertical"] {
+  display: none !important;
+}
+
+/* Picking words (chat/picktext.tsx, 选择文字; kumo, 2026-12-03): in the conversation only its
+   messages' words may be chosen, not a sender's name, a quote over the words, reactions; the
+   composer (and what stands over it) gives way to the bar, in its slot. */
+html[data-picktext] [role="log"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-picktext] [role="log"] [data-said] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+html[data-picktext] [role="log"] [data-said] [data-nopick] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-picktext] [data-pick-host] > :not([data-pick-slot]) {
   display: none !important;
 }
 

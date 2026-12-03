@@ -15,7 +15,7 @@ import type { Agent, AgentQuota, Attached, Context, ContextCategory, InputTokens
 import { parse, type El } from "../satori";
 import { useAgent } from "../data";
 import { t, useLang } from "../i18n";
-import { useContextState } from "../store";
+import { useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
 import { agentName, ago, cn, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, notePicked } from "./choices";
@@ -87,27 +87,51 @@ export function hitRate(t?: InputTokens): string {
   return all > 0 ? `${(Math.floor((t!.cacheRead / all) * 1000) / 10).toFixed(1)}%` : "";
 }
 
-/** How full a context is, as a ring alone (no number): pct of it used. */
-export function Ring({ pct, size = 16 }: { pct: number; size?: number }) {
+/** How full a context is, as a ring alone (no number): pct of it used. Compacting, it is
+ *  shrinking under a spell (kumo, 2026-12-03: 神秘特效): what is used ebbs, a yellow comet circles
+ *  it, a dust of light turns the other way about it, a glow behind it breathes; transform and
+ *  opacity alone move (styles.css .ring-spell). */
+export function Ring({ pct, size = 16, compacting }: { pct: number; size?: number; compacting?: boolean }) {
   const r = 7;
   const circ = 2 * Math.PI * r;
-  return (
-    <svg width={size} height={size} viewBox="0 0 18 18" className="shrink-0 -rotate-90" aria-hidden>
+  // The comet's tail and head: a third of the ring from three o'clock (twelve, turned), clear to bright.
+  const a = 0.34 * 2 * Math.PI;
+  const svg = (
+    <svg width={size} height={size} viewBox="0 0 18 18" className="shrink-0 -rotate-90 overflow-visible" aria-hidden>
+      {compacting && (
+        <defs>
+          <linearGradient id="ring-comet" gradientUnits="userSpaceOnUse" x1={9 + r} y1={9} x2={9 + r * Math.cos(a)} y2={9 + r * Math.sin(a)}>
+            <stop offset="0" stopColor="var(--compact)" stopOpacity="0" />
+            <stop offset="1" stopColor="var(--compact)" />
+          </linearGradient>
+        </defs>
+      )}
       <circle cx="9" cy="9" r={r} fill="none" stroke="var(--fill-2)" strokeWidth="2.25" />
-      <circle cx="9" cy="9" r={r} fill="none" stroke={pct >= 90 ? "var(--need)" : "var(--ink-2)"} strokeWidth="2.25" strokeLinecap="round" strokeDasharray={`${(circ * pct) / 100} ${circ}`} />
+      <circle cx="9" cy="9" r={r} fill="none" stroke={pct >= 90 ? "var(--need)" : "var(--ink-2)"} strokeWidth="2.25" strokeLinecap="round" strokeDasharray={`${(circ * pct) / 100} ${circ}`} className={compacting ? "ring-ebb" : undefined} />
+      {compacting && (
+        <>
+          <circle cx="9" cy="9" r={r} fill="none" stroke="url(#ring-comet)" strokeWidth="2.25" strokeLinecap="round" strokeDasharray={`${(circ * a) / (2 * Math.PI)} ${circ}`} className="ring-orbit" />
+          <circle cx="9" cy="9" r={r + 2.6} fill="none" stroke="var(--compact)" strokeWidth="0.9" strokeLinecap="round" strokeDasharray="0.01 3.1" className="ring-dust" />
+        </>
+      )}
     </svg>
   );
+  return compacting ? <span className="ring-spell grid shrink-0">{svg}</span> : svg;
 }
+
+/** Whether a session is compacting its context now. */
+const useCompacting = (session: string) => useCarriedPick<LiveSession, boolean>(`session:${session}`, (st) => st?.status === "compacting");
 
 /** Session's context as a ring alone, before an agent's name (the user, 2026-11-13); none known,
  *  nothing. */
 export function ContextMark({ session, summary, size = 14 }: { session: string; summary?: Context; size?: number }) {
   const c = useContextState(session) ?? summary;
+  const compacting = useCompacting(session);
   if (!c || !c.max) return null;
   const pct = Math.min(100, Math.round((c.used / c.max) * 100));
   return (
     <span role="img" aria-label={`${t("ctx.title")} ${pct}%`} className="grid shrink-0">
-      <Ring pct={pct} size={size} />
+      <Ring pct={pct} size={size} compacting={compacting} />
     </span>
   );
 }
@@ -120,6 +144,7 @@ export function ContextRing({ session, summary, tokens, open, onOpenChange, comp
   const phone = useMedia(PHONE) || !!compact;
   // The breakdown when the stream carries one; the total the session's state has, else.
   const c = useContextState(session) ?? summary;
+  const compacting = useCompacting(session);
   if (!c || !c.max) return null;
   const pct = Math.min(100, Math.round((c.used / c.max) * 100));
   const label = `${t("ctx.title")} · ${t("ctx.used", { used: k(c.used), total: k(c.max) })}`;
@@ -129,7 +154,7 @@ export function ContextRing({ session, summary, tokens, open, onOpenChange, comp
         <Popover.Trigger
           render={
             <button type="button" aria-label={label} className={cn("g-press flex shrink-0 items-center gap-1.5 rounded-md text-xs text-ink-3 tabular-nums hover:g-picked hover:text-ink-2 data-popup-open:g-picked", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
-              <Ring pct={pct} size={compact ? 13 : 16} />
+              <Ring pct={pct} size={compact ? 13 : 16} compacting={compacting} />
               {!phone && `${pct}%`}
             </button>
           }

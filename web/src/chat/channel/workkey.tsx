@@ -266,7 +266,9 @@ function TaskRow({ session, task, now, may, open }: { session: string; task: Sho
   );
   return (
     <div data-done={done || undefined} className={cn(ROW, "wb-task")}>
-      <Menu.Item disabled={!open || done} onClick={open} className={cn(ITEM, "min-w-0 flex-1 gap-2 pl-8 data-disabled:data-highlighted:bg-transparent")}>
+      {/* One whose record is not here to open (a subagent at another computer) is not pressed, but
+          drawn as one that is: not faded as a key that cannot be (kumo, 2026-12-03). */}
+      <Menu.Item disabled={!open || done} onClick={open} className={cn(ITEM, "min-w-0 flex-1 gap-2 pl-8 data-disabled:data-highlighted:bg-transparent", !open && !done && "data-disabled:opacity-100")}>
         {body}
       </Menu.Item>
       <NoKey />

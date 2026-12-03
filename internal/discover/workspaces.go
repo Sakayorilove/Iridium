@@ -172,6 +172,25 @@ func (x *Index) remoteTop(root string) bool {
 	return homeLike.MatchString(p)
 }
 
+// scratch: root is a computer's scratch folder (api.ScratchDir in its home; the server's
+// scratchAt), here or at another machine ("<machine>:<path>").
+func (x *Index) scratch(root string) bool {
+	machine, p, ok := strings.Cut(root, ":")
+	if !ok || strings.HasPrefix(root, "/") || filepath.IsAbs(root) {
+		return x.o.Home != "" && root == filepath.Join(x.o.Home, api.ScratchDir)
+	}
+	if x.hub != nil {
+		if mc := x.hub.Find(machine); mc != nil {
+			if hi, _ := mc.Hello(); hi != nil && hi.Home != "" {
+				return root == remote.GroupPath(machine, remote.Join(hi.Sep, hi.Home, api.ScratchDir))
+			}
+		}
+	}
+	// Not connected now: Iridium in a folder where homes are.
+	home, ok := strings.CutSuffix(strings.TrimSuffix(p, "/"), "/"+api.ScratchDir)
+	return ok && homeLike.MatchString(home)
+}
+
 // homeLike: a home folder on Windows, macOS or Linux, '/'-separated.
 var homeLike = regexp.MustCompile(`^(?:[A-Za-z]:/Users/[^/]+|/Users/[^/]+|/home/[^/]+|/root)/?$`)
 
@@ -255,7 +274,7 @@ func (x *Index) Workspaces() ([]api.Workspace, error) {
 	out := make([]api.Workspace, 0, len(ws))
 	for _, w := range ws {
 		only := w.Path == "/" || w.Path == x.o.Home || x.remoteTop(w.Path) || w.Flat
-		out = append(out, api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: only})
+		out = append(out, api.Workspace{ID: w.ID, Name: w.Name, Path: w.Path, Only: only, Scratch: x.scratch(w.Path)})
 	}
 	// In the order they were dragged to; those never dragged after them, as made.
 	rank := func(w api.Workspace) int {

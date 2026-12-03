@@ -426,7 +426,7 @@ func TestUnknownOriginFailsClosed(t *testing.T) {
 	if code := w.l.do("agent-in:"+w.helperA, "GET", "/v1/internal/secrets", nil, nil); code != 403 {
 		t.Fatalf("a credential's list by an agent of an unknown turn: %d", code)
 	}
-	if s.Owner(w.helperA) == unknownOrigin {
+	if who, _ := s.Owner(w.helperA); who == unknownOrigin {
 		t.Fatal("usage counted to no one")
 	}
 }

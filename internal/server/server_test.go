@@ -76,6 +76,9 @@ func setupWith(t *testing.T, edit func(*session.Options)) (*Server, config.Confi
 	work := filepath.Join(root, "work")
 	os.MkdirAll(work, 0o700)
 	srv = New(cfg, m, h, t.Logf)
+	// Its home in the test's directory: the scratch folder made there, never in the user's.
+	srv.Home = filepath.Join(root, "home")
+	os.MkdirAll(srv.Home, 0o700)
 	// The tests call agents by the numbered nicks (claude2); TestDefaultNick has the others.
 	srv.ch.Numbered = true
 	t.Cleanup(srv.Close)

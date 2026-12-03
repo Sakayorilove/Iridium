@@ -19,7 +19,7 @@ import { useList } from "../store";
 import { useMachines } from "../data";
 import { FileBrowserTrigger } from "../filebrowser-trigger";
 import { t } from "../i18n";
-import { Folder, MessageSquare } from "lucide-react";
+import { Folder, MessageSquare, MessagesSquare } from "lucide-react";
 import { CloudBadge, MachineFace, type Machine } from "../machines";
 import type { Place } from "../places";
 import { AGENTS, agentName, cn, Logo, tilde, Tip, titleOf } from "../ui";
@@ -27,6 +27,7 @@ import { Face, FaceStack } from "./channel/face";
 import { isMulti } from "./channel/lib";
 import { mentions, sessionIds, sessionLink, shortId, type Mention } from "./refs";
 import { boxed, MARK } from "./boxed";
+import type { FwdRef } from "./fwdlink";
 
 /** How the composer names session to, among list: what a row dropped or picked after @ puts in. */
 export const mentionOf = (to: Session, list: Session[]) => sessionLink(titleOf(to) || tilde(to.cwd), shortId(to.id, list.map((x) => x.id)));
@@ -140,8 +141,10 @@ export function MentionMarks({ text, box, className, names }: { text: string; bo
 /** A named one's mark: a session's own face, as its row in the list has it (kumo, 2026-11-18:
  *  its picture, else its agents' faces, else its agent's logo); one not in the list, its agent's
  *  logo; a place's folder. */
-function Mark({ m, size }: { m: Mention; size: number }) {
+function Mark({ m, size }: { m: Mention | FwdRef; size: number }) {
   const list = useList();
+  // A forward pasted (fwdclip.ts): the mark of a forward's card.
+  if (m.kind === "forward") return <MessagesSquare size={size} className="shrink-0 text-ink-3" />;
   if (m.kind === "place") return <PlaceIcon remote={!!m.machine} size={size} />;
   const s = list?.find((x) => x.id.startsWith(m.id));
   if (s) return <SessionFace s={s} list={list ?? []} size={size} />;

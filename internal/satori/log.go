@@ -53,6 +53,14 @@ func SessionName(st api.SessionState) string {
 	if info.ModelNamed && st.Model != "" {
 		harness = ""
 	}
+	// A model that is its harness's own (Claude Code running a Claude model): the model alone,
+	// "Opus 5.5 High", not "Claude Opus 5.5 High" (kumo, 2026-12-03: room); another's keeps the
+	// harness before it ("Claude deepseek-flash").
+	if id := strings.ToLower(ModelID(st)); harness != "" && id != "" && strings.HasPrefix(id, strings.ToLower(string(st.Agent))+"-") {
+		if name := strings.TrimPrefix(AgentName(harness, st), harness+" "); name != "" {
+			return name
+		}
+	}
 	return AgentName(harness, st)
 }
 

@@ -367,17 +367,28 @@ func (s *Server) saidOrigin(id string) (gate.Identity, bool) {
 	return s.originOf(id)
 }
 
-// Owner is the ID usage of session id's turn is counted to: its origin's (session.Options.Owner).
-func (s *Server) Owner(id string) string {
+// Owner is the ID usage of session id's turn is counted to: its origin's, and the app it came by
+// (session.Options.Owner): a computer's TOKEN speaking as its owner, that computer (the owner's
+// login counted); an app's login, that app, the login counted as "<app>/<login>" (usageLogin).
+func (s *Server) Owner(id string) (who, via string) {
 	if s == nil {
-		return ""
+		return "", ""
 	}
 	o, ok := s.originNow(id, true)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	if o.Login == unknownOrigin {
-		return s.st.Opener(id) // counted to who opened it, as before
+		return s.st.Opener(id), "" // counted to who opened it, as before
 	}
-	return o.ID()
+	switch {
+	case o.Via != "":
+		return o.ID(), o.Via
+	case !o.Web() && !o.Host() && o.Login != "":
+		return usageLogin(o.App, o.Login), o.App
+	}
+	return o.ID(), ""
 }
+
+// usageLogin is how usage names a login of an app other than ir_web: "<app>/<login>".
+func usageLogin(app, login string) string { return app + "/" + login }

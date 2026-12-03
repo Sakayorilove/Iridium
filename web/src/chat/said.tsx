@@ -7,7 +7,7 @@
 // thoughts folded to a line.
 import { LongWords } from "./longwords";
 import { Forwards } from "./forwardcard";
-import { splitForwards } from "./forward";
+import { msgWords, splitForwards } from "./forward";
 import { linesOf } from "./channel/folds";
 import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, Reply, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
 import { Copyable } from "./copyable";
@@ -41,7 +41,7 @@ import { partialInput } from "./partial";
 import { machineNamed, MentionCard, NamedCards, Worded } from "./mention";
 import { draftWords, fromSatori, type Mention, sessionOf, type Source, withoutFiles, withoutNameLines } from "./refs";
 import { MachineFace } from "../machines";
-import { useList } from "../store";
+import { useList, useListRow } from "../store";
 import type { Agent } from "../api/types.gen";
 
 type You = Extract<Source, { kind: "you" }>;
@@ -325,14 +325,14 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
             {face}
           </button>
         ) : (
-          <span className="grid shrink-0" aria-label={tip}>
+          <span data-nopick className="grid shrink-0" aria-label={tip}>
             {face}
           </span>
         )}
       </Tip>
       )}
       <div className={cn("flex min-w-0 flex-col gap-1", left ? "items-start" : "items-end")}>
-        <div className={cn("flex max-w-full min-w-0 items-center gap-1", bare && "hidden")}>
+        <div data-nopick className={cn("flex max-w-full min-w-0 items-center gap-1", bare && "hidden")}>
           {/* The time on the inner side: after the name on the left, before it on the right. */}
           {!left && <When time={time} n={n} />}
           {jump ? (
@@ -371,7 +371,7 @@ function SendState({ state }: { state: Going }) {
 
 /** A message its sender changed once it was said (kumo, 2026-12-01): a quiet word after its words. */
 export function EditedMark() {
-  return <span className="ml-1.5 text-xs whitespace-nowrap text-ink-4">{t("msg.edited")}</span>;
+  return <span data-nopick className="ml-1.5 text-xs whitespace-nowrap text-ink-4">{t("msg.edited")}</span>;
 }
 
 /** The message one answers, on one line: the 引用 key's icon, who said it, its words cut short
@@ -402,7 +402,7 @@ export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; fa
         <div className="relative max-w-[min(560px,100%)] px-3.5 py-2">
           {going && <SendState state={going} />}
           <span data-bubble-bg className={cn("absolute inset-0 rounded-xl bg-fill", left ? "rounded-tl-sm" : "rounded-tr-sm", failed && "shadow-[inset_0_0_0_1px_var(--err)]")} aria-hidden />
-          {quote && <span className="relative mb-1 block">{quote}</span>}
+          {quote && <span data-nopick className="relative mb-1 block">{quote}</span>}
           {text && (
             <span className="relative block text-md whitespace-pre-wrap [overflow-wrap:anywhere]">
               {words ?? <Worded text={text} />}
@@ -441,12 +441,14 @@ export function Attached({ session, f }: { session: string; f: FileRef }) {
  *  first frame: it came only with the landed one, which jumped as it did (kumo, 2026-11-25). */
 export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare, quote }: { s: Sent; who: You; retry: () => Promise<void>; drop: () => void; takeBack?: () => Promise<unknown>; bubbleRef?: (el: HTMLDivElement | null) => void; words?: ReactNode; bare?: boolean; quote?: ReactNode }) {
   const [busy, setBusy] = useState(false);
+  const w = msgWords(s);
   return (
     <div className="flex flex-col items-end gap-0.5">
-      <YouBubble ref={bubbleRef} text={s.text} who={who} words={words} bare={bare} quote={quote} failed={s.failed !== undefined} going={s.failed !== undefined ? undefined : s.queued ? "queued" : s.at !== undefined || s.left !== undefined ? undefined : "sending"}>
+      <YouBubble ref={bubbleRef} text={w.words} who={who} words={words} bare={bare} quote={quote} failed={s.failed !== undefined} going={s.failed !== undefined ? undefined : s.queued ? "queued" : s.at !== undefined || s.left !== undefined ? undefined : "sending"}>
         {s.files.map((f) =>
           f.url ? <Picture key={f.ref} src={f.url} full={f.url} name={f.name} w={f.w} h={f.h} /> : <SentFile key={f.ref} name={f.name} bytes={f.size} />,
         )}
+        {w.forwards.length > 0 && <Forwards fs={w.forwards} right />}
       </YouBubble>
       {/* One kept for the turn's end or the quota may be taken back while it waits. */}
       {s.failed === undefined && takeBack && (
@@ -479,7 +481,7 @@ export function Letter({ src, text, time, n, onJump, words, quote, card, menu, b
       {!(text || !files) && quote}
       {(text || !files) && (
         <div className="max-w-[min(560px,100%)] min-w-0 rounded-xl rounded-tl-sm bg-fill px-3.5 py-2">
-          {quote && <span className="mb-1 block">{quote}</span>}
+          {quote && <span data-nopick className="mb-1 block">{quote}</span>}
           <p className="m-0 text-md whitespace-pre-wrap [overflow-wrap:anywhere]">
             {words ?? <Worded text={text} />}
           </p>
@@ -659,6 +661,8 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
   // to and taken back as one (react.tsx). Not in another's record shown here (an agent's work).
   const named = useContext(Nicks);
   const here = named?.channel === session;
+  // Who says the agent's words (its name over them when copied with others', 选择文字).
+  const row = useListRow(b.kind === "assistant" ? session : undefined);
   switch (b.kind) {
     case "user": {
       const src = source(b);
@@ -687,7 +691,7 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
         </YouBubble>
       );
       return here && !given ? (
-        <Copyable copy={words} act={{ channel: session, key: { at: b.at, ...(b.id ? { input: b.id } : {}) }, may: !!named.may, side: left?.(b) ? "left" : "right" }}>
+        <Copyable copy={words} who={youName(src)} act={{ channel: session, key: { at: b.at, ...(b.id ? { input: b.id } : {}) }, may: !!named.may, side: left?.(b) ? "left" : "right" }}>
           {bubble}
         </Copyable>
       ) : (
@@ -696,7 +700,7 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
     }
     case "assistant":
       return (
-        <Copyable copy={b.text ?? ""} act={here ? { channel: session, key: { at: b.at }, may: !!named.may } : undefined}>
+        <Copyable copy={b.text ?? ""} who={row ? agentName(row.agent) : ""} act={here ? { channel: session, key: { at: b.at }, may: !!named.may } : undefined}>
           <Assistant b={b} session={session} />
         </Copyable>
       );

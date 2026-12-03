@@ -93,7 +93,9 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
             smaller than the face). */}
         <span className="relative grid size-full place-items-center">
           <Face id={a.session} agent={a.agent} size={size} logo={Math.round(size * 0.57)} />
-          {a.status !== "idle" && (
+          {/* At work or waiting only: no red for a process that ended badly (its message says so,
+              and the next one starts it again; kumo, 2026-12-03). */}
+          {a.status !== "idle" && a.status !== "error" && (
             <span className="absolute right-0 bottom-0 grid rounded-full bg-paper p-px">
               <Lamp status={a.status} />
             </span>

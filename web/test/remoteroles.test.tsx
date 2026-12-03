@@ -103,8 +103,10 @@ describe("the + panel at a computer that runs an Iridium of its own", () => {
     expect(key).toBeTruthy();
     await act(async () => key!.click());
     expect(added).toHaveBeenCalledTimes(1);
-    expect(added.mock.calls[0]![1]).toMatchObject({ remoteRole: "r1", machine: "m1", cwd: "/home/otae-1" });
+    // No folder sent: its scratch folder there, the server's (kumo, 2026-12-03).
+    expect(added.mock.calls[0]![1]).toMatchObject({ remoteRole: "r1", machine: "m1" });
     expect(added.mock.calls[0]![1]).not.toHaveProperty("role");
+    expect(added.mock.calls[0]![1]).not.toHaveProperty("cwd");
   });
 
   test("what a start as one sends", () => {

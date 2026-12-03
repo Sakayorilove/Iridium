@@ -46,6 +46,7 @@ type Notice struct {
 	Kind       NoticeKind
 	Text       string
 	Tool       string
+	ToolParent string // enclosing call for a nested NoticeTool
 	Ask        *api.Ask
 	RequestID  string
 	Status     api.Status

@@ -471,6 +471,79 @@ func TestSubagent(t *testing.T) {
 	}
 }
 
+// A subagent's tokens count as the turn's, never as the context: here it works on after the turn
+// ended, so its own turn's end counts them.
+func TestUltraAgentsUsage(t *testing.T) {
+	h := replay(t, "ultra-agents", opts{mode: "never", model: "gpt-5.6-terra:ultra"})
+	want := []agent.TurnUsage{
+		{Tokens: agent.Tokens{Input: 3724 + 876, Output: 207, CacheRead: 25088}, Context: 14961},
+		{Tokens: agent.Tokens{Input: 11334 + 324, Output: 117, CacheRead: 26752}, Context: 14961},
+	}
+	if got := find[agent.TurnUsage](h); !reflect.DeepEqual(got, want) {
+		t.Fatalf("usage\n  %+v\nwant\n  %+v", got, want)
+	}
+}
+
+// A subagent's thread/tokenUsage/updated inside its turn adds to the running turn's tokens, not the
+// context; its last ones sent again outside its turn (resumed), or another thread's, do not count.
+func TestSubagentTokens(t *testing.T) {
+	var mu sync.Mutex
+	var usage []agent.TurnUsage
+	d := New(Options{Logf: t.Logf, Emit: func(e agent.Event) {
+		if u, ok := e.(agent.TurnUsage); ok {
+			mu.Lock()
+			usage = append(usage, u)
+			mu.Unlock()
+		}
+	}})
+	d.Attach(func([]byte) error { return nil }, 1)
+	tokens := func(thread string, input, cached, output int) string {
+		return fmt.Sprintf(`{"method":"thread/tokenUsage/updated","params":{"threadId":%q,"tokenUsage":{"total":{},"last":{"totalTokens":%d,"inputTokens":%d,"cachedInputTokens":%d,"outputTokens":%d},"modelContextWindow":1000}}}`, thread, input+output, input, cached, output)
+	}
+	turn := func(method, thread, id string) string {
+		return fmt.Sprintf(`{"method":%q,"params":{"threadId":%q,"turn":{"id":%q}}}`, method, thread, id)
+	}
+	for _, l := range []string{
+		`{"id":"ir-x","result":{"thread":{"id":"T"}}}`,
+		turn("turn/started", "T", "t1"),
+		`{"method":"item/started","params":{"threadId":"T","item":{"type":"subAgentActivity","id":"c1","kind":"started","agentThreadId":"S","agentPath":"/root/a"}}}`,
+		turn("turn/started", "S", "s1"),
+		tokens("S", 100, 40, 10),
+		tokens("X", 1000, 0, 1000), // not this conversation's
+		tokens("T", 50, 0, 5),
+		turn("turn/completed", "T", "t1"),
+		turn("turn/completed", "S", "s1"),
+		tokens("S", 100, 40, 10), // resumed: its last again
+		tokens("T", 50, 0, 5),
+		turn("turn/started", "S", "s2"),
+		tokens("S", 20, 0, 2),
+		turn("turn/completed", "S", "s2"),
+	} {
+		d.Feed([]byte(l), false)
+	}
+	want := []agent.TurnUsage{
+		{Tokens: agent.Tokens{Input: 60 + 50, Output: 15, CacheRead: 40}, Context: 55},
+		{Tokens: agent.Tokens{Input: 20, Output: 2}, Context: 55},
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		n := len(usage)
+		mu.Unlock()
+		if n >= len(want) {
+			break
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(usage, want) {
+		t.Fatalf("usage\n  %+v\nwant\n  %+v", usage, want)
+	}
+	if c, _ := d.Context(context.Background()); c == nil || c.Used != 55 {
+		t.Errorf("context %+v", c)
+	}
+}
+
 func TestUsageLimit(t *testing.T) {
 	h := replay(t, "usage-limit", opts{mode: "never", model: "gpt-6-luna:low"})
 	q := find[agent.QuotaHit](h)

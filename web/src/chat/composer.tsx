@@ -43,6 +43,8 @@ import { findSecretish } from "./secretish";
 import { ALL_AGENTS, ALL_MEMBERS, insertNick, insertWords, matchAgents, startsAt, type AgentRow } from "./channel/lib";
 import { NickList } from "./channel/nicklist";
 import { SaveSecret } from "./savesecret";
+import { clipFrom, FWD_TYPE, sendForm } from "./fwdclip";
+import { fwdLink, hasFwd } from "./fwdlink";
 
 const hasDsh = (m: Machine) => m.online && m.agents.some((a) => a.agent === "dsh");
 
@@ -322,6 +324,9 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   };
   /** @name at the words' start, unless they begin with it; the caret at their end. */
   const atStart = (name: string) => {
+    // The box focused now, in the press that asked for it (a swipe's): a phone's keyboard comes
+    // up only for a focus in the press itself, not one a frame after.
+    box.current?.focus({ preventScroll: true });
     const v = textNow.current;
     const next = startsAt(v, name) ? v : insertNick(v, 0, 0, name).text;
     if (next !== v) type(next);
@@ -492,15 +497,27 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     }
     const typed = text.trim();
     if (hasSolo && !atts.length && own(typed)) return;
-    // The words as they are, the links in them what the agent reads.
-    const words = typed;
+    // The words as they are, the links in them what the agent reads; a forward pasted in them
+    // (fwdclip.ts) its messages, read from the server now, as the merged forward 转发 sends.
+    let words = typed;
+    let content: string | undefined;
+    if (hasFwd(typed)) {
+      setBusy(true);
+      try {
+        ({ text: words, content } = await sendForm(typed));
+      } catch (e) {
+        return void toast(t("err.forward"), { error: true, description: e instanceof Error && e.message === "gone" ? t("err.forwardGone") : errText(e) });
+      } finally {
+        setBusy(false);
+      }
+    }
     // A picture's copy here stays: the bubble shows it while sending, and once landed till the
     // server's thumbnail has come (chat/files.tsx previews).
     for (const a of atts) if (a.url && a.path) previews.set(a.path, a.url);
     // A picture's size goes with it: its bubble keeps its place before it is drawn.
     const files = atts.map((a) => ({ ref: a.ref!, name: a.file.name, type: a.file.type, size: a.file.size, url: a.url, ...(a.w && a.h ? { w: a.w, h: a.h } : {}) }));
     // Its id chosen here: the transcript's block is found by it as it comes, whenever the answer does.
-    const sent: Sent = { key: crypto.randomUUID(), made: Date.now(), text: words, files, from: 0, input: crypto.randomUUID(), ...(quote ? { quote: quote.n } : {}) };
+    const sent: Sent = { key: crypto.randomUUID(), made: Date.now(), text: words, ...(content ? { content } : {}), files, from: 0, input: crypto.randomUUID(), ...(quote ? { quote: quote.n } : {}) };
     for (const a of atts) other(a);
     // The rows over the box (the answered, the attachments) shut at once as it goes, with the
     // bubble's coming: one move of the conversation, not the bubble's up and theirs down after.
@@ -513,7 +530,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     // quota stays your bubble, a clock by it (chats.ts waiting).
     onSent(sent);
     try {
-      const r = await api.send(s.id, words, files.map((f) => f.ref), sent.input, sent.quote);
+      const r = await api.send(s.id, words, files.map((f) => f.ref), sent.input, sent.quote, content);
       sent.input = r.input || sent.input;
       sent.queued = r.queued;
       // A command the agent runs itself (Codex's /compact) never comes in the transcript: the
@@ -689,6 +706,12 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
           onCompositionStart={() => (setComposing(true), setPicked(null))}
           onCompositionEnd={() => setComposing(false)}
           onPaste={(e) => {
+            // A forward copied (fwdclip.ts): one piece in the words, 聊天记录 · N 条.
+            const fwd = clipFrom({ custom: e.clipboardData.getData(FWD_TYPE), html: e.clipboardData.getData("text/html") });
+            if (fwd) {
+              e.preventDefault();
+              return insert(fwdLink(fwd.channel, fwd.seqs, t("channel.forward", { n: fwd.seqs.length })));
+            }
             const pasted = [...e.clipboardData.files];
             if (!pasted.length || e.clipboardData.getData("text/plain")) return;
             e.preventDefault();

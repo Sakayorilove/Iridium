@@ -196,6 +196,7 @@ type Driver struct {
 	tasks       []api.Task // as last told
 	reply       string
 	run         agent.Tokens
+	after       agent.Tokens // subagents' tokens while no turn runs here
 	context     int
 	window      int
 	compact     bool // a compaction began while idle: it is the turn
@@ -232,7 +233,7 @@ func (d *Driver) reset() {
 	d.starting, d.started, d.outstanding, d.asks = false, "", "", nil
 	// The window is kept: dsh tells it (request/context) only when it changes from what the
 	// session recorded, so a resumed session's requests say nothing of it.
-	d.reply, d.run, d.context, d.compact = "", agent.Tokens{}, 0, false
+	d.reply, d.run, d.after, d.context, d.compact = "", agent.Tokens{}, agent.Tokens{}, 0, false
 	d.model, d.effort, d.version, d.perm, d.plan, d.planKnown = "", "", "", "", false, false
 	d.failed, d.ending, d.turnErr = nil, false, ""
 }
@@ -1241,6 +1242,7 @@ func (d *Driver) notification(f *frame) {
 			}
 			d.starting, d.started = false, ""
 			d.run = agent.Tokens{}
+			d.flushAfter()
 			d.move(agent.Running, input)
 		case "idle":
 			d.settled()
@@ -1257,6 +1259,9 @@ func (d *Driver) notification(f *frame) {
 		if i := slices.IndexFunc(d.subagents, func(t api.Task) bool { return t.ID == p.ChildSessionID }); i >= 0 {
 			d.subagents = slices.Delete(d.subagents, i, i+1)
 			d.tellTasks()
+		}
+		if d.state == agent.Idle {
+			d.flushAfter()
 		}
 	case "session.query.completed":
 	default:
@@ -1507,7 +1512,12 @@ func (d *Driver) usage(raw json.RawMessage, own bool) {
 		return
 	}
 	if u := v.Usage; u != nil {
-		d.run = agent.Tokens{Input: d.run.Input + u.Input, Output: d.run.Output + u.Output, CacheRead: d.run.CacheRead + u.CacheRead, CacheWrite: d.run.CacheWrite + u.CacheWrite}
+		// A subagent working on after the turn: its tokens are counted by themselves (flushAfter).
+		to := &d.run
+		if !own && d.state == agent.Idle {
+			to = &d.after
+		}
+		*to = agent.Tokens{Input: to.Input + u.Input, Output: to.Output + u.Output, CacheRead: to.CacheRead + u.CacheRead, CacheWrite: to.CacheWrite + u.CacheWrite}
 		if own {
 			d.context = u.Input + u.CacheRead + u.CacheWrite
 		}
@@ -1666,6 +1676,15 @@ func (d *Driver) settled() {
 	}
 	d.run = agent.Tokens{}
 	d.end(false)
+}
+
+// flushAfter counts what subagents spent while no turn ran here: as a turn's of their own, before
+// the next turn begins (or once one finished).
+func (d *Driver) flushAfter() {
+	if d.after != (agent.Tokens{}) {
+		d.emitLocked(agent.TurnUsage{Tokens: d.after, Context: d.context})
+		d.after = agent.Tokens{}
+	}
 }
 
 func (d *Driver) end(compactOnly bool) {

@@ -386,7 +386,7 @@ export function Sidebar(p: Props) {
   // cascade, SessionPatch.archived).
   const hungOf = (ss: Session[]) => ss.flatMap((s) => p.tree.hung.get(s.id) ?? []);
   // The sessions of a folder or a group's root, those folded under one row: "还有 N 个" opens
-  // FOLD_STEP more a press; all open, "收起" at their foot folds them again.
+  // FOLD_STEP more a press, "收起" at its right once some are open; all open, "收起" in its place.
   const folded = (ss: Session[], key: string, depth: number, draw: (s: Session) => ReactNode) => {
     const f = fold(ss, key);
     return (
@@ -401,6 +401,14 @@ export function Sidebar(p: Props) {
             onClick={() => (f.rest ? p.showMore(key) : p.foldBack([key]))}
             icon={<Ellipsis size={15} className="text-ink-3" />}
             label={<span className="text-ink-3">{f.rest ? t("nav.more", { n: f.rest }) : t("nav.less")}</span>}
+            // Opened some, more still under it: 收起 at its right too (kumo, 2026-12-03).
+            end={
+              f.rest > 0 && p.more(key) > 0 ? (
+                <button type="button" onClick={(e) => (e.stopPropagation(), p.foldBack([key]))} onKeyDown={(e) => e.stopPropagation()} className="g-press -mr-1 cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-ink-3 hover:text-ink">
+                  {t("nav.less")}
+                </button>
+              ) : undefined
+            }
           />
         )}
       </>
@@ -470,6 +478,7 @@ export function Sidebar(p: Props) {
           flip={`w:${w.key}`}
           machine={machines.find((m) => m.id === w.machine)}
           remote={!!w.machine}
+          scratch={!!w.scratch}
           id={w.id}
           name={w.name}
           sessions={w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)))}
@@ -900,7 +909,7 @@ function DropLine({ list }: { list: RefObject<HTMLDivElement | null> }) {
  *  folder's (the user, 2026-11-08: a group is a folder now), rename, its path copied, open or
  *  folded. No 显示方式 and no 按子文件夹拆开 (kumo, 2026-12-01): groups are one level, the
  *  folders in one drawn in it. 未归类 itself (id 0): its sessions archived. */
-function WsRow({ flip, id, name, root, sessions, hung, machine, remote, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
+function WsRow({ flip, id, name, root, sessions, hung, machine, remote, scratch, open, onToggle, foldBack, newSub, end, wkey, place }: { flip: string; id: number; name: string; root: string; sessions: Session[]; hung: Session[]; machine?: Machine; remote?: boolean; scratch?: boolean; open: boolean; onToggle: () => void; foldBack?: () => void; newSub?: () => void; end: ReactNode; wkey: string; place: (key: string, target: string, edge: Edge) => void }) {
   // Dragged among all the groups' rows.
   const lane = "";
   const machines = useMachines();
@@ -910,8 +919,9 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, open, on
   const real = id !== 0 && full;
   const [at, setAt] = useMenuAt();
   const [renaming, setRenaming] = useState(false);
-  // Held and moved: dragged among all groups' rows, as with a mouse (reorder.ts touchDrag).
-  const movable = real && !renaming;
+  // Held and moved: dragged among all groups' rows, as with a mouse (reorder.ts touchDrag). A
+  // scratch folder's (临时) stays last, its name the page's: neither dragged nor renamed.
+  const movable = real && !renaming && !scratch;
   const lp = useLongPress((p) => setAt({ x: p.x, y: p.y }), { onHeldMove: movable ? (row, from, pid) => (setAt(null), touchDrag({ kind: "ws", id: wkey, lane }, row, from, pid)) : undefined });
   const anchor = usePointAnchor(at);
   const failed = (e: unknown) => toast(t("err.action"), { error: true, description: errText(e) });
@@ -933,7 +943,7 @@ function WsRow({ flip, id, name, root, sessions, hung, machine, remote, open, on
     ...(newSub ? [{ icon: <FolderPlus size={15} />, label: t("new.subFolder"), run: newSub }] : []),
     ...(real
       ? [
-          { icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) },
+          ...(scratch ? [] : [{ icon: <Pencil size={15} />, label: t("menu.rename"), run: () => setRenaming(true) }]),
           { icon: <Copy size={15} />, label: t("menu.copyPath"), run: () => void navigator.clipboard.writeText(shownPath(root, machines).real).then(() => toast(t("toast.copied")), failed) },
         ]
       : []),

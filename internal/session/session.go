@@ -76,8 +76,9 @@ type Options struct {
 	// Owner is the person a session's turn is for (its ID, as usage is kept by), down the chain of
 	// agents to the first person; "" if none is known. A turn Iridium began (a channel's relay,
 	// a greeting, a recovery) has its usage counted to that person, not to the host (kumo,
-	// 2026-11-26). nil: none.
-	Owner func(session string) string
+	// 2026-11-26). via: the app that person came by, where not Iridium's own (a computer's ir
+	// speaking as its owner, an app's login; kumo, 2026-12-03), "" else. nil: none.
+	Owner func(session string) (who, via string)
 	// QuotaEvery: how often running agents' quota windows are read, on their own, not with a turn
 	// (the user, 2026-11-06); 0 is a minute.
 	QuotaEvery time.Duration

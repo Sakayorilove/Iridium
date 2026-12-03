@@ -315,6 +315,25 @@ func TestTurn(t *testing.T) {
 	}
 }
 
+func TestNestedToolEvents(t *testing.T) {
+	h := &harness{t: t}
+	d := New(Options{Emit: h.record})
+	for _, line := range []string{
+		`{"type":"tool_execution_start","toolCallId":"outer","toolName":"codemode","args":{}}`,
+		`{"type":"tool_execution_start","toolCallId":"outer/1","parentToolCallId":"outer","toolName":"read","args":{}}`,
+		`{"type":"tool_execution_end","toolCallId":"outer/1","parentToolCallId":"outer","toolName":"read"}`,
+		`{"type":"tool_execution_end","toolCallId":"outer","toolName":"codemode"}`,
+	} {
+		d.Feed([]byte(line), false)
+	}
+	if got := find[agent.ToolStart](h); len(got) != 2 || got[0].ParentID != "" || got[1].ParentID != got[0].ID || got[1].ID != "outer/1" {
+		t.Fatalf("tool starts: %+v", got)
+	}
+	if got := find[agent.ToolDone](h); len(got) != 2 || got[0].ID != "outer/1" || got[1].ID != "outer" {
+		t.Fatalf("tool ends: %+v", got)
+	}
+}
+
 // A message while the turn runs steers it, and joins once the tool call ends: one turn.
 func TestSteer(t *testing.T) {
 	h := replay(t, "steer")

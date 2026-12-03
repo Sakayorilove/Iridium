@@ -42,21 +42,15 @@ describe("folded words", () => {
 });
 
 describe("a forward's card", () => {
-  test("its head line alone till pressed, then each message, a forward inside its own card", () => {
+  test("its head line and its first messages, a line each, before it is opened", () => {
     const { forwards } = splitForwards(`<message forward><message><author name="Ann"/>hello</message><message><author name="Bob"/><message forward><message><author name="Cy"/>deep</message></message></message></message>`);
     const el = draw(<ForwardCard f={forwards[0]!} />);
     const head = el.querySelector("button")!;
     expect(head.textContent).toContain(t("channel.forward", { n: 2 }));
-    expect(head.getAttribute("aria-expanded")).toBe("false");
-    expect(el.textContent).not.toContain("hello");
-    act(() => head.click());
-    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(el.textContent).toContain("Ann");
     expect(el.textContent).toContain("hello");
-    expect(el.textContent).toContain("Bob");
+    // A forward inside, its head in its line, not what it holds.
+    expect(el.textContent).toContain(t("channel.forward", { n: 1 }));
     expect(el.textContent).not.toContain("deep");
-    const inner = el.querySelectorAll("button")[1]!;
-    expect(inner.textContent).toContain(t("channel.forward", { n: 1 }));
-    act(() => inner.click());
-    expect(el.textContent).toContain("deep");
   });
 });

@@ -8,6 +8,7 @@
 // The agent joins the channel as a session of its own, ready. The same kind may be added again.
 // One of another computer runs there, in that computer's home folder (docs/channels.md "别的电脑
 // 的 agent").
+import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
@@ -75,7 +76,8 @@ const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ message: {
 
 /** Adds an agent to channel id and keeps the members it answers with; it says hello as it
  *  joins (greet; kumo, 2026-11-16). as: as a role (what
- *  roleStart or remoteStart gives; busy is then "role:<id>"). m: at that computer, in its home folder (busy:
+ *  roleStart or remoteStart gives; busy is then "role:<id>"). m: at that computer ("host": Iridium's), in its
+ *  scratch folder, ~/Iridium, the server's default (kumo, 2026-12-03; busy:
  *  "<machine>/<agent>"). wake: what wakes it beside its @ (Wake; none given, only its @). attach:
  *  the key it starts with pressed (a button's id, pick.tsx). */
 export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string) {
@@ -85,7 +87,7 @@ export function useAdd(id: string, wake?: Wake, done?: () => void, own?: string)
   const add = async (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "") => {
     setBusy(as ? `role:${as.role ?? as.remoteRole}` : m ? `${m.id}/${agent}` : agent);
     try {
-      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: m.id, cwd: m.home } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
+      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: m.id || "host" } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
       // Its level kept for the computer it runs at (own: the channel's).
       if (!as) notePicked(qc, agent, model, effort, m ? { machine: m.id } : { channel: id, machine: own || undefined });
       // Added: the panel goes, its menus with it (kumo, 2026-11-25: it stayed over the channel).
@@ -137,7 +139,8 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   const theirs = useQueries({ queries: owning.map((x) => computerRolesQ(x.id)) });
   const lists = owning.map((x, i) => ({ x, roles: theirs[i]?.data ?? [] })).filter((l) => l.roles.length > 0);
   const mine = lists.some((l) => l.x.id === picked);
-  const most = Math.max(roles.length, ...lists.map((l) => l.roles.length));
+  // The roles shown: the computer picked's own, else this Iridium's.
+  const shown = mine ? (lists.find((l) => l.x.id === picked)?.roles ?? []) : roles;
   const { busy, add } = useAdd(id, wake, done, own);
   // The server holds the limit (agents an agent started don't count); its 409 says agent 已满.
   const off = busy !== null;
@@ -145,7 +148,7 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   // asked of its agents if not known (a probe; kumo, 2026-12-01: on intent alone). Asked where its
   // rows ask (Kind): the channel's own computer by the channel.
   const intend = (x: Machine) => intendChoices(qc, kindsOf(x), x.id === own ? { channel: id } : { machine: x.id });
-  // Where one added runs when not at the channel's own computer: the one picked, its home folder.
+  // Where one added runs when not at the channel's own computer: the one picked, its scratch folder.
   const to = m && picked !== own ? m : undefined;
   // The panel gone: the splash is the channel's own again. The templates' faces asked for as it
   // is drawn: one pointed at is there to be drawn.
@@ -180,35 +183,35 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
           ))}
         </PagedRow>
       )}
-      {/* The agents and the apps in one place, as tall as the taller: the panel is as tall for
-          each tab. */}
-      <div className="grid">
-        <div inert={onApps || undefined} className={cn("col-start-1 row-start-1 flex min-w-0 flex-col", onApps && "invisible")}>
-      <div className="grid">
-        <div inert={mine || undefined} className={cn("col-start-1 row-start-1 flex min-w-0 flex-col", mine && "invisible")}>
-          {roles.map((r, i) => (
-            <RoleRow key={r.id} role={r} at={to ? { machine: to.id } : { channel: id }} i={i} off={off || !has.includes(r.agent) || (!!r.machine && r.machine !== picked)} busy={busy === `role:${r.id}`} add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to)} {...waking} />
-          ))}
-        </div>
-        {lists.map(({ x, roles: rs }) => (
-          <div key={x.id} inert={x.id !== picked || undefined} className={cn("col-start-1 row-start-1 flex min-w-0 flex-col", x.id !== picked && "invisible")}>
-            {rs.map((r, i) => (
-              <RoleRow key={r.id} role={r} at={x.id === own ? { channel: id } : { machine: x.id }} i={i} off={off || !has.includes(r.agent)} busy={busy === `role:${r.id}`} add={(effort) => void add(r.agent, "", "", "", remoteStart(r, { effort }), to)} {...waking} />
+      {/* The tab picked: the apps, or the roles of the computer picked (this Iridium's, or that
+          computer's own) with the kinds right under them. The panel as tall as what it shows,
+          gliding as another tab is picked (kumo, 2026-12-03: it may change; three faces, then a
+          gap, then the kinds). Its clip a little wider than its rows: a raised row's shadow at
+          its edges kept. */}
+      <Tall className="-mx-1.5 px-1.5">
+        {onApps && apps ? (
+          <div className="flex min-w-0 flex-col">{apps}</div>
+        ) : (
+          <div className="flex min-w-0 flex-col">
+            {shown.map((r, i) => (
+              <RoleRow
+                key={r.id}
+                role={r}
+                at={mine ? (picked === own ? { channel: id } : { machine: picked }) : to ? { machine: to.id } : { channel: id }}
+                i={i}
+                off={off || !has.includes(r.agent) || (!mine && !!r.machine && r.machine !== picked)}
+                busy={busy === `role:${r.id}`}
+                add={(effort) => void add(r.agent, "", "", "", mine ? remoteStart(r, { effort }) : roleStart(r, { effort }), to)}
+                {...waking}
+              />
+            ))}
+            {shown.length > 0 && <div role="separator" className="mx-2.5 my-1 border-t border-(--edge)" />}
+            {kinds.map((k, i) => (
+              <Kind key={`${picked}/${k}`} id={id} k={k} m={to} lacks={!has.includes(k)} i={shown.length + i} off={off || !has.includes(k)} busy={busy === (to ? `${to.id}/${k}` : k)} add={add} {...waking} />
             ))}
           </div>
-        ))}
-      </div>
-      {most > 0 && <div role="separator" className="mx-2.5 my-1 border-t border-(--edge)" />}
-      {kinds.map((k, i) => (
-        <Kind key={`${picked}/${k}`} id={id} k={k} m={to} lacks={!has.includes(k)} i={most + i} off={off || !has.includes(k)} busy={busy === (to ? `${to.id}/${k}` : k)} add={add} {...waking} />
-      ))}
-        </div>
-        {apps && (
-          <div inert={!onApps || undefined} className={cn("col-start-1 row-start-1 flex min-w-0 flex-col", !onApps && "invisible")}>
-            {apps}
-          </div>
         )}
-      </div>
+      </Tall>
     </>
   );
 }

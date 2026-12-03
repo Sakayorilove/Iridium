@@ -65,8 +65,9 @@ func TestLiveMessage(t *testing.T) {
 	n(session.NoticeMessage, "I will look.", "")
 	n(session.NoticeTool, "", "Bash")
 	n(session.NoticeTool, "", "Read")
+	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeTool, Tool: "nested", ToolParent: "call-read"})
 	n(session.NoticeTurnEnd, "", "")
-	// Whole, found in its record, each call, then the work done: all updates of the one message.
+	// Whole, found in its record, each top-level call, then the work done: all updates of the one message.
 	var last Event
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -75,11 +76,11 @@ func TestLiveMessage(t *testing.T) {
 			t.Fatalf("a second message, or not an update: %+v %+v", ev, ev.Message)
 		}
 		last = ev
-		if strings.Contains(ev.Message.Content, `steps="2"`) && !strings.Contains(ev.Message.Content, "running") {
+		if strings.Contains(ev.Message.Content, `<iridium:work`) && !strings.Contains(ev.Message.Content, "running") {
 			break
 		}
 	}
-	if !strings.HasPrefix(last.Message.Content, "I will look.<iridium:work") || !strings.Contains(last.Message.Content, `tool="Read"`) {
+	if !strings.HasPrefix(last.Message.Content, `I will look.<iridium:work steps="2"`) || !strings.Contains(last.Message.Content, `tool="Read"`) {
 		t.Fatalf("last: %q", last.Message.Content)
 	}
 	// The one that takes messages whole: one message-created, as before, no work in it.

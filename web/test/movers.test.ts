@@ -48,7 +48,6 @@ test("a row's room opened or shut by CSS only where it is listed", () => {
     "chat/channel/script.tsx",
     "chat/composer.tsx",
     "chat/dispatched.tsx",
-    "chat/forwardcard.tsx",
     "chat/react.tsx",
     "chat/said.tsx",
     "chat/work.tsx", // an agent's work line, pressed: its steps open under it

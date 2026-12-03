@@ -84,6 +84,23 @@ func TestRemoteRoles(t *testing.T) {
 	// One whose Iridium is not there: none said.
 	gone := join("gone", filepath.Join(states, "no.sock"))
 
+	// One whose Iridium comes up after it connected (started with it, in one process): its roles
+	// said once it answers (kumo, 2026-12-03: Otae-1's never were).
+	t.Cleanup(executor.SetRolesLook(50 * time.Millisecond))
+	lateSock := filepath.Join(states, "late.sock")
+	late := join("late", lateSock)
+	if hub.Machine(late).Has(wire.CapRoles) {
+		t.Fatal("late: roles said before its Iridium is there")
+	}
+	if err := os.Symlink(there.cfg.SocketPath(), lateSock); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !hub.Machine(late).Has(wire.CapRoles); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("late: its roles never said once its Iridium answered")
+		}
+	}
+
 	// Said in the caps, and so in the computers' list.
 	if !hub.Machine(box).Has(wire.CapRoles) || hub.Machine(bare).Has(wire.CapRoles) || hub.Machine(gone).Has(wire.CapRoles) {
 		t.Fatalf("caps: box %v, bare %v, gone %v", hub.Machine(box).Caps(), hub.Machine(bare).Caps(), hub.Machine(gone).Caps())

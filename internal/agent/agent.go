@@ -204,6 +204,7 @@ type (
 	ToolStart      struct {
 		ID, Name string
 		Input    any
+		ParentID string // the enclosing tool call, if this is a subcall
 	}
 	// ToolDone: call ID has its result. Denied: Claude's auto mode classifier turned it down (the
 	// result is AutoDenied's), its reason as the classifier gave it, or "denied" for none.

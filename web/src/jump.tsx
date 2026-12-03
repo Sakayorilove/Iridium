@@ -42,10 +42,8 @@ export function jumpList(all: Session[], order: Session[], typed: string, open: 
   return [...ranked(live), ...ranked(all.filter((s) => s.archived))];
 }
 
-/** onPick: a session chosen for something else than going to it (where picked messages are
- *  forwarded, chat/channel/pickbar.tsx): those of other apps' not offered; tree: none there, the
- *  list's own order. */
-export function Jump({ close, tree, open, chatCode, onPick }: { close: () => void; tree?: Tree; open: string | null; chatCode: () => void; onPick?: (s: Session) => void }) {
+/** tree: the sidebar's order (none: the list's own). */
+export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?: Tree; open: string | null; chatCode: () => void }) {
   const all = useList() ?? [];
   const machines = useMachines();
   const [typed, setTyped] = useState("");
@@ -69,7 +67,7 @@ export function Jump({ close, tree, open, chatCode, onPick }: { close: () => voi
   const extQ = useQuery({
     queryKey: ["external-sessions", debounced],
     queryFn: ({ signal }) => api.searchExternal(debounced, 30, signal),
-    enabled: debounced.length > 0 && full && !onPick,
+    enabled: debounced.length > 0 && full,
     staleTime: 15_000,
     meta: { inside: true },
   });
@@ -84,8 +82,6 @@ export function Jump({ close, tree, open, chatCode, onPick }: { close: () => voi
   const sel = total ? Math.min(pick, total - 1) : -1;
 
   const go = (id: string) => {
-    const s = onPick && all.find((x) => x.id === id);
-    if (s) return onPick(s);
     close();
     if (id !== open) openChat(id);
   };

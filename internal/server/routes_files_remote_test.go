@@ -36,7 +36,7 @@ func acrossRig(t *testing.T, old bool, ready func(*Server)) (l *live, there stri
 	})
 	tok := l.newApp("pc")
 	there = t.TempDir()
-	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tok.Token, State: filepath.Join(there, "state"), Logf: t.Logf, NoWritePart: old})
+	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: tok.Token, State: filepath.Join(there, "state"), Home: filepath.Join(there, "home"), Logf: t.Logf, NoWritePart: old})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,5 +191,52 @@ func TestCopyAcrossInPieces(t *testing.T) {
 	}
 	if _, err := os.Stat(cut); err == nil {
 		t.Error("a file at the place of a copy cut off")
+	}
+}
+
+// An attachment given to an agent at another computer (kumo, 2026-12-03, #623): copied first to
+// its ~/Iridium/uploads/<channel>/, the line naming it there; again, the same copy; another file
+// of the same name beside it; one too large keeps its path here, how to bring it under it.
+func TestAttachmentsThere(t *testing.T) {
+	t.Parallel()
+	l, there, _, _ := acrossRig(t, false, nil)
+	home := filepath.Join(there, "home")
+	os.MkdirAll(home, 0o700)
+	up := filepath.Join(l.work, ".iridium", "uploads")
+	os.MkdirAll(up, 0o700)
+	shot := filepath.Join(up, "图片 (1).png")
+	os.WriteFile(shot, []byte("png bytes"), 0o600)
+	ctx := context.Background()
+	info, ok := l.s.gate().Find("pc")
+	if !ok {
+		t.Fatal("no pc")
+	}
+	pc := info.ID
+	got := l.s.attachmentsAt(ctx, pc, "ch1", "look\n\n[附件] `"+shot+"`")
+	want := filepath.Join(home, "Iridium", "uploads", "ch1", "图片 (1).png")
+	if got != "look\n\n[附件] `"+want+"`" {
+		t.Fatalf("given: %q", got)
+	}
+	if b, _ := os.ReadFile(want); string(b) != "png bytes" {
+		t.Fatalf("there: %q", b)
+	}
+	if again := l.s.attachmentsAt(ctx, pc, "ch1", "[附件] `"+shot+"`"); again != "[附件] `"+want+"`" {
+		t.Errorf("again: %q", again)
+	}
+	other := filepath.Join(l.work, "图片 (1).png")
+	os.WriteFile(other, []byte("another picture"), 0o600)
+	if got := l.s.attachmentsAt(ctx, pc, "ch1", "[附件] `"+other+"`"); got != "[附件] `"+filepath.Join(home, "Iridium", "uploads", "ch1", "图片 (1)-2.png")+"`" {
+		t.Errorf("the same name: %q", got)
+	}
+	// Words that only look like one, a file not here: as they are.
+	if got := l.s.attachmentsAt(ctx, pc, "ch1", "[附件] `/nowhere/x.png`"); got != "[附件] `/nowhere/x.png`" {
+		t.Errorf("not here: %q", got)
+	}
+	big := filepath.Join(up, "big.bin")
+	f, _ := os.Create(big)
+	f.Truncate(farAttachMax + 1)
+	f.Close()
+	if got := l.s.attachmentsAt(ctx, pc, "ch1", "[附件] `"+big+"`"); !strings.HasPrefix(got, "[附件] `"+big+"`\n") || !strings.Contains(got, "ir cp host:"+big) {
+		t.Errorf("too large: %q", got)
 	}
 }

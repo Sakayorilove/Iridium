@@ -32,7 +32,7 @@ export function ChannelContext({ g }: { g: GivenTurn }) {
           <section key={i} className="flex min-w-0 flex-col gap-1">
             <div className="text-xs text-ink-4">{t(LABEL[s.kind])}</div>
             {s.kind === "new" ? (
-              <div className={cn(FORWARD_CARD, "w-full max-w-full gap-1")}>
+              <div className={cn(FORWARD_CARD, "w-full max-w-full gap-1 self-start rounded-tl-sm")}>
                 {s.rows.map((r, j) =>
                   r.kind === "line" ? (
                     <ForwardRow key={j} who={r.head} inline>

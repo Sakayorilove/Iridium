@@ -250,6 +250,8 @@ export const ROOM_SIDE = {
 /** The last pointer pressed was a finger: a phone, or a tablet or an unfolded phone in the
  *  computer's layout. */
 let touched = false;
+/** Whether the last pointer pressed was a finger. */
+export const lastTouched = () => touched;
 /** The last thing pressed was a key: only then does the focus coming to a key show its tip. A
  *  card opened with the mouse had the focus put on its first key, and that key's tip came up with
  *  no pointer near it (kumo, 2026-11-22: 换头像 over the card, in the desktop app). */
@@ -275,15 +277,23 @@ if (typeof window !== "undefined") {
   );
 }
 
-/** Whether a point is on words that may be chosen: a letter under it, not only near it, in what
- *  does not forbid choosing. */
-function onWords(el: Element, x: number, y: number) {
-  if (getComputedStyle(el).userSelect === "none") return false;
+/** The caret a point of the window is at (the standard's caretPositionFromPoint, or WebKit's
+ *  caretRangeFromPoint): the node and offset; none off any. */
+export function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null; caretRangeFromPoint?: (x: number, y: number) => Range | null };
   const p = doc.caretPositionFromPoint?.(x, y);
+  if (p) return { node: p.offsetNode, offset: p.offset };
   const r = doc.caretRangeFromPoint?.(x, y);
-  const node = p?.offsetNode ?? r?.startContainer;
-  const at = p?.offset ?? r?.startOffset ?? 0;
+  return r ? { node: r.startContainer, offset: r.startOffset } : null;
+}
+
+/** Whether a point is on words that may be chosen: a letter under it, not only near it, in what
+ *  does not forbid choosing. */
+export function onWords(el: Element, x: number, y: number) {
+  if (getComputedStyle(el).userSelect === "none") return false;
+  const c = caretAt(x, y);
+  const node = c?.node;
+  const at = c?.offset ?? 0;
   if (!node || node.nodeType !== Node.TEXT_NODE) return false;
   const text = node.textContent ?? "";
   // The letter before or after the caret, whichever the finger is on.

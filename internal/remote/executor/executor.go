@@ -38,6 +38,9 @@ type Options struct {
 	URL   string // ws(s)://…/v1/internal/exec
 	Token string
 	State string // its own directory: holders' files, scratch
+	// Home is the home it says in its hello ("": the user's); tests give one of theirs, where the
+	// Iridium makes its scratch folder (~/Iridium).
+	Home string
 	// Roots are the directories files may be read and written under; none: all but the denied.
 	Roots []string
 	// Deny are paths never served, besides its own TOKEN's, ~/.ssh and the agents' logins (denied).
@@ -229,7 +232,8 @@ func (e *Executor) session(ctx context.Context) error {
 		e.dropRuns(c)
 	}()
 	var named wire.HelloReply
-	if err := c.Call(ctx, "hello", e.hello(), &named); err != nil {
+	h := e.hello()
+	if err := c.Call(ctx, "hello", h, &named); err != nil {
 		c.Close()
 		<-done
 		return fmt.Errorf("hello: %w", err)
@@ -240,7 +244,36 @@ func (e *Executor) session(ctx context.Context) error {
 	if e.o.Replied != nil {
 		e.o.Replied(named)
 	}
+	if e.o.Iridium != "" && !slices.Contains(h.Caps, wire.CapRoles) {
+		go e.lateIridium(ctx, c)
+	}
 	return <-done
+}
+
+// rolesLook is how often a connection whose hello said no roles looks whether this computer's
+// own Iridium answers now (a var for tests).
+var rolesLook = 5 * time.Second
+
+// lateIridium: this computer's own Iridium was not up as the hello was said (started with it, in
+// the same process: kumo, 2026-12-03, Otae-1's roles never shown): once it answers, the
+// connection is made again, its hello saying its roles.
+func (e *Executor) lateIridium(ctx context.Context, c *wire.Conn) {
+	t := time.NewTicker(rolesLook)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.Done():
+			return
+		case <-t.C:
+		}
+		if e.iridiumUp() {
+			e.o.Logf("executor: this computer's Iridium answers now: connecting again to say its roles")
+			c.Close()
+			return
+		}
+	}
 }
 
 // Close ends every process it runs, as its own exit would (their pipes go with it).
@@ -292,7 +325,10 @@ func (e *Executor) Drop() {
 }
 
 func (e *Executor) hello() wire.Hello {
-	home, _ := os.UserHomeDir()
+	home := e.o.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
 	caps := []string{wire.CapRun, wire.CapGrant}
 	if e.o.NoRun {
 		caps = []string{wire.CapGrant}

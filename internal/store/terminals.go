@@ -91,10 +91,11 @@ func (s *Store) Opener(session string) string {
 	return t
 }
 
-// TokensSince is the tokens (input, output and cache) of the turns terminal started since at (ms).
+// TokensSince is the tokens (input, output and cache) of the turns terminal started since at (ms),
+// its logins' among them (an app's: what came by it, Usage.Via).
 func (s *Store) TokensSince(terminal string, at int64) (int64, error) {
 	var n int64
-	err := s.db.QueryRow(`SELECT IFNULL(SUM(input + output + cache_read + cache_write), 0) FROM usage WHERE terminal = ? AND at >= ?`, terminal, at).Scan(&n)
+	err := s.db.QueryRow(`SELECT IFNULL(SUM(input + output + cache_read + cache_write), 0) FROM usage WHERE (terminal = ? OR via = ?) AND at >= ?`, terminal, terminal, at).Scan(&n)
 	return n, err
 }
 

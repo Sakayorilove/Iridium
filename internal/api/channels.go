@@ -49,7 +49,8 @@ type ChannelMembers struct {
 
 // NewMember adds an agent to a channel: Session, a session there is; else a new session of
 // Agent (Model, Mode, Effort, Preset as NewSession's) started in Cwd at Machine (none: the
-// channel's folder), listed there as any session. Nick: what it is called by ("": the one it
+// channel's folder; Machine "host": here), listed there as any session. Machine another computer
+// than the channel's and no Cwd: that computer's scratch folder (~/Iridium, made if not there). Nick: what it is called by ("": the one it
 // has, else one made); On: what wakes it beside what names it (none: nothing).
 type NewMember struct {
 	Session string    `json:"session,omitempty"`

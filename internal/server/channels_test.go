@@ -1221,6 +1221,25 @@ func TestBareChannelLast(t *testing.T) {
 	}
 }
 
+func TestForwardPreview(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	var room satori.Channel
+	l.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": l.work}}, &room)
+	content := `Caption <message forward><message><author name="Ann"/>hello ` + strings.Repeat("x", 250) + `</message></message>`
+	l.wantSat(200, "web", "message.create", map[string]any{"channel_id": room.ID, "content": content}, nil)
+
+	var row satori.Channel
+	l.wantSat(200, "web", "channel.get", map[string]any{"channel_id": room.ID}, &row)
+	if row.Data == nil || row.Data.Last == nil || !strings.HasPrefix(row.Data.Last.Text, "Caption [聊天记录] Ann: hello ") || strings.Contains(row.Data.Last.Text, "<message") {
+		t.Fatalf("sidebar preview: %+v", row.Data)
+	}
+	last, ok := l.s.ch.Latest(room.ID)
+	if !ok || !strings.Contains(last.Text, "<message forward>") {
+		t.Fatalf("forward missing from the channel log: %+v", last)
+	}
+}
+
 // A session's channel with other agents in it is listed with the last words said there, the
 // others' and the people's too, not its own agent's (kumo, 2026-11-16).
 func TestChannelLast(t *testing.T) {

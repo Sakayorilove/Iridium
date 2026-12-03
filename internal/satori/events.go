@@ -257,8 +257,11 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 			s.heardLive(n.Session, origin)
 		}
 	case session.NoticeTool:
-		s.flush(n.Session, "progress", origin)
-		s.step(n.Session, n.Tool, origin)
+		// The channel's work lists transcript rows, not subcalls made inside a row's tool.
+		if n.ToolParent == "" {
+			s.flush(n.Session, "progress", origin)
+			s.step(n.Session, n.Tool, origin)
+		}
 	case session.NoticeTurnEnd:
 		if s.log != nil && s.log.Listening(n.Session) {
 			// Its reply as the turn's end gives it, where it was not heard said (an agent that

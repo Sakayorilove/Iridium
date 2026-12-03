@@ -37,6 +37,7 @@ func runDaemon(t *testing.T, cfg config.Config, st *store.Store, l *platform.Dir
 		t.Fatal(err)
 	}
 	srv = New(cfg, m, h, t.Logf)
+	srv.Home = filepath.Join(cfg.StateDir, "home") // the scratch folder made there
 	tcp, unix, err := srv.Listen()
 	if err != nil {
 		t.Fatal(err)

@@ -189,7 +189,7 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack }: { id: 
       <Bar s={s} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={onBack} recordOnly />
       {hasFooter && (
         <div inert={sheet > 0} className="g-turn-stay g-sink vt-stack absolute inset-x-0 bottom-0 z-10 px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5">
-          <div className="relative mx-auto max-w-(--chat-w)">
+          <div data-pick-host className="relative mx-auto max-w-(--chat-w)">
             {s.subagent ? (
               <div className="glass float rest flex h-12 items-center justify-center gap-1 rounded-[20px] text-sm text-ink-3">
                 {t("chat.subagent")}
@@ -202,6 +202,7 @@ function TranscriptView({ id, sheet = 0, onSheet, onMe, onSide, onBack }: { id: 
             ) : (
               <div className="glass float rest flex h-12 items-center justify-center rounded-[20px] text-sm text-ink-3">{t("chat.elsewhere")}</div>
             )}
+            <div data-pick-slot />
           </div>
         </div>
       )}

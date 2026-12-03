@@ -887,7 +887,7 @@ func (h *Hosted) onEvent(e agent.Event) {
 		if due {
 			later(h.refreshContext)
 		}
-		note(Notice{Kind: NoticeTool, Tool: e.Name})
+		note(Notice{Kind: NoticeTool, Tool: e.Name, ToolParent: e.ParentID})
 		h.m.notify(notes...)
 		return
 	case agent.TurnStart:
@@ -1098,19 +1098,31 @@ func (h *Hosted) onEvent(e agent.Event) {
 	h.m.notify(notes...)
 }
 
-// payer is whom a turn begun by from is counted to: from, unless Iridium began it (the host's
-// own relays and prompts, or no one known), then the person its turn is for.
-func (m *Manager) payer(id, from string) string {
-	if from != api.HostID && from != api.SourceIridium && from != "" || m.o.Owner == nil {
-		return from
+// payer is whom a turn begun by from is counted to, and the app it came by (Options.Owner): from,
+// unless Iridium began it (the host's own relays and prompts, or no one known), then the person
+// its turn is for. from the person the turn is for, or the app that person spoke by (an app's
+// login: counted to that login of it), as Owner has them.
+func (m *Manager) payer(id, from string) (who, via string) {
+	if m.o.Owner == nil {
+		return from, ""
 	}
-	return cmp.Or(m.o.Owner(id), from)
+	if from != api.HostID && from != api.SourceIridium && from != "" {
+		if w, v := m.o.Owner(id); v != "" && (w == from || v == from) {
+			return w, v
+		}
+		return from, ""
+	}
+	w, v := m.o.Owner(id)
+	if w == "" {
+		return from, ""
+	}
+	return w, v
 }
 
 // recordUsage writes the turn's usage rows, one per model: its share of the session's running
 // totals where the totals before it are known, else the result's tokens, without a cost.
 func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model string) {
-	from = h.m.payer(h.id, from)
+	from, via := h.m.payer(h.id, from)
 	if base == nil {
 		h.mu.Lock()
 		if h.newSession {
@@ -1119,7 +1131,7 @@ func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model s
 		h.mu.Unlock()
 	}
 	add := func(model string, t agent.Tokens, cost *float64) {
-		err := h.m.o.Store.AddUsage(store.Usage{Terminal: from, Session: h.id, Agent: string(h.meta.Agent), Model: model, Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CostUSD: cost})
+		err := h.m.o.Store.AddUsage(store.Usage{Terminal: from, Via: via, Session: h.id, Agent: string(h.meta.Agent), Model: model, Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CostUSD: cost})
 		if err != nil {
 			h.logf("usage: %v", err)
 			return

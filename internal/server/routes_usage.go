@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -112,11 +113,19 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 		if info, ok := s.gate().Endpoint(id); ok {
 			out.Terminals[id] = api.UsageWho{Name: info.Name, App: info.Identity().App, Avatar: info.Avatar, Host: info.Host(), Named: info.Host() && s.gate().HostNamed()}
+			return
+		}
+		// A login of an app other than ir_web (usageLogin): its name as that app has it.
+		if app, login, ok := strings.Cut(id, "/"); ok {
+			if l, found, _ := s.st.Login(app, login); found {
+				out.Terminals[id] = api.UsageWho{Name: cmpOr(l.Name, login), App: app}
+			}
 		}
 	}
 	for _, u := range got {
-		out.Rows = append(out.Rows, api.UsageRow{Day: u.Day, Terminal: u.Terminal, Agent: api.Agent(u.Agent), Model: u.Model, Turns: u.Turns, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CostUSD: u.CostUSD})
+		out.Rows = append(out.Rows, api.UsageRow{Day: u.Day, Terminal: u.Terminal, Via: u.Via, Agent: api.Agent(u.Agent), Model: u.Model, Turns: u.Turns, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CostUSD: u.CostUSD})
 		name(u.Terminal)
+		name(u.Via)
 	}
 	for _, id := range only { // asked for: named even with no use
 		name(id)

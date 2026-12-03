@@ -45,6 +45,8 @@ import (
 )
 
 type Server struct {
+	// farCopied: attachments copied ahead to agents at other computers (attach_remote.go).
+	farCopied farCopies
 	// personas: the agents' hosts' personas, kept a while (personas.go).
 	personas personasCache
 	// remoteRoles: the roles of the computers' own Iridiums, kept a while (remoteroles.go).
@@ -99,6 +101,9 @@ type Server struct {
 	pairs    *pairs     // apps asking to pair (pairing.go)
 	vault    *vault     // the credentials' masks and allowed uses (routes_secrets.go)
 
+	// Home is the home folder here, where the scratch folder is (places.go scratchAt); "": the
+	// user's.
+	Home string
 	// Discover and Folders, if set, serve the workspaces and the folder picker (routes_discover.go).
 	Discover *discover.Index
 	Folders  discover.Folders
@@ -437,7 +442,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 		req.Caller = c.session
 	}
 	// Its folder as written: a place, ~, a path from the caller's own session's (places.go).
-	if err := s.where(c, &req); err != nil {
+	if err := s.where(ctx, c, &req); err != nil {
 		return "", err
 	}
 	// As a role: its agent, model and card, where the request says nothing (roles.go).
@@ -654,6 +659,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	}
 	named := s.names(id, seq, rawText, readerOf(c)) // the logins it names (ats.go)
 	s.noteInput(id, req.ID, by)
+	text = s.farAttachments(ctx, id, id, text) // at another computer: its attachments there
 	input, queued, err := s.m.SendAs(ctx, id, req.ID, held+satori.ForwardWords(text)+s.onText(texts), from, true, images...)
 	if err != nil {
 		s.unnoteInput(req.ID)

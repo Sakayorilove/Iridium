@@ -20,7 +20,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Popover } from "@base-ui/react/popover";
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
+import { ChevronRight, CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, Usage, UsageRow } from "./api/types.gen";
@@ -32,7 +32,8 @@ import { errText } from "./toast";
 import { hueColor, useHues } from "./hues";
 import { keptQuery, useMachines } from "./data";
 import { useUsageMachine } from "./route";
-import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PopSurface, Tip, tokens } from "./ui";
+import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PopSurface, ServerFace, Tip, tokens } from "./ui";
+import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
 
 export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
@@ -300,6 +301,8 @@ export function UsagePage() {
   const [view, setView] = useKept<"bars" | "heat">("usage.view", ["bars", "heat"], "bars");
   // Those taken out of the chart; none at first: everyone is in, and so is one first seen later.
   const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
+  // The groups of sources folded (usagevia.ts): none at first.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   // The harnesses taken out of the whole page; none at first.
   const [hidden, setHidden] = useState<ReadonlySet<Agent>>(() => new Set());
   // The login whose models float out of its avatar: one at a time (the user, 2026-11-12: moved to
@@ -309,13 +312,15 @@ export function UsagePage() {
   const machine = useUsageMachine();
   const at = useMachines().find((x) => x.id === machine);
   const q = useUsage(days, machine);
-  const u = q.data;
+  // What came by an app, a source of its own (usagevia.ts).
+  const u = useMemo(() => byVia(q.data), [q.data]);
   const m = MEASURES[metric];
   // The range of what is shown: a range chosen shows only once its figures came, the page changing
   // all at once, the bars rising (the user, 2026-11-08: not half the old and half the new).
   const range = u ? (hourly(u.days[0] ?? "") ? 1 : u.days.length) : days;
   const heat = view === "heat" && range > 1;
   const hq = useQuery({ ...heatQ(range, machine), enabled: heat, placeholderData: keepPreviousData });
+  const hu = useMemo(() => byVia(hq.data), [hq.data]);
   // The other ranges asked for once this one is in: chosen, they are at hand.
   const qc = useQueryClient();
   const came = !!u;
@@ -409,6 +414,12 @@ export function UsagePage() {
     },
   };
   const everyone = () => setOff(new Set());
+  // A group's sources alone in the chart; when they already are, everyone back.
+  const onlyGroup = (gid: string) => {
+    const others = s.order.filter((o) => groupOf(u, o) !== gid);
+    const alone = others.every((o) => off.has(o)) && s.order.every((o) => groupOf(u, o) !== gid || on(o));
+    setOff(alone ? new Set() : new Set(others));
+  };
   // Only this one in; when it already is, everyone back.
   const only = (id: string) => setOff(solo === id ? new Set() : new Set(s.order.filter((o) => o !== id)));
   // The last one shown taken out: everyone back, never an empty chart.
@@ -459,7 +470,7 @@ export function UsagePage() {
     hidden.size > 0 &&
       chip(
         "agents",
-        harnesses.length === 1 ? t("usage.onlyName", { name: agentName(harnesses[0]!) }) : harnesses.map(agentName).join(" · "),
+        harnesses.map(agentName).join(" · "),
         () => (capture(), setHidden(new Set())),
         <span className="flex shrink-0 items-center gap-0.5">
           {harnesses.map((a) => (
@@ -469,13 +480,13 @@ export function UsagePage() {
         "shrink-0",
       ),
     day && chip("day", dayLabel(day), () => setDay(null), undefined, "shrink-0"),
-    !all && chip("who", solo !== undefined ? t("usage.onlyName", { name: who(u, solo).name }) : t("usage.picked", { n: shown.length }), everyone, solo !== undefined && <Dot color={colors.get(solo)!} on />, "shrink-0"),
+    !all && chip("who", solo !== undefined ? who(u, solo).name : t("usage.picked", { n: shown.length }), everyone, solo !== undefined && <Dot color={colors.get(solo)!} on />, "shrink-0"),
   ];
   const figure = u && <Figure text={metric === "cost" ? dollars(total) : tokens(Math.round(total))} k={metric} />;
   const chart = !u ? (
     <StacksWaiting days={days} h={chartH} />
   ) : heat ? (
-    <Heat u={hq.data} hidden={hidden} off={off} m={m} color={solo !== undefined ? colors.get(solo)! : "var(--series-1)"} h={chartH} />
+    <Heat u={hu} hidden={hidden} off={off} m={m} color={solo !== undefined ? colors.get(solo)! : "var(--series-1)"} h={chartH} />
   ) : (
     <StacksSwap k={String(range)} days={u.days} perDay={parts.perDay} order={parts.order} colors={parts.colors} on={parts.on} name={parts.name} sel={day} onSel={setDay} week={range === 7} m={m} h={chartH} wide={wide} />
   );
@@ -495,22 +506,34 @@ export function UsagePage() {
           ))}
         </div>
       )}
-      {s.byLogin.map((x) => (
-        <LoginRow
-          key={x.id}
-          x={x}
-          u={u}
-          color={colors.get(x.id)!}
-          whole={whole}
-          on={on(x.id)}
-          many={many}
-          metric={metric}
-          peek={peek === x.id}
-          onPeek={(o) => setPeek(o ? x.id : (c) => (c === x.id ? null : c))}
-          onToggle={() => toggle(x.id)}
-          onOnly={() => only(x.id)}
-        />
-      ))}
+      {/* Iridium's own first, then each app another's came by, whose under it (usagevia.ts);
+          an app's own alone, its row with no head over it. */}
+      {grouped(u, s.byLogin).map((g) => {
+        const row = (x: LoginSum) => (
+          <LoginRow
+            key={x.id}
+            x={x}
+            u={u}
+            color={colors.get(x.id)!}
+            whole={whole}
+            on={on(x.id)}
+            many={many}
+            metric={metric}
+            peek={peek === x.id}
+            onPeek={(o) => setPeek(o ? x.id : (c) => (c === x.id ? null : c))}
+            onToggle={() => toggle(x.id)}
+            onOnly={() => only(x.id)}
+          />
+        );
+        if (g.id !== IRIDIUM && g.xs.length === 1 && g.xs[0]!.id === g.id) return row(g.xs[0]!);
+        const open = !folded.has(g.id);
+        return (
+          <div key={`g:${g.id}`} className="flex flex-col">
+            <GroupHead id={g.id} u={u} xs={g.xs} metric={metric} on={g.xs.some((x) => on(x.id))} open={open} onOpen={() => setFolded((f) => flip(f, g.id))} onOnly={() => onlyGroup(g.id)} />
+            {open && <div className="g-fade flex flex-col pl-5">{g.xs.map(row)}</div>}
+          </div>
+        );
+      })}
     </section>
   );
   return (
@@ -1175,17 +1198,8 @@ function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle
       {many ? (
         <button type="button" aria-pressed={on} aria-label={w.name} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 transition-colors duration-(--dur-2) hover:g-picked", PRESS)}>
           {models}
-          {/* The row's words over its figures only: over the avatar, its models instead. */}
-          <Tip
-            label={
-              <span className="flex flex-col gap-0.5">
-                <span>{on ? t("usage.out") : t("usage.in")}</span>
-                <span className="text-[11px] text-ink-3">{t("usage.onlyHint")}</span>
-              </span>
-            }
-          >
-            {text}
-          </Tip>
+          {/* No tip over it (kumo, 2026-12-03: 不需要); over the avatar, its models. */}
+          {text}
         </button>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1.5">
@@ -1193,6 +1207,43 @@ function LoginRow({ x, u, color, whole, on, many, metric, peek, onPeek, onToggle
           {text}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A set with id in it or out of it, the other way from before. */
+const flip = (set: ReadonlySet<string>, id: string) => {
+  const n = new Set(set);
+  if (!n.delete(id)) n.add(id);
+  return n;
+};
+
+/** A group of sources' head (usagevia.ts): Iridium's face, or the app's (a computer's, a Bot's),
+ *  its name, how many under it, their sum; pressed, they fold or open under it; right-clicked or
+ *  held, they alone are in the chart. */
+function GroupHead({ id, u, xs, metric, on, open, onOpen, onOnly }: { id: string; u: Usage | undefined; xs: LoginSum[]; metric: Metric; on: boolean; open: boolean; onOpen: () => void; onOnly: () => void }) {
+  const sum = zero();
+  for (const x of xs) add(sum, x.sum);
+  const w = id === IRIDIUM ? null : u?.terminals[id];
+  const name = id === IRIDIUM ? "Iridium" : (w?.name ?? t("usage.removed"));
+  const cost = sum.cost > 0 ? dollars(sum.cost) : "";
+  const main = metric === "cost" ? cost || "—" : tokens(totalOf(sum));
+  const second = metric === "cost" ? tokens(totalOf(sum)) : cost;
+  const hold = useHold(onOpen, onOnly);
+  return (
+    <div data-row={`g:${id}`} className="g-fade -mx-1.5 flex min-w-0 items-center">
+      <button type="button" aria-expanded={open} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 hover:g-picked", PRESS)}>
+        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : <Avatar src={w?.avatar} name={name} size={26} />}</span>
+        <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="truncate text-sm font-medium">{name}</span>
+            <span className="shrink-0 text-xs text-ink-4 tabular-nums">{xs.length}</span>
+            <ChevronRight size={13} className={cn("shrink-0 self-center text-ink-4 transition-transform duration-(--dur-2)", open && "rotate-90")} />
+          </span>
+          <span className="shrink-0 text-xs text-ink-3 tabular-nums">{second}</span>
+          <span className="shrink-0 text-sm font-semibold tabular-nums">{main}</span>
+        </span>
+      </button>
     </div>
   );
 }

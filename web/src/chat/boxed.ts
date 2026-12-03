@@ -1,7 +1,9 @@
 // The composer's words as its box holds them (the user, 2026-11-12; refs.ts Mention): a session or
 // a place named is its mark and its name, a member named (kumo, 2026-11-21) its @name, each one
 // piece the caret steps over and an edit takes whole. Apart from refs.ts: only the composer's.
+import { t } from "../i18n";
 import { nickSpans } from "./channel/lib";
+import { fwdRefs, type FwdRef } from "./fwdlink";
 import { mentions, type Mention } from "./refs";
 
 /** The slot a mention's mark (an agent's logo, a folder) is drawn in, in the composer's box. */
@@ -15,20 +17,23 @@ export type NickRef = { kind: "nick"; nick: string };
  *  and its name, the link behind it kept aside; each member named (names: those @ may name) as
  *  it is written, one piece all the same. refs: where each is, in value (from, to) and in the
  *  words (at, end). */
-export type Boxed = { value: string; refs: { from: number; to: number; at: number; end: number; m: Mention | NickRef }[] };
+export type Boxed = { value: string; refs: { from: number; to: number; at: number; end: number; m: Mention | NickRef | FwdRef }[] };
+
+/** A forward named, as the box shows it: its mark's slot and 聊天记录 · N 条 (fwdlink.ts). */
+export const fwdShown = (f: FwdRef) => MARK + t("channel.forward", { n: f.seqs.length });
 
 export function boxed(words: string, names: readonly string[] = []): Boxed {
   let value = "";
   let at = 0;
   const refs: Boxed["refs"] = [];
-  for (const p of mentions(words)) {
+  for (const p of fwdRefs(words).flatMap((f): (string | Mention | FwdRef)[] => (typeof f === "string" ? mentions(f) : [f]))) {
     if (typeof p === "string") {
       for (const n of nickSpans(p, [...names])) refs.push({ from: value.length + n.from, to: value.length + n.to, at: at + n.from, end: at + n.to, m: { kind: "nick", nick: n.nick } });
       value += p;
       at += p.length;
       continue;
     }
-    const shown = MARK + (p.kind === "session" ? p.title : p.name);
+    const shown = p.kind === "forward" ? fwdShown(p) : MARK + (p.kind === "session" ? p.title : p.name);
     refs.push({ from: value.length, to: value.length + shown.length, at, end: at + p.text.length, m: p });
     value += shown;
     at += p.text.length;

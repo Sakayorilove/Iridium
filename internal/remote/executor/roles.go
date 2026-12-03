@@ -58,6 +58,21 @@ func (e *Executor) iridiumAnswers() bool {
 	return err == nil
 }
 
+// iridiumUp is iridiumAnswers, saying nothing when it does not.
+func (e *Executor) iridiumUp() bool {
+	hc := e.iridiumClient()
+	if hc == nil {
+		return false
+	}
+	if _, err := os.Stat(e.o.Iridium); err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := e.localRoles(ctx, hc)
+	return err == nil
+}
+
 // localRoles are the roles of this computer's own Iridium.
 func (e *Executor) localRoles(ctx context.Context, hc *http.Client) ([]api.Role, error) {
 	var rs []api.Role
@@ -126,4 +141,11 @@ func iridiumGet(ctx context.Context, hc *http.Client, path string, max int64) ([
 		ct = http.DetectContentType(b)
 	}
 	return b, strings.TrimSpace(ct), nil
+}
+
+// SetRolesLook sets how often a connection that said no roles looks again (tests).
+func SetRolesLook(d time.Duration) (undo func()) {
+	was := rolesLook
+	rolesLook = d
+	return func() { rolesLook = was }
 }

@@ -755,3 +755,53 @@ func TestScalar(t *testing.T) {
 		t.Error("a folded scalar")
 	}
 }
+
+// A subagent's tokens count to the turn; spent after the turn, they count by themselves once it
+// finished or before the next turn begins. The context stays the session's own.
+func TestSubagentTokens(t *testing.T) {
+	var mu sync.Mutex
+	var evs []agent.Event
+	d := New(Options{Emit: func(e agent.Event) { mu.Lock(); evs = append(evs, e); mu.Unlock() }, Logf: t.Logf})
+	d.Attach(func([]byte) error { return nil }, 1)
+	status := func(s string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","method":"session.status","params":{"sessionId":"S","status":%q}}`, s)
+	}
+	said := func(session string, in, out int) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":%q,"event":{"type":"assistant/message","data":{"message":{"role":"assistant","content":[]},"usage":{"inputTokens":%d,"outputTokens":%d,"cacheReadTokens":10}}}}}`, session, in, out)
+	}
+	sub := func(m, child string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"params":{"parentSessionId":"S","childSessionId":%q}}`, m, child)
+	}
+	for _, l := range []string{
+		status("running"),
+		said("S", 100, 5),
+		sub("subagent.started", "C"),
+		said("C", 30, 3),
+		said("X", 1000, 1000), // not this session's
+		status("idle"),
+		said("C", 20, 2),
+		sub("subagent.finished", "C"),
+		sub("subagent.started", "D"),
+		said("D", 7, 1),
+		status("running"),
+		status("idle"),
+	} {
+		d.Feed([]byte(l), false)
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	var got []string
+	for _, e := range evs {
+		switch e := e.(type) {
+		case agent.TurnUsage:
+			got = append(got, fmt.Sprintf("usage %d/%d/%d ctx %d", e.Tokens.Input, e.Tokens.Output, e.Tokens.CacheRead, e.Context))
+		case agent.TurnStart, agent.TurnEnd:
+			got = append(got, fmt.Sprintf("%T", e))
+		}
+	}
+	want := []string{"agent.TurnStart", "usage 130/8/20 ctx 110", "agent.TurnEnd", "usage 20/2/10 ctx 110", "usage 7/1/10 ctx 110", "agent.TurnStart", "agent.TurnEnd"}
+	if !slices.Equal(got, want) {
+		t.Errorf("events\n  %v\nwant\n  %v", got, want)
+	}
+}

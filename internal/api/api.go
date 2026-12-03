@@ -444,7 +444,9 @@ type FullText struct {
 	Text string `json:"text"`
 }
 
-// NewSession starts a hosted session. Cwd must exist; Text, if any, is its first message.
+// NewSession starts a hosted session. Cwd must exist; none (and no session of the caller's at
+// that computer to go from): the computer's scratch folder, ~/Iridium, made if not there (kumo,
+// 2026-12-03). Text, if any, is its first message.
 type NewSession struct {
 	Agent  Agent  `json:"agent"`
 	Cwd    string `json:"cwd"`

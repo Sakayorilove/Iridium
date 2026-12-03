@@ -21,7 +21,7 @@ import { PULL } from "../../sheet";
 import { getCarried, onCarried, setCarried, useCarried, useConfirms, useList, useListRow, useSession } from "../../store";
 import { also, carries, events, opened, type SatoriEvent } from "../../stream";
 import { errText, toast } from "../../toast";
-import { agentName, cn, lampOf, PopSurface, ServerFace, titleOf } from "../../ui";
+import { agentName, cn, lampOf, PopSurface, ServerFace } from "../../ui";
 import { useSecret } from "../../secrets";
 import { AskLine, Asks } from "../asks";
 import { placeDropped } from "../at";
@@ -50,9 +50,14 @@ import { Foldable } from "../longwords";
 import { foldsOnce, useReadTo } from "../foldstate";
 import { around, goTo, seqEl } from "./jump";
 import { LazyRows } from "./lazyrows";
+import { PickPlates } from "./pickplates";
 import { Forwards, quoteText } from "../forwardcard";
-import { forwardContent, msgWords, withForwards } from "../forward";
+import { fwdMsgOf, msgWords, withForwards } from "../forward";
+import { clipOf, writeClip } from "../fwdclip";
 import { PickBar } from "./pickbar";
+import { pickable, stepPick, type Ends } from "./pickrange";
+import { dragPick } from "./dragpick";
+import { paneOf } from "../joystick";
 import { mayAct, useMembers } from "./gate";
 import { NotJoined } from "./key";
 import { Face as ChannelFace, MemberFace } from "./face";
@@ -244,7 +249,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     log.resend(x);
     changed();
     try {
-      const r = await api.send(id, x.text, x.files.map((f) => f.ref), x.input, x.quote);
+      const r = await api.send(id, x.text, x.files.map((f) => f.ref), x.input, x.quote, x.content);
       x.seq = r.seq;
     } catch (e) {
       x.failed = errText(e);
@@ -359,33 +364,73 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     }
   };
   // Messages picked to forward (copyable.tsx Picking; kumo, 2026-12-01: 多选转发): null, not
-  // picking; the bar in the composer's place till they go or it is given up.
+  // picking; the bar in the composer's place till they go or it is given up. Its two ends, the
+  // joystick's (pickrange.ts; kumo, 2026-12-03): the first picked both, till one is moved.
   const [picked, setPicked] = useState<ReadonlySet<number> | null>(null);
+  const [ends, setEnds] = useState<Ends | null>(null);
+  const pickValueRef = useRef<Pick | null>(null);
   const pickValue = useMemo<Pick>(
     () => ({
       on: picked !== null,
       has: (n) => !!picked?.has(n),
       toggle: (n) => setPicked((p) => (p ? (p.has(n) ? new Set([...p].filter((x) => x !== n)) : new Set([...p, n])) : p)),
-      start: (n) => setPicked(new Set([n])),
+      start: (n) => (setPicked(new Set([n])), setEnds({ start: n, end: n })),
     }),
     [picked],
   );
-  const userOf = (m: Msg) => (m.author.kind === "agent" ? `agent:${m.author.session}` : m.author.kind === "person" ? m.author.id : m.author.kind === "script" ? `script:${m.author.name}` : "iridium");
-  const forward = async (to: Session) => {
-    const ms = log.msgs.filter((m) => picked?.has(m.n));
-    const content = forwardContent(
-      ms.map((m) => {
-        const w = msgWords(m);
-        return { id: String(m.n), who: nameOf(m), user: userOf(m), text: [w.words, ...m.files.map((f) => `[${f.name}]`)].filter(Boolean).join("\n"), forwards: w.forwards };
-      }),
+  pickValueRef.current = pickValue;
+  const stopPicking = useCallback(() => (setPicked(null), setEnds(null)), []);
+  // The messages that may be picked, in order, while picking.
+  const order = useMemo(() => (picked ? log.msgs.filter(pickable).map((m) => m.n) : []), [!!picked, log.msgs]);
+  const pickNow = useRef({ picked, ends, order });
+  pickNow.current = { picked, ends, order };
+  const stepEnd = (which: "start" | "end", by: -1 | 1) => {
+    const { picked: p, ends: e, order: o } = pickNow.current;
+    const next = p && e && stepPick(o, p, e, which, by);
+    if (!next) return;
+    // Taken at once: the joystick steps several times a frame, each from the last.
+    pickNow.current = { ...pickNow.current, picked: next.picked, ends: next.ends };
+    setPicked(next.picked);
+    setEnds(next.ends);
+    return next.moved;
+  };
+  const endsAt = () => {
+    const e = pickNow.current.ends;
+    if (!e) return {};
+    const top = seqEl(scroller.current, e.start)?.getBoundingClientRect();
+    const foot = seqEl(scroller.current, e.end)?.getBoundingClientRect();
+    return { ...(top?.height ? { start: top.top } : {}), ...(foot?.height ? { end: foot.bottom } : {}) };
+  };
+  // A mouse's drag from blank in the conversation picks messages (dragpick.ts; kumo, 2026-12-03).
+  const mayNow = useRef(may);
+  mayNow.current = may;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    return dragPick(el, {
+      may: () => mayNow.current,
+      order: () => log.msgs.filter(pickable).map((m) => m.n),
+      picked: () => pickNow.current.picked,
+      set: (p, e) => {
+        pickNow.current = { ...pickNow.current, picked: p, ends: e };
+        setPicked(p);
+        setEnds(e);
+      },
+      pane: () => paneOf(el, stack.current),
+      toggle: (n) => pickValueRef.current?.toggle(n),
+    });
+    // Its scroller as it is drawn: none while the channel loads, so looked at again each time.
+  }, [id, hold, !!s, scroller.current]);
+  const pickedMsgs = () => log.msgs.filter((m) => picked?.has(m.n)).map((m) => fwdMsgOf(m, nameOf(m)));
+  // 复制: the forward on the clipboard (fwdclip.ts), pasted as one piece in any composer.
+  const copyPicked = () => {
+    const ms = pickedMsgs();
+    if (!ms.length) return;
+    stopPicking();
+    void writeClip(clipOf(id, ms.map((m) => ({ n: Number(m.id), who: m.who, text: m.text })))).then(
+      () => toast(t("msg.copied")),
+      (e) => toast(t("err.action"), { error: true, description: errText(e) }),
     );
-    try {
-      await sat("message.create", { channel_id: to.id, content });
-      setPicked(null);
-      toast(t("msg.forwarded", { name: titleOf(to) }));
-    } catch (e) {
-      toast(t("err.action"), { error: true, description: errText(e) });
-    }
   };
   const quoted = (n: number) => {
     const m = log.msgs.find((x) => x.n === n);
@@ -408,7 +453,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
       s={x}
       who={yours(self)}
       bare={bare}
-      words={<NickWords text={x.text} />}
+      words={<NickWords text={msgWords(x).words} />}
       quote={x.quote !== undefined ? <Quoted n={x.quote} q={quoted(x.quote)} channel={id} jump={jump} /> : undefined}
       bubbleRef={(el) => void (el ? bubbles.current.set(x.key, el) : bubbles.current.delete(x.key))}
       retry={() => retry(x)}
@@ -530,10 +575,13 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
      <SeqRefs.Provider value={seqs}>
      <Gallery shots={() => shotsOf(log.msgs.flatMap((m) => saidOf(m, id)), (session, f) => api.fileURL(session, f.ref, false, f.mtime), shownAs)}>
       <div ref={pane} className="relative h-full" onDragOver={(e) => files(e) || session(e) || place(e)} onDrop={drop}>
+       {/* A forward pressed opens as a page over all of it (forwardcard.tsx). */}
         {/* Nothing said yet: the pane's splash is told so (splash/splash.tsx). */}
         <ChannelSplash id={id} show={!hold && !sent.length && (log.loaded ? !log.msgs.length : justMade(id))} last={agents.at(-1)} agents={agents.length} />
         <Stick key={hold ? "hold" : "whole"} scroller={scroller} tail={grew} older={() => log.older()} draw={changed} place={entry.place} keep={id} openAt={openAt} late={log.late} onFollow={setAtEnd} bottom={stackH} quiet={asking} style={{ paddingTop: padTop, paddingBottom: stackH + 20 }}>
-          <div data-column className="mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 [--depart-gap:1.25rem] sm:px-6">
+          <div data-column className="relative isolate mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 [--depart-gap:1.25rem] sm:px-6">
+            {/* What is picked: a plate under each run of it (pickplates.tsx). */}
+            {picked && <PickPlates picked={picked} />}
             {!hold && (
               <LazyRows owner={log} rows={groups} same={sameRow} place={entry.place} className="relative flex min-w-0 flex-col">
                 {(g) => (
@@ -556,7 +604,8 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
         {bar(s)}
         <div ref={stack} {...{ [PULL]: "" }} data-asking={asking || undefined} data-covered={sheet > 0 || undefined} data-sunk={(sheet > 0 && stackH > sheet - 16) || undefined} inert={sheet > 0} className="g-turn-stay g-sink vt-stack absolute inset-x-0 bottom-0 z-10 px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+6px))] sm:px-5">
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[calc(44px+max(14px,calc(env(safe-area-inset-bottom)+6px)))] bg-[linear-gradient(to_bottom,transparent,var(--paper)_14px)]" />
-          <div className="relative mx-auto max-w-(--chat-w)">
+          {/* data-pick-host: its rows give way to 选择文字's bar while words are picked (chat/picktext.tsx). */}
+          <div data-pick-host className="relative mx-auto max-w-(--chat-w)">
             <ShellRuns s={s} />
             {agents.map((a) => {
               const needs = confirms.filter((c) => c.session === a.session && c.kind !== "ask");
@@ -570,7 +619,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
             {!may ? (
               <NotJoined />
             ) : picked ? (
-              <PickBar n={picked.size} channel={id} chatCode={() => {}} forward={forward} done={() => setPicked(null)} />
+              <PickBar n={picked.size} scroller={scroller.current} at={endsAt} step={stepEnd} version={picked} copy={copyPicked} done={stopPicking} />
             ) : (
               <ChannelComposer
                 composer={composer}
@@ -589,6 +638,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 setModeOpen={setModeOpen}
               />
             )}
+            <div data-pick-slot />
           </div>
         </div>
       </div>
@@ -891,7 +941,7 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
               {said && m.kind !== "error" && m.kind !== "ask" && (
                 <Foldable scope={channel} id={`m${m.n}`} auto={!seen && ((fold?.(m) ?? false) || (old?.(m) ?? false))} lines={linesOf(w.words)}>
                   {(wrap) => (
-                    <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
+                    <Copyable copy={withForwards(w.words, w.forwards)} who={now?.nick || a.nick || a.name} quote={quote && (() => quote(m))} act={m.kind === "error" || m.kind === "ask" ? undefined : { channel, seq: m.n, may }}>
                       {wrap(
                         <>
                           <Assistant b={blockFor(m, agents)} session={m.input ? channel : a.session} draft={seen ? { live: !!m.writing } : undefined} />
@@ -916,13 +966,13 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
 function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
   const by = who(a);
   const w = msgWords(m);
-  const body = [...m.files.map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} />] : [])];
+  const body = [...m.files.map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} right={by.mine} />] : [])];
   const over = m.quote !== undefined ? <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} /> : undefined;
   return (
     <div data-seq={m.n}>
       <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
         {(wrap) => (
-          <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} edit={edit && by.mine && w.words.trim() ? () => edit(m) : undefined} act={{ channel, seq: m.n, may, side: by.mine ? "right" : "left" }}>
+          <Copyable copy={withForwards(w.words, w.forwards)} who={by.who.name} quote={quote && (() => quote(m))} edit={edit && by.mine && w.words.trim() ? () => edit(m) : undefined} act={{ channel, seq: m.n, may, side: by.mine ? "right" : "left" }}>
             {by.who.kind === "letter" ? (
               <Letter
                 src={by.who}
@@ -993,7 +1043,7 @@ function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: 
               )}
               <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
                 {(wrap) => (
-                  <Copyable copy={withForwards(w.words, w.forwards)} quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may: !!quote }}>
+                  <Copyable copy={withForwards(w.words, w.forwards)} who="Iridium" quote={quote && (() => quote(m))} act={{ channel, seq: m.n, may: !!quote }}>
                     {wrap(
                       <>
                         <Assistant b={blockFor(m, agents)} session={channel} />

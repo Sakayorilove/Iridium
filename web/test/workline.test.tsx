@@ -47,7 +47,7 @@ test("one line of the same height running, done, and as an older message says it
   expect(older.querySelector("button")!.disabled).toBe(true); // nowhere in the record to read
 });
 
-test("pressed: its steps read from the record over the lines it spans, opened in place, kept open", async () => {
+test("pressed: the recorded span determines the rows even if the live tool count is too high", async () => {
   speakAs("ir_web", "a");
   const asked: unknown[] = [];
   vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
@@ -59,7 +59,7 @@ test("pressed: its steps read from the record over the lines it spans, opened in
     ];
     return new Response(JSON.stringify({ data, _data: { start: 10, end: 30, more: false } }), { headers: { "content-type": "application/json" } });
   });
-  const el = draw(<WorkLine channel="c2" n={5} session="s" work={{ steps: 2, running: false, from: 10, to: 20, ms: 900 }} may />);
+  const el = draw(<WorkLine channel="c2" n={5} session="s" work={{ steps: 14, running: false, from: 10, to: 20, ms: 900 }} may />);
   const key = el.querySelector("button")!;
   expect(key.getAttribute("aria-expanded")).toBe("false");
   await act(async () => key.click());
@@ -71,8 +71,10 @@ test("pressed: its steps read from the record over the lines it spans, opened in
   expect(rows).toHaveLength(2); // the call at line 20 is past the work's end
   expect(rows[0]).toContain("go test");
   expect(rows[1]).toContain("Read");
-  // Two steps: the list two rows high, its key to put it away under it.
-  expect(el.innerHTML).toContain("--rows: 2");
+  // No extra height based on the reported count before the collapse button.
+  const list = el.querySelector("[data-step-row]")!.parentElement!;
+  expect(list.style.getPropertyValue("--rows")).toBe("");
+  expect(list.nextElementSibling!.textContent).toBe(t("nav.less"));
   await act(async () => key.click());
   expect(isOpen("c2", 5)).toBe(false);
 });

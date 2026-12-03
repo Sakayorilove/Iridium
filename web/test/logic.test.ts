@@ -563,15 +563,18 @@ describe("context parts", () => {
 
 describe("upgrade", () => {
   const last = { at: 0, build: null };
-  const you = { back: true, busy: false };
-  test("loads again only for another build, back in front, not busy, once per build, not within 10 s", () => {
+  const you = { busy: false };
+  test("loads again for another build as it is served, not busy, at most twice for one build, not within 10 s", () => {
     expect(reloadNow("/a.js", "/b.js", you, last, 20_000)).toBe(true);
     expect(reloadNow("/a.js", "/a.js", you, last, 20_000)).toBe(false);
     expect(reloadNow("/a.js", null, you, last, 20_000)).toBe(false);
-    expect(reloadNow("/a.js", "/b.js", { back: false, busy: false }, last, 20_000)).toBe(false);
-    expect(reloadNow("/a.js", "/b.js", { back: true, busy: true }, last, 20_000)).toBe(false);
+    expect(reloadNow("/a.js", "/b.js", { busy: true }, last, 20_000)).toBe(false);
     expect(reloadNow("/a.js", "/b.js", you, { at: 15_000, build: null }, 20_000)).toBe(false);
-    expect(reloadNow("/a.js", "/b.js", you, { at: 0, build: "/b.js" }, 20_000)).toBe(false);
+    // Once for /b.js already: once more; twice: no more (刷新 is left to the person).
+    expect(reloadNow("/a.js", "/b.js", you, { at: 0, build: "/b.js", times: 1 }, 20_000)).toBe(true);
+    expect(reloadNow("/a.js", "/b.js", you, { at: 0, build: "/b.js", times: 2 }, 20_000)).toBe(false);
+    // An earlier build's count does not hold back a newer one.
+    expect(reloadNow("/a.js", "/c.js", you, { at: 0, build: "/b.js", times: 2 }, 20_000)).toBe(true);
   });
   test("the build is the HTML's first module script", () => {
     expect(entryOf('<script src="/theme.js"></script><script type="module" crossorigin src="/assets/index-x.js"></script>')).toBe("/assets/index-x.js");

@@ -188,6 +188,8 @@ type Driver struct {
 	usage     *tokenUsage  // the thread's last thread/tokenUsage/updated
 	limits    map[string]map[string]any
 	subagents map[string]api.Task // at work, by thread id
+	// subs: the threads of this conversation's subagents (theirs too), each true while it works.
+	subs map[string]bool
 	// compact: a /compact went out; the next turn is its own. compactTurn: that turn's id.
 	compact     bool
 	compactTurn string
@@ -441,6 +443,7 @@ func (d *Driver) reset() {
 	d.tools = map[string]tool{}
 	d.limits = map[string]map[string]any{}
 	d.subagents = map[string]api.Task{}
+	d.subs = map[string]bool{}
 	d.state = agent.Idle
 }
 
@@ -1050,8 +1053,10 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		RateLimits map[string]any  `json:"rateLimits"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	// A subagent's thread is not the conversation: its turns, items and tokens are its own.
+	// A subagent's thread is not the conversation: its turns and items are its own; only its
+	// tokens count.
 	if d.thread != "" && p.ThreadID != nil && *p.ThreadID != d.thread {
+		d.subThread(*p.ThreadID, m.Method, p.Item, p.TokenUsage)
 		return nil
 	}
 	switch m.Method {
@@ -1133,8 +1138,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 		d.usage = p.TokenUsage
 		// One model request's tokens; thread/resume sends the last again, outside any turn.
 		if d.turn != "" {
-			t := p.TokenUsage.Last.tokens()
-			d.run = agent.Tokens{Input: d.run.Input + t.Input, Output: d.run.Output + t.Output, CacheRead: d.run.CacheRead + t.CacheRead, CacheWrite: d.run.CacheWrite + t.CacheWrite}
+			d.addRun(p.TokenUsage.Last.tokens())
 		}
 	case "serverRequest/resolved":
 		// Settled without you, as by an interrupt: withdrawn. One you answered is gone already.
@@ -1305,6 +1309,9 @@ func (d *Driver) toAsk(m *message, p map[string]any) (api.Ask, bool) {
 func (d *Driver) subAgent(it item) {
 	switch it.Kind {
 	case "started":
+		if it.AgentID != "" {
+			d.subs[it.AgentID] = true
+		}
 		if _, ok := d.subagents[it.AgentID]; ok {
 			return
 		}
@@ -1323,6 +1330,46 @@ func (d *Driver) subAgent(it item) {
 	}
 	slices.SortFunc(tasks, func(a, b api.Task) int { return strings.Compare(a.ID, b.ID) })
 	d.emitLocked(agent.Tasks{Tasks: tasks})
+}
+
+// subThread: what a thread other than the conversation's said. A subagent's tokens (one model
+// request's each) are the turn's, not the context's; told while no turn runs here, they are
+// counted as its own turn's once its turn ends. Its last ones again outside its turn (resumed)
+// are not counted.
+func (d *Driver) subThread(thread, method string, raw json.RawMessage, usage *tokenUsage) {
+	working, ok := d.subs[thread]
+	if !ok {
+		return
+	}
+	switch method {
+	case "turn/started":
+		d.subs[thread] = true
+	case "turn/completed":
+		d.subs[thread] = false
+		if d.turn == "" && !d.starting && d.run != (agent.Tokens{}) {
+			u := agent.TurnUsage{Tokens: d.run}
+			if d.usage != nil {
+				u.Context = d.usage.Last.Total
+			}
+			d.emitLocked(u)
+			d.run = agent.Tokens{}
+		}
+	case "item/started":
+		// A subagent's own subagent.
+		var it item
+		_ = json.Unmarshal(raw, &it)
+		if it.Type == "subAgentActivity" && it.Kind == "started" && it.AgentID != "" {
+			d.subs[it.AgentID] = true
+		}
+	case "thread/tokenUsage/updated":
+		if usage != nil && working {
+			d.addRun(usage.Last.tokens())
+		}
+	}
+}
+
+func (d *Driver) addRun(t agent.Tokens) {
+	d.run = agent.Tokens{Input: d.run.Input + t.Input, Output: d.run.Output + t.Output, CacheRead: d.run.CacheRead + t.CacheRead, CacheWrite: d.run.CacheWrite + t.CacheWrite}
 }
 
 // rated merges a bucket of the account's quota into what Codex said of it before: an update

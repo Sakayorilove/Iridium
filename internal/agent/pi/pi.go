@@ -685,9 +685,10 @@ type record struct {
 		Delta string `json:"delta"`
 	} `json:"assistantMessageEvent"`
 	// tool_execution_*
-	ToolCallID string `json:"toolCallId"`
-	ToolName   string `json:"toolName"`
-	Args       any    `json:"args"`
+	ToolCallID       string `json:"toolCallId"`
+	ParentToolCallID string `json:"parentToolCallId"`
+	ToolName         string `json:"toolName"`
+	Args             any    `json:"args"`
 	// compaction_end
 	Result *struct {
 		Before int `json:"tokensBefore"`
@@ -762,7 +763,7 @@ func (d *Driver) feed(line []byte, replay bool) []byte {
 	case "tool_execution_start":
 		// Out before the approval is asked: no sign the tool runs.
 		d.tools[m.ToolCallID] = m.ToolName
-		d.emitLocked(agent.ToolStart{ID: m.ToolCallID, Name: m.ToolName, Input: m.Args})
+		d.emitLocked(agent.ToolStart{ID: m.ToolCallID, Name: m.ToolName, Input: m.Args, ParentID: m.ParentToolCallID})
 	case "tool_execution_end":
 		delete(d.tools, m.ToolCallID)
 		d.emitLocked(agent.ToolDone{ID: m.ToolCallID, Name: m.ToolName})
