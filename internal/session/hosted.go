@@ -76,8 +76,8 @@ func (h *Hosted) findTranscript() (string, error) {
 	if info.OwnRecord {
 		return info.Find(where) // here, wherever the agent runs
 	}
-	if mc := h.machine(); mc != nil {
-		return h.findRemoteTranscript(mc)
+	if mt.Machine != "" {
+		return h.mirroredTranscript(), nil // ran at another computer: what was mirrored of it
 	}
 	return info.Find(where)
 }
@@ -165,6 +165,7 @@ type Hosted struct {
 	titleTurns        int
 	titleAfterCompact bool
 	turnFrom          string // who began the running turn
+	turnFor           string // the channel the running turn is for (Options.For)
 	turnVia           string // the session whose agent began it, if one did
 	draftN            int
 	toolDraft         string        // the tool call draft draftN is being written as, if one is
@@ -317,10 +318,13 @@ func (h *Hosted) start(ctx context.Context) error {
 
 func (h *Hosted) launch(ctx context.Context, proc int) error {
 	m := h.m
+	if h.meta.Machine != "" {
+		return ErrOtherComputer
+	}
 	// Determine if a local session should run via a local executor (e.g. an in-process host
 	// connected over loopback WS) before checking/starting the holder unit.
 	via := ""
-	if h.meta.Machine == "" && m.o.Remote != nil {
+	if m.o.Remote != nil {
 		if lh, ok := channelOf[harness.LocalHost](m, h.meta.Agent); ok {
 			if id, ok := lh.LocalExecutor(ctx, h.ref()); ok {
 				via = id
@@ -348,22 +352,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 		return err
 	}
 	prompt := filepath.Join(h.dir, filePrompt)
-	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude}
-	if mc := h.machine(); mc != nil {
-		hi, _ := mc.Hello()
-		where.Remote, where.IR, where.OS = true, hi != nil && hi.IRClient, ""
-		if hi != nil {
-			where.OS = hi.OS
-		}
-		// The computer by the name its app goes by now, as places are written.
-		where.Computer = h.meta.Machine
-		if nameOf := m.o.Remote.NameOf; nameOf != nil {
-			where.Computer = cmp.Or(nameOf(h.meta.Machine), where.Computer)
-		}
-	}
-	if where.Self != nil && where.Remote && !where.IR {
-		where.Self.IR = false // no ir there to look things up with
-	}
+	where := assemble.Where{Session: h.id, Lang: m.tuned().Lang, Self: m.self(h.id), Folder: h.meta.Cwd, OS: runtime.GOOS, Auto: h.meta.Agent == api.AgentClaude, ForChannel: h.meta.ForChannel}
 	system, err := assemble.System(where)
 	if err != nil {
 		return err
@@ -388,11 +377,7 @@ func (h *Hosted) launch(ctx context.Context, proc int) error {
 		o.Attach = h.launchPickLocked()
 	}
 	h.mu.Unlock()
-	if mc := h.machine(); mc != nil {
-		if err := h.remoteSpawn(mc, &o); err != nil {
-			return err
-		}
-	} else if via != "" {
+	if via != "" {
 		var err error
 		if o.Env, err = h.issueLocalIRToken(o.Env); err != nil {
 			return err
@@ -897,6 +882,10 @@ func (h *Hosted) onEvent(e agent.Event) {
 				h.turnFrom, h.turnVia = from, viaOf(tag)
 			}
 		}
+		h.turnFor = ""
+		if h.m.o.For != nil && !replay {
+			h.turnFor = h.m.o.For(h.id, e.Input)
+		}
 		h.draftN++
 		h.toolDraft = ""
 		h.lastActive = time.Now()
@@ -1061,13 +1050,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 			})
 		}
 	case agent.TurnUsage:
-		base, from, model := h.base, h.turnFrom, h.model
+		base, from, model, ch := h.base, h.turnFrom, h.model, h.turnFor
 		if e.Total != nil {
 			h.base = e.Total
 		}
 		h.mu.Unlock()
 		if !replay {
-			h.recordUsage(e, base, from, model)
+			h.recordUsage(e, base, from, model, ch)
 			h.publish()
 		}
 		return
@@ -1121,7 +1110,7 @@ func (m *Manager) payer(id, from string) (who, via string) {
 
 // recordUsage writes the turn's usage rows, one per model: its share of the session's running
 // totals where the totals before it are known, else the result's tokens, without a cost.
-func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model string) {
+func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model, channel string) {
 	from, via := h.m.payer(h.id, from)
 	if base == nil {
 		h.mu.Lock()
@@ -1131,7 +1120,7 @@ func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model s
 		h.mu.Unlock()
 	}
 	add := func(model string, t agent.Tokens, cost *float64) {
-		err := h.m.o.Store.AddUsage(store.Usage{Terminal: from, Via: via, Session: h.id, Agent: string(h.meta.Agent), Model: model, Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CostUSD: cost})
+		err := h.m.o.Store.AddUsage(store.Usage{Terminal: from, Via: via, Session: h.id, Machine: h.meta.Machine, Channel: channel, Agent: string(h.meta.Agent), Model: model, Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, CostUSD: cost})
 		if err != nil {
 			h.logf("usage: %v", err)
 			return
@@ -1180,7 +1169,6 @@ func (h *Hosted) transcript() *transcript.File {
 // readTranscript notes how far the transcript goes, and what was last said: when it grew, the
 // page fetches what came after its end.
 func (h *Hosted) readTranscript() {
-	h.syncRemote()
 	f := h.transcript()
 	if f == nil {
 		return

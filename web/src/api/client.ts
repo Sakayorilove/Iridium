@@ -5,7 +5,6 @@ import { blockOf, type SatoriMessage } from "../satori";
 import type {
   ComputerAgentConfig,
   ComputerAgentState,
-  DshWorkspace,
   DirListing,
   ExternalSession,
   AgentInfo,
@@ -39,8 +38,6 @@ import type {
   Presets,
   Settings,
   SettingsPatch,
-  AppAgents,
-  AppGuest,
   AppToken,
   Token,
   NewApp,
@@ -60,14 +57,19 @@ import type {
   GuildPatch,
 } from "./types.gen";
 import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
-import type { Quota, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
+import type { Agent, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
+import type { JoinCode, NewServerLink, ServerLink } from "./types.gen";
+import type { NewTerm, Term, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
 import type { Approvals, GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, GitHubPull, SetGitHub } from "./types.gen";
 
+/** A user as Satori says it: an agent's name and nick are what it is called by, what it runs as
+ *  (the model) in _data.runs (docs/satori.md). */
+export type SatoriUser = { id: string; name?: string; nick?: string; is_bot?: boolean; _data?: { runs?: string } };
 /** A message of a channel's log (Satori's message.list): id its number there. */
-export type ChannelMessage = { id: string; content: string; created_at?: number; user?: { id: string; name?: string; nick?: string; is_bot?: boolean }; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; answer?: AskAnswer; asked?: Asked; edited?: number } };
+export type ChannelMessage = { id: string; content: string; created_at?: number; user?: SatoriUser; _data?: { kind?: string; ask?: unknown; card?: string; event?: unknown; session?: string; block?: string; from?: number; to?: number; input?: string; device?: Device; script?: string; reactions?: ReactionSum[]; writing?: boolean; far?: boolean; for?: string; answer?: AskAnswer; asked?: Asked; edited?: number } };
 /** How an ask was answered (channel.Answer): who, the option's id, what was chosen in words. */
 export type AskAnswer = { by?: string; name?: string; option?: string; label?: string; at: number };
 /** What an ask asked, kept past its close (channel.Asked). */
@@ -329,7 +331,6 @@ export const api = {
   newRole: (p: Omit<NewRole, "id" | "session">) => write<Role>("POST", "/v1/internal/roles", p),
   /** The roles of the Iridium computer id runs of its own, faces as data: URLs (docs/exec.md
    *  iridium.roles); none for one that runs none. */
-  computerRoles: (id: string) => get<Role[]>(`/v1/internal/computers/${enc(id)}/roles`),
   /** The personas the agents' hosts give, to take as a persona (docs/exec.md agent.personas). */
   personas: () => get<HostPersona[]>("/v1/internal/personas"),
   deleteRole: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/roles/${enc(id)}`),
@@ -366,10 +367,10 @@ export const api = {
   dm: (user: string) => write<{ channel: string }>("POST", "/v1/internal/dm", { user }),
   /** What the channel gave session id's agent, the newest first. */
   injections: (id: string) => get<Injection[]>(`${S(id)}/injections`),
-  /** What a new agent of a kind may start with, where a channel runs or at a machine. probe: on
-   *  intent (one about to be added there), the agent there is asked if nothing is known; else only
-   *  what is known (docs/channels.md "别的电脑的 agent"). */
-  agentChoices: (agent: string, at: { channel?: string; machine?: string }, probe?: boolean) =>
+  /** What a new agent of a kind may start with (channel: asked by one who sees that channel).
+   *  probe: on intent (one about to be added), the agent is asked if nothing is known; else only
+   *  what is known. */
+  agentChoices: (agent: string, at: { channel?: string }, probe?: boolean) =>
     get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
   /** A block's whole text: internal/block.get, untruncated. */
   block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),
@@ -414,6 +415,12 @@ export const api = {
   shell: (id: string, line: string, cwd?: string) => write<ShellStarted>("POST", `${S(id)}/shell`, { line, ...(cwd ? { cwd } : {}) } satisfies ShellRun),
   shellRead: (run: string, from: number) => get<ShellOutput>(`/v1/internal/shell/${enc(run)}?from=${from}`),
   shellStop: (run: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/shell/${enc(run)}`),
+  /** The terminals at the computers this login may run command lines at (docs/term.md). */
+  terms: () => get<Term[]>("/v1/internal/terms"),
+  /** A shell opened at a computer ("": Iridium's own), for the terminal's window. */
+  termNew: (p: NewTerm) => write<Term>("POST", "/v1/internal/terms", p),
+  /** A terminal's program ended. */
+  termStop: (id: string) => write<TermScreen>("DELETE", `/v1/internal/terms/${enc(id)}`),
   /** One of session id's asks answered by its card (docs/api.md "卡片"): an option, a choice per question, own words. */
   answer: (_id: string, a: CardAnswer) => sat<object>("internal/button", { id: a.card, option: a.option, choices: a.choices, words: a.words, message: a.message }),
   /** A button attached to a session's page pressed (its id "att:<session>:<from>:<id>"). */
@@ -445,10 +452,8 @@ export const api = {
   /** machine: another machine's executor; its paths '/'-separated. */
   folders: (path: string, machine?: string) => get<Folders>(`/v1/internal/folders?path=${enc(path)}${machine ? `&machine=${enc(machine)}` : ""}`),
   mkdir: (f: NewFolder) => write<FolderReply>("POST", "/v1/internal/folders", f),
-  /** dsh's workspaces at another machine (DSH Desktop's), else its sessions' folders: '/'-separated. */
-  dshWorkspaces: (machine: string) => get<DshWorkspace[]>(`/v1/internal/computers/${enc(machine)}/dsh/workspaces`),
   /** Per-computer agent settings (sync new sessions toggle, host manual path fallback). */
-  putAgentConfig: (computer: string, agent: string, p: ComputerAgentConfig) => write<ComputerAgentState>("PUT", `/v1/internal/computers/${enc(computer)}/${enc(agent)}/config`, p),
+  putAgentConfig: (agent: string, p: ComputerAgentConfig) => write<ComputerAgentState>("PUT", `/v1/internal/computers/local/${enc(agent)}/config`, p),
   /** On-demand search of unsynced sessions held by external host apps (DSH Desktop). */
   searchExternal: (q: string, limit = 30, signal?: AbortSignal) => get<ExternalSession[]>(`/v1/internal/external/sessions?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
   /** Adopt an unsynced external session into Iridium's list. */
@@ -533,10 +538,16 @@ export const api = {
     write<Invite>("POST", "/v1/internal/invites", { ...(name ? { name } : {}), ...(guest ? { guest, guilds } : {}) } satisfies NewInvite),
   /** PUT …/logins/{login}/guest: the login in 访客模式 entering folder groups, or not; its warnings back. */
   setGuest: (login: string, guest: boolean, guilds: number[] = [], channels: string[] = []) => write<GuestState>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/guest`, { guest, ...(guest ? { guilds, channels } : {}) } satisfies SetGuest),
-  /** PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not. */
-  setAppGuest: (id: string, guest: boolean) => write<AppGuest>("PUT", `/v1/internal/apps/${enc(id)}/guest`, { guest } satisfies AppGuest),
   /** POST /v1/internal/apps: an app made by hand (a Bot by Satori), its TOKEN once. */
   makeApp: (name: string) => write<Token>("POST", "/v1/internal/apps", { name } satisfies NewApp),
+  /** POST /v1/internal/computers/code: a code by which one computer joins as the caller's own. */
+  joinCode: () => write<JoinCode>("POST", "/v1/internal/computers/code"),
+  leaveJoined: (host: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/joined/${enc(host)}`),
+  /** POST /v1/internal/serverlinks: a Link out to another Iridium; no TOKEN given, it pairs there. */
+  newLink: (p: NewServerLink) => write<ServerLink>("POST", "/v1/internal/serverlinks", p),
+  /** POST …/serverlinks/{id}/pair: a pairing that ended asked of the other Iridium again. */
+  pairLink: (id: string) => write<{ ok: boolean }>("POST", `/v1/internal/serverlinks/${enc(id)}/pair`),
+  removeLink: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/serverlinks/${enc(id)}`),
   /** POST /v1/internal/apps/{id}/token: a new TOKEN, once; the old one void. */
   renewAppToken: (id: string) => write<AppToken>("POST", `/v1/internal/apps/${enc(id)}/token`),
   revoke: (id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(id)}`),
@@ -547,7 +558,6 @@ export const api = {
   /** DELETE /v1/internal/apps/{app}/logins/{login}: another app's login asks again as it next speaks. */
   removeLogin: (app: string, login: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/${enc(app)}/logins/${enc(login)}`),
   /** PUT /v1/internal/apps/{id}/agents: the agents an app carries turned off there. */
-  appAgents: (id: string, off: string[]) => write<AppAgents>("PUT", `/v1/internal/apps/${enc(id)}/agents`, { off } satisfies AppAgents),
   /** Command lines on or off, more folders, at computer id: anything more is confirmed at its terminal (403 declined). */
   grantMachine: (id: string, g: MachineGrant) => write<Computer>("POST", `/v1/internal/computers/${enc(id)}/grant`, g satisfies MachineGrant),
   /** PUT /v1/internal/apps/{id}/owner: computer id is the caller's (or o.login's), or nobody's (o.clear). */
@@ -578,6 +588,8 @@ export const api = {
   usage: (days: number, terminal?: string, by?: "hour" | "weekhour", machine?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${machine ? `&machine=${enc(machine)}` : ""}`),
   /** GET /v1/internal/quota: each agent's account as last read, its quota windows or its balance. */
   quota: () => get<Quota>("/v1/internal/quota"),
+  /** POST /v1/internal/quota/refresh: agent's quota read now, at most 20 s; the answer is all of it, as quota. */
+  quotaRefresh: (agent: Agent) => write<Quota>("POST", "/v1/internal/quota/refresh", { agent } satisfies QuotaRefresh),
   confirms: () => get<Needs>("/v1/internal/needs"),
   /** extra: a secret-set's value, a secret-use's "this session". */
   answerConfirm: (id: string, allow: boolean, extra?: Omit<NeedAnswer, "allow">) => write<NeedReply>("POST", `/v1/internal/needs/${enc(id)}`, { allow, ...extra } satisfies NeedAnswer),

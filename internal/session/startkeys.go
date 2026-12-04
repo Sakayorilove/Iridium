@@ -24,20 +24,19 @@ import (
 // pickKey is where session id's pick is kept.
 func pickKey(id string) string { return "attach:" + id }
 
-// StartKeys are the keys a new session of agent a at machine ("" this one) may start with, all
-// off.
-func (m *Manager) StartKeys(a api.Agent, machine string) []api.Attached {
+// StartKeys are the keys a new session of agent a may start with, all off.
+func (m *Manager) StartKeys(a api.Agent) []api.Attached {
 	if info, _ := agents.Get(a); info.Ultracode {
 		return []api.Attached{ultracodeAttached(&api.Ultracode{Available: true})}
 	}
 	if sk, ok := channelOf[harness.StartKeyer](m, a); ok {
-		return sk.StartKeys(machine)
+		return sk.StartKeys()
 	}
 	return nil
 }
 
 // startPick is what create does with req.Attach for session id, before its agent starts.
-func (m *Manager) startPick(id string, a api.Agent, machine, pick string) error {
+func (m *Manager) startPick(id string, a api.Agent, pick string) error {
 	if pick == "" {
 		return nil
 	}
@@ -52,8 +51,8 @@ func (m *Manager) startPick(id string, a api.Agent, machine, pick string) error 
 	if !ok {
 		return fmt.Errorf("%w: %s has no keys to start with", ErrBadRequest, a)
 	}
-	// Keys not told yet (its computer not there): taken as given, the agent's to refuse.
-	if keys := sk.StartKeys(machine); keys != nil && !slices.ContainsFunc(keys, func(k api.Attached) bool { return keyHas(k, pick) }) {
+	// Keys not told yet: taken as given, the agent's to refuse.
+	if keys := sk.StartKeys(); keys != nil && !slices.ContainsFunc(keys, func(k api.Attached) bool { return keyHas(k, pick) }) {
 		return fmt.Errorf("%w: no key %q for %s", ErrBadRequest, pick, a)
 	}
 	return m.o.Store.Keep(pickKey(id), pick)
@@ -173,12 +172,12 @@ func (h *Hosted) startKeysLocked(s *api.SessionState) []api.Attached {
 		return nil
 	}
 	sk, ok := channelOf[harness.StartKeyer](h.m, h.meta.Agent)
-	if !ok {
+	if !ok || h.meta.Machine != "" {
 		return nil
 	}
-	preset := cmp.Or(h.preset, sk.DefaultPreset(h.meta.Machine))
+	preset := cmp.Or(h.preset, sk.DefaultPreset())
 	var out []api.Attached
-	for _, k := range sk.StartKeys(h.meta.Machine) {
+	for _, k := range sk.StartKeys() {
 		if slices.ContainsFunc(s.Attached, func(a api.Attached) bool { return a.Place == k.Place && strings.HasPrefix(a.From, "m:") }) {
 			continue
 		}
@@ -195,11 +194,11 @@ func (h *Hosted) launchPickLocked() string {
 		return ""
 	}
 	sk, ok := channelOf[harness.StartKeyer](h.m, h.meta.Agent)
-	if !ok {
+	if !ok || h.meta.Machine != "" {
 		return ""
 	}
-	preset := cmp.Or(h.preset, sk.DefaultPreset(h.meta.Machine))
-	for _, k := range sk.StartKeys(h.meta.Machine) {
+	preset := cmp.Or(h.preset, sk.DefaultPreset())
+	for _, k := range sk.StartKeys() {
 		if keyHas(k, h.pick) {
 			if !keyApplies(k, preset) {
 				return ""
@@ -224,10 +223,10 @@ func (m *Manager) pressStart(sid, id string) (bool, error) {
 	h.mu.Lock()
 	unborn, pick, machine := h.unborn, h.pick, h.meta.Machine
 	h.mu.Unlock()
-	if !unborn {
+	if !unborn || machine != "" {
 		return false, nil
 	}
-	for _, k := range sk.StartKeys(machine) {
+	for _, k := range sk.StartKeys() {
 		ids := keyButtons(k)
 		if !slices.Contains(ids, id) {
 			continue

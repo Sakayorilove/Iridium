@@ -8,7 +8,7 @@ import { KeyRound, Link2, LockKeyhole, ShieldQuestion, Terminal as TermIcon } fr
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, ExecAgent, Need } from "./api/types.gen";
+import type { Need } from "./api/types.gen";
 import type { Machine } from "./machines";
 import { CardDetails, CardFrame, CardHead, Facts, MainKey, SecondKey } from "./card";
 import { useMachines, useWhoList } from "./data";
@@ -19,7 +19,7 @@ import { openChat } from "./route";
 import { showSecret } from "./secrets";
 import { useList } from "./store";
 import { errText, toast } from "./toast";
-import { agentName, ago, Switch, titleOf } from "./ui";
+import { ago, Switch, titleOf } from "./ui";
 
 export { confirmTitle, confirmName, ConfirmIcon };
 
@@ -30,6 +30,7 @@ export function ConfirmCard({ c, at: here }: { c: Need; at: string }) {
   if (c.kind === "secret_use") return <SecretUseCard c={c} />;
   if (c.kind === "app_make" || c.kind === "app_token") return <AppTokenCard c={c} />;
   if (c.kind === "machine_grant") return <MachineGrantCard c={c} />;
+  if (c.kind === "computer_join" || c.kind === "computer_leave") return <JoinedNeedCard c={c} />;
   if (isPair(c)) return <PairCard c={c} />;
   if (c.kind === "login_join") return <AppNeedCard c={c} />;
   if (c.kind === "invite") return <InviteNeedCard c={c} at={here} />;
@@ -254,6 +255,56 @@ function SecretSetCard({ c }: { c: Need }) {
 /** A computer turned down an agent's request (docs/exec.md "放开"): command lines off there, or a
  *  folder it does not serve. 放开 asks the computer, which asks the person at its terminal (y); the
  *  card waits for that answer, saying where it is given. */
+/** An agent asks that this computer join another Iridium as a computer there, or leave it
+ *  (POST, DELETE /v1/internal/joined): that Iridium's host, who asked. Allowed, the join pairs
+ *  there by a card of its own (管理 › Iridium › 已接入 says its code). */
+function JoinedNeedCard({ c }: { c: Need }) {
+  const { who, facts } = useAsked(c);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const answer = async (allow: boolean) => {
+    setBusy(allow ? "allow" : "deny");
+    try {
+      const r = await api.answerConfirm(c.id, allow);
+      setLeaving(true);
+      if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
+      else toast(allow ? t("toast.allowed") : t("toast.denied"));
+    } catch (e) {
+      toast(t("err.confirm"), { error: true, description: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <CardFrame label={confirmTitle(c)} leaving={leaving}>
+      <CardHead
+        icon={<ConfirmIcon c={c} size={16} />}
+        title={confirmTitle(c)}
+        tag={confirmName(c)}
+        summary={t("confirm.asked", { who })}
+        open={open}
+        setOpen={setOpen}
+        keys={
+          <>
+            <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
+              {t("ask.deny")}
+            </SecondKey>
+            <MainKey busy={busy === "allow"} disabled={!!busy} onClick={() => void answer(true)}>
+              {t("confirm.allow")}
+            </MainKey>
+          </>
+        }
+      />
+      {open && (
+        <CardDetails>
+          <Facts rows={[[t("manage.endpoint"), <span className="font-mono text-xs break-all">{c.name}</span>], ...facts]} />
+        </CardDetails>
+      )}
+    </CardFrame>
+  );
+}
+
 function MachineGrantCard({ c }: { c: Need }) {
   const { who, facts } = useAsked(c);
   const [open, setOpen] = useState(false);
@@ -417,14 +468,13 @@ function AppTokenCard({ c }: { c: Need }) {
 const systems: Record<string, string> = { windows: "Windows", darwin: "macOS", linux: "Linux" };
 
 /** Whether command lines would run at a machine that asks to join, as it says (docs/exec.md "握手"):
- *  none (its agents only), a person's on the page, or agents' too (ir sh). */
+ *  none, or a person's on the page and agents' (ir sh). */
 const shellOf = (c: Need) => (c.pair?.shell ? "agents" : "none");
 
-/** The machine a pairing card is for: its system, agents and commands, e.g. "Windows · dsh 0.2.2 · 可执行命令". */
+/** The machine a pairing card is for: its system and commands, e.g. "Windows · 可执行命令". */
 export const machineLine = (c: Need) =>
   [
     systems[c.pair?.os ?? ""],
-    ...(c.pair?.agents ?? []).map((a) => [a.agent, a.version].filter(Boolean).join(" ")),
     t(`confirm.shell.${shellOf(c)}`),
   ]
     .filter(Boolean)
@@ -439,9 +489,6 @@ function PairCard({ c }: { c: Need }) {
   const { facts } = useAsked(c);
   const [asNew, setAsNew] = useState(false);
   const [newName, setNewName] = useState("");
-  // The agents it carries, struck: turned off there from the start (app_join).
-  const [off, setOff] = useState<string[]>([]);
-  const carried = (!update && c.pair?.agents?.map((a) => a.agent)) || [];
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -449,7 +496,7 @@ function PairCard({ c }: { c: Need }) {
     setBusy(allow ? "allow" : "deny");
     try {
       const name = update && asNew ? newName.trim() : "";
-      const r = await api.answerConfirm(c.id, allow, allow ? { ...(name ? { name } : {}), ...(off.length ? { agentsOff: off } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow && name ? { name } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? (name || c.name) ?? "" }) : t("toast.denied"));
@@ -496,7 +543,6 @@ function PairCard({ c }: { c: Need }) {
             )}
             {m?.login && <p className="m-0 text-xs text-ink-3">{t("confirm.pairLogin", { login: m.login.name || m.login.id })}</p>}
             {!computer && <BotWarning here={!!m?.hostHome} />}
-            {carried.length > 0 && <Carried agents={carried} off={off} setOff={setOff} />}
           </>
         }
       />
@@ -519,16 +565,14 @@ function PairCard({ c }: { c: Need }) {
 }
 
 /** An update's two sides (decision 11): the app there now (was: its computer, if it is one) and
- *  the one asking, side by side: system, program, agents, last seen; the one there now in red
+ *  the one asking, side by side: system, program, last seen; the one there now in red
  *  while online. */
 function Compare({ c, was }: { c: Need; was?: Machine }) {
   const m = c.pair;
   const system = (os?: string, arch?: string) => [systems[os ?? ""] ?? os, arch].filter(Boolean).join(" ") || "—";
-  const agents = (list?: ExecAgent[]) => (list?.length ? list.map((a) => [a.agent, a.version].filter(Boolean).join(" ")).join("、") : "—");
   const rows: [string, ReactNode, ReactNode][] = [
     [t("confirm.system"), was ? system(was.os, was.arch) : "—", system(m?.os, m?.arch)],
     [t("confirm.program"), was?.program || "—", m?.program || "—"],
-    [t("apps.carried"), agents(was?.agents), agents(m?.agents)],
     [t("confirm.lastSeen"), c.app?.online ? <span className="text-err">{t("term.online")}</span> : ago(c.app?.lastSeenAt || c.app?.createdAt), ago(c.createdAt)],
   ];
   return (
@@ -543,25 +587,6 @@ function Compare({ c, was }: { c: Need; was?: Machine }) {
           <span className="min-w-0 break-all text-ink-2">{b}</span>
         </div>
       ))}
-    </div>
-  );
-}
-
-/** The agents a computer asking to pair carries: each a chip, tapped off to turn it off there. */
-function Carried({ agents, off, setOff }: { agents: string[]; off: string[]; setOff: (s: string[]) => void }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs text-ink-3">{t("confirm.carried")}</span>
-      <div className="flex flex-wrap gap-1">
-        {agents.map((a) => {
-          const no = off.includes(a);
-          return (
-            <button key={a} type="button" aria-pressed={!no} onClick={() => setOff(no ? off.filter((x) => x !== a) : [...off, a])} className={`g-press h-6 max-w-full truncate rounded-full px-2 text-xs ${no ? "text-ink-4 line-through" : "g-picked text-ink"}`}>
-              {agentName(a as Agent)}
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }

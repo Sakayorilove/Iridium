@@ -100,7 +100,7 @@ func (h *Hub) Machine(id string) *Machine {
 	}
 	m := h.machines[id]
 	if m == nil {
-		m = &Machine{hub: h, id: id, relays: map[string]*relay{}, runs: map[string]*Run{}, change: make(chan struct{})}
+		m = &Machine{hub: h, id: id, relays: map[string]*relay{}, runs: map[string]*Run{}, terms: map[string]TermSink{}, change: make(chan struct{})}
 		h.machines[id] = m
 	}
 	return m
@@ -299,6 +299,11 @@ func (h *Hub) matchLocalMachine(process localProcess, states map[string]wire.Hol
 	return nil
 }
 
+// computerCaps are the optional parts of the protocol another computer is taken to speak: its
+// command lines, its grant, its files in pieces. What a host of agents adds is this computer's
+// own door's alone.
+var computerCaps = []string{wire.CapRun, wire.CapGrant, wire.CapWritePart, wire.CapTerm}
+
 // Drop ends executor id's connection, if it has one: its Bot was revoked. Connecting again, its
 // TOKEN is turned away before it gets here.
 func (h *Hub) Drop(id string) {
@@ -330,9 +335,10 @@ type Machine struct {
 	name   string
 	conn   *wire.Conn
 	hello  *wire.Hello
-	relays map[string]*relay // by unit
-	runs   map[string]*Run   // command lines running there (run), by ID
-	change chan struct{}     // closed and replaced when the connection comes or goes
+	relays map[string]*relay   // by unit
+	runs   map[string]*Run     // command lines running there (run), by ID
+	terms  map[string]TermSink // who hears of each terminal there, by its ID
+	change chan struct{}       // closed and replaced when the connection comes or goes
 	// local: it said it is on this computer (Hub.Self or ServeLocal); localExec: connected via
 	// the local loopback credential file; hostAgents: its agents then.
 	local      bool
@@ -509,6 +515,16 @@ func (m *Machine) connect(c *wire.Conn, hi *wire.Hello, states map[string]wire.H
 	if local {
 		// The host already discovers its own agents, but also needs them for local launches.
 		hostAgents, hi.Agents = hi.Agents, nil
+	} else {
+		// Another computer: its files and command lines only. Its agents are its own
+		// Iridium's to drive, never this one's (kumo, 2026-12-04).
+		if len(hi.Agents) > 0 {
+			m.hub.logf("executor %s (%s): another computer: its agents are not taken", name, m.id)
+		}
+		hi.Agents = nil
+		// Nor what an agent's host says it can do (session.attach, personas, dsh.inproc):
+		// a computer's own parts alone.
+		hi.Caps = slices.DeleteFunc(hi.Caps, func(c string) bool { return !slices.Contains(computerCaps, c) })
 	}
 	m.mu.Lock()
 	old := m.conn
@@ -648,13 +664,21 @@ func (m *Machine) event(name string, params json.RawMessage) {
 	fns := slices.Clone(m.hub.handlers[name])
 	m.hub.mu.Unlock()
 	if len(fns) > 0 {
-		for _, f := range fns {
-			f(m.id, params)
+		// An agent's host's events (Hub.Handle): from one on this computer alone. Another
+		// computer drives no agent for this Iridium.
+		if m.IsLocal() {
+			for _, f := range fns {
+				f(m.id, params)
+			}
 		}
 		return
 	}
 	if name == "run.out" || name == "run.exit" {
 		m.runEvent(name, params)
+		return
+	}
+	if name == "term.out" || name == "term.exit" {
+		m.termEvent(name, params)
 		return
 	}
 	var h wire.HoldParams

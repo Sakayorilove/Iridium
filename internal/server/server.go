@@ -32,12 +32,14 @@ import (
 	"github.com/kumoSleeping/iridium/internal/handoff"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/joinscript"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
+	"github.com/kumoSleeping/iridium/internal/term"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 	"github.com/kumoSleeping/iridium/internal/update"
 	"github.com/kumoSleeping/iridium/internal/voice"
@@ -45,12 +47,8 @@ import (
 )
 
 type Server struct {
-	// farCopied: attachments copied ahead to agents at other computers (attach_remote.go).
-	farCopied farCopies
 	// personas: the agents' hosts' personas, kept a while (personas.go).
-	personas personasCache
-	// remoteRoles: the roles of the computers' own Iridiums, kept a while (remoteroles.go).
-	remoteRoles   remoteRolesCache
+	personas      personasCache
 	browserRanges browserRangeLog // recently logged 206 range reads (file_browser.go)
 	// choosing: the kinds whose choices are being asked for behind a reply (agentChoices), by
 	// choicesKey.
@@ -73,6 +71,18 @@ type Server struct {
 	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
 	stoppedBy    sync.Map
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
+	// terms: the terminals (terms.go); termsSeq, the "terms" state's count; termsMu, one
+	// machine's terminals brought in line at a time (termsSync).
+	terms     *term.Registry
+	termsSeq  atomic.Int64
+	termsMu   sync.Mutex
+	termsOnce sync.Once
+	// ownSessions: a session with an agent is started as before 2026-12-05, a session that is
+	// its own channel. Nothing sets it but the tests of how such sessions, which kept data has,
+	// still work; it goes with them once they are moved (docs/relay.md "旧会话").
+	ownSessions atomic.Bool
+	// rehearsing: a rehearsal of the old sessions' move runs (routes_own.go): one at a time.
+	rehearsing atomic.Bool
 	// CLI runs the ir of a session at another machine (POST /v1/internal/cli); nil: none.
 	CLI CLIAt
 	// tokenFor stands in for the session manager's SessionToken in tests.
@@ -87,6 +97,8 @@ type Server struct {
 	Tunnel *public.Tunnel
 	// Flow turns the public address on (internal/public); nil: not here.
 	Flow *public.Flow
+	// Joins is this computer as a computer of other Iridiums (joined.go); nil: it joins none.
+	Joins Joins
 	// Prices, if set, prices the usage the agents gave no cost (GET /v1/internal/usage).
 	Prices *pricing.Catalog
 
@@ -99,6 +111,7 @@ type Server struct {
 	asks     *needs     // what waits for a person (needs.go)
 	more     *moreNeeds // asks' first sightings (needs_more.go)
 	pairs    *pairs     // apps asking to pair (pairing.go)
+	joins    *joinCodes // codes by which a computer joins as a person's own (joincode.go)
 	vault    *vault     // the credentials' masks and allowed uses (routes_secrets.go)
 
 	// Home is the home folder here, where the scratch folder is (places.go scratchAt); "": the
@@ -114,7 +127,7 @@ type Server struct {
 	localExec    atomic.Pointer[remote.LocalExecAuth]
 	localExecSeq atomic.Int64
 
-	// bin: ir-computer as served here (binaries()).
+	// bin: the release archives as served here (binaries()).
 	bin     *joinscript.Binaries
 	binOnce sync.Once
 
@@ -127,6 +140,9 @@ type Server struct {
 	viewers viewers // who is looking at each channel now (channels.go)
 	dms     dms     // the channels that are two people's (channels.go)
 	calls   calls   // the channels each agent was called in by a subscription (channels.go)
+	// joining: the sessions started for a channel and not in it yet, each with that channel
+	// (channelOf): listed as in it from the first.
+	joining sync.Map
 	answers answers // what each agent writes, said in turn where it was called (channels.go)
 	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
 	recalls recalls // the channels a message was taken back in (reactions.go)
@@ -163,6 +179,8 @@ type Server struct {
 	favoritesSeq atomic.Int64
 	// stopList stops giving Satori the session list (its channel events).
 	stopList func()
+	// links: the server connections to other Iridiums (links.go, docs/link.md).
+	links *serverlink.Manager
 
 	// The channels' voice (routes_voice.go); voiceNow is the state "voice": the members of each
 	// room with someone in it.
@@ -178,7 +196,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf}
+	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf, terms: term.NewRegistry()}
+	h.Set("terms", 0)
 	s.calls.st = s.st
 	s.calls.open()
 	s.voice = voice.New(logf)
@@ -186,7 +205,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	h.Set("voice", map[string][]voice.Member{})
 	s.asks = newNeeds(h)
 	s.pairs = newPairs()
+	s.joins = newJoinCodes()
 	s.vault = newVault()
+	s.openLinks()
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
 	s.ch = channel.New(s.st, m, logf)
@@ -221,6 +242,11 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetCleared(s.cleared)
 	m.SetCreated(func(ctx context.Context, id string, req api.NewSession) error {
 		c, _ := ctx.Value(cardCaller{}).(caller)
+		// Started for a channel: known as its member before it is first listed (joiningTo).
+		if req.JoinTo != "" {
+			s.keepSpawned(id, api.Spawned{By: cmp.Or(req.Caller, c.session), Channel: req.JoinTo})
+			s.joining.Store(id, req.JoinTo)
+		}
 		return s.carded(c, id, req)
 	})
 	m.SetSelf(s.selfText)
@@ -256,6 +282,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	h.Set("terminals", int64(0))
 	s.atsChanged()    // who was named and has not read it (ats.go)
 	s.unreadChanged() // how much each login has not read (unread.go)
+	s.links.Start()
 	return s
 }
 
@@ -274,6 +301,7 @@ func (s *Server) Close() {
 	if s.stopList != nil {
 		s.stopList()
 	}
+	s.links.Close()
 	s.answers.close()
 	s.sat.Close()
 }
@@ -315,7 +343,14 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.settingsRoutes(mux)
 	s.sessionRoutes(mux)
 	s.channelRoutes(mux) // channels.go
+	s.linkRoutes(mux)    // links.go
+	s.joinedRoutes(mux)  // joined.go
 	s.voiceRoutes(mux)
+	s.termRoutes(mux) // terms.go
+	if s.Remote != nil {
+		// A computer that connects: its terminals are heard again, or taken up.
+		s.termsOnce.Do(func() { s.Remote.OnChanged(func(id string) { go s.termsSync(id) }) })
+	}
 	mux.HandleFunc("GET /v1/internal/exec", s.execConnect)
 	s.pairRoutes(mux)
 	s.serverFaceRoutes(mux)
@@ -410,28 +445,124 @@ type createError struct{ err error }
 func (e *createError) Error() string { return e.err.Error() }
 func (e *createError) Unwrap() error { return e.err }
 
-// createAs starts session req as c (Satori's channel.create): its id. One an agent starts from
-// inside its session (ir new) is in that agent's channel (launch).
+// createAs makes what req asks for as c (Satori's channel.create): a channel's id. With an agent:
+// a channel with that agent in it (createWith).
 func (s *Server) createAs(ctx context.Context, c caller, req api.NewSession) (string, error) {
 	if req.Caller == "" {
 		req.Caller = c.session
 	}
+	if !s.ownSessions.Load() {
+		return s.create(ctx, c, req)
+	}
+	// As before 2026-12-05 (OwnSessions): one an agent starts from inside its session has that
+	// agent in its channel, is called by the name it was given, and is told its first words by
+	// that agent (started).
 	alone := req.Agent != "" && req.Caller != "" && req.Members == nil
 	first := ""
 	if alone {
-		// Called by the name it was given (kumo, 2026-11-16: not claude2), unless it was given a
-		// nick; its first words not its own session's but a call in the channel it joins, so
-		// that what it answers is said there (launch).
-		if req.Nick == "" && req.Role == "" && req.RemoteRole == "" {
+		if req.Nick == "" && req.Role == "" {
 			req.Nick = deliver.NickFrom(req.Name)
 		}
 		first, req.Text = req.Text, ""
 	}
 	id, err := s.create(ctx, c, req)
 	if alone && id != "" && err == nil {
-		err = s.launch(c, req.Caller, id, first)
+		err = s.started(c, req.Caller, id, first)
 	}
 	return id, err
+}
+
+// OwnSessions has a session with an agent started as before 2026-12-05, a session that is its
+// own channel (on), or as now. Only for the tests of how such sessions, which kept data has,
+// still work, here and in other packages; it goes with them once they are moved.
+func (s *Server) OwnSessions(on bool) { s.ownSessions.Store(on) }
+
+// createWith makes a channel with an agent in it, for a request to start that agent (channel.create
+// with an agent; kumo, 2026-12-05: no session is a channel, as the page makes them since
+// 2026-11-25): the channel in req's folder, then the agent started for it as its first member
+// (addAgent), woken by what its maker says unless the setup says what wakes it, then the setup's
+// other agents, then req.Text said in it. The agent not started: no channel.
+//
+// Started by an agent from inside its session (no setup): that agent is in the channel too, as
+// whoever makes a group is in it (kumo, 2026-12-04), the new one is called by the name it was
+// given unless it was given a nick (kumo, 2026-11-16: not claude2), and the first words are said
+// by the agent that started it, calling it.
+func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (string, error) {
+	setup := api.ChannelSetup{}
+	if req.Members != nil {
+		setup = *req.Members
+	}
+	// The agent that starts it, if one does: in it, and the one that says its first words.
+	by := ""
+	if st, err := s.m.State(req.Caller); req.Members == nil && req.Caller != "" && err == nil && !st.Archived && !st.Subagent && !st.Bare {
+		by = st.Session.ID
+	}
+	first := api.NewMember{Agent: req.Agent, Model: req.Model, Mode: req.Mode, Effort: req.Effort, Preset: req.Preset, Attach: req.Attach,
+		Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, Nick: cmp.Or(setup.Nick, req.Nick), On: setup.On}
+	if first.Nick == "" && req.Role == "" && req.Caller != "" && req.Members == nil {
+		first.Nick = deliver.NickFrom(req.Name)
+	}
+	if first.On == nil {
+		first.On = makerOn(c)
+	}
+	for _, a := range append([]api.NewMember{first}, setup.Agents...) {
+		if a.Nick != "" && !deliver.ValidNick(a.Nick) {
+			return "", &createError{fmt.Errorf("%w: %w", session.ErrBadRequest, channel.ErrNick)}
+		}
+	}
+	id := session.NewChannelID()
+	room := api.NewSession{Cwd: req.Cwd, Machine: req.Machine, Workspace: req.Workspace, Caller: req.Caller, Members: &api.ChannelSetup{People: setup.People}}
+	if made, err := s.createChannelAs(ctx, c, room, id); !made || err != nil {
+		if made {
+			s.unmake(id)
+		}
+		return "", err
+	}
+	st, err := s.m.State(id)
+	if err != nil {
+		s.unmake(id)
+		return "", &createError{err}
+	}
+	agent, err := s.addAgent(ctx, c, id, st, first)
+	if err != nil {
+		s.unmake(id)
+		return "", &createError{err}
+	}
+	failed := s.addOthers(ctx, c, id, st, setup.Agents)
+	if by != "" {
+		if m, err := s.ch.Join(id, by, nil, "", s.harnessOf); err != nil {
+			s.logf("server: channel %s: %s, which started it, is not in it: %v", id, by, err)
+			by = ""
+		} else {
+			s.logf("server: channel %s: %s, which started it, is in it as @%s", id, by, m.Nick)
+		}
+	}
+	s.m.Refresh([]string{id, agent})
+	s.membersChanged()
+	text := req.Text
+	if strings.TrimSpace(text) == "" {
+		return id, failed
+	}
+	from := s.fromOf(c, by)
+	if nick := s.ch.Nick(agent); by != "" && nick != "" {
+		text = "@" + nick + " " + text
+	} else {
+		// Not an agent of the channel: its first words are its maker's, whoever that is.
+		c.session = ""
+	}
+	if _, err := s.sendAs(ctx, c, from, id, api.Send{Text: text}); err != nil {
+		return id, err
+	}
+	return id, failed
+}
+
+// unmake takes back channel id, made a moment ago for an agent that was not started.
+func (s *Server) unmake(id string) {
+	if err := s.ch.Remove(id); err != nil {
+		s.logf("server: channel %s: taking it back: %v", id, err)
+	}
+	s.m.RefreshSoon([]string{id})
+	s.membersChanged()
 }
 
 // create starts session req as c: its id.
@@ -449,13 +580,14 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	if _, err := s.asRole(&req); err != nil {
 		return "", err
 	}
-	// As a role of the Iridium its computer runs: the same, asked of that computer (remoteroles.go).
-	if err := s.asRemoteRole(ctx, &req); err != nil {
-		return "", err
-	}
 	ctx = context.WithValue(ctx, cardCaller{}, c)
 	if req.Agent == "" {
 		return s.createChannel(ctx, c, req)
+	}
+	// With an agent: a channel with it in it. Only an agent started for a channel (addAgent) is
+	// a session started here.
+	if !req.ForChannel && !s.ownSessions.Load() {
+		return s.createWith(ctx, c, req)
 	}
 	if err := s.checkCreate(c, &req); err != nil {
 		return "", err
@@ -534,6 +666,13 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	}
 	if _, ok := s.scriptCommandOf(id, strings.TrimSpace(req.Text)); ok {
 		return s.sayCommand(c, from, id, req)
+	}
+	// An agent speaks where its session is (kumo, 2026-12-04: as in any chat, one is in a group
+	// before one speaks in it): its own channel, or one it has joined. From outside it was told
+	// none of the channel's rules nor who is there, and its words went to whoever its turn's
+	// login woke (docs/relay.md).
+	if c.session != "" && c.session != id && !s.ch.Speaks(id, c.session) {
+		return api.SendReply{}, s.notInChannel(c, id)
 	}
 	// A channel of several agents: said there, given to those it wakes (channels.go). A command
 	// is the sole agent's own when the channel has one agent.
@@ -655,11 +794,16 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 		if tag := s.m.SourceTag(from); tag != "" {
 			u.Name = tag // the name the agent sees it under
 		}
-		seq = s.sat.Input(st.Session, req.ID, rawText, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c), Quote: quote, Files: s.files.Refs(id, req.Attachments)})
+		of := channel.Data{Device: s.deviceOfCaller(c), Quote: quote, Files: s.files.Refs(id, req.Attachments)}
+		if req.Twin != 0 {
+			seq = s.sat.SettleInput(st.Session, req.Twin, req.ID, rawText, c.ID(), of)
+		}
+		if seq == 0 {
+			seq = s.sat.Input(st.Session, req.ID, rawText, u, c.ID(), of)
+		}
 	}
 	named := s.names(id, seq, rawText, readerOf(c)) // the logins it names (ats.go)
 	s.noteInput(id, req.ID, by)
-	text = s.farAttachments(ctx, id, id, text) // at another computer: its attachments there
 	input, queued, err := s.m.SendAs(ctx, id, req.ID, held+satori.ForwardWords(text)+s.onText(texts), from, true, images...)
 	if err != nil {
 		s.unnoteInput(req.ID)
@@ -760,7 +904,7 @@ func stopperName(s *Server, session string, c ...caller) string {
 	return ""
 }
 
-var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|cards|scripts|public|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
+var stateKey = regexp.MustCompile(`^(list|guilds|needs|update|terminals|machines|voice|channels|avatars|faces|ats|unread|memory|roles|favorites|cards|scripts|public|terms|(session|context|reads|viewers):[0-9a-zA-Z_-]{1,128})$`)
 
 // stateKeys splits the states a WATCH asks for into those it carries and those it leaves
 // out (unknown, or not this caller's: needs are a person's on ir_web or at the host; pairing,
@@ -782,7 +926,7 @@ func (s *Server) stateKeys(c caller, keys []string) (carried []string, ignored [
 // watchStates sends c the states keys name (at most api.MaxWatch) and the drafts,
 // through emit ("state" or "draft", the JSON), till ctx ends: Satori's /v1/events for ir_web.
 // What c is let see is read as it begins; c's trust changing (a login made a guest or not, a
-// guest's channels, an app not a guest or not: guestChanged) begins it again on the same
+// guest's channels: guestChanged) begins it again on the same
 // connection, every state sent whole as now filtered. A state that did not change is not sent
 // again by the hub, so a list filtered for what it was before stayed on the page (kumo, 2026-12-02).
 func (s *Server) watchStates(ctx context.Context, c caller, keys []string, emit func(kind string, data []byte) error) error {
@@ -873,7 +1017,7 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_session", err.Error())
 	case errors.Is(err, transcript.ErrNoBlock):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_message", err.Error())
-	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrSubagent):
+	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
 		fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		fail(w, http.StatusGatewayTimeout, "the agent did not answer in time")

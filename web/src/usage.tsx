@@ -414,6 +414,7 @@ export function UsagePage() {
     },
   };
   const everyone = () => setOff(new Set());
+  // Another list: everyone in it, nothing floating.
   // A group's sources alone in the chart; when they already are, everyone back.
   const onlyGroup = (gid: string) => {
     const others = s.order.filter((o) => groupOf(u, o) !== gid);
@@ -508,7 +509,7 @@ export function UsagePage() {
       )}
       {/* Iridium's own first, then each app another's came by, whose under it (usagevia.ts);
           an app's own alone, its row with no head over it. */}
-      {grouped(u, s.byLogin).map((g) => {
+      {(() => {
         const row = (x: LoginSum) => (
           <LoginRow
             key={x.id}
@@ -525,6 +526,7 @@ export function UsagePage() {
             onOnly={() => only(x.id)}
           />
         );
+        return grouped(u, s.byLogin).map((g) => {
         if (g.id !== IRIDIUM && g.xs.length === 1 && g.xs[0]!.id === g.id) return row(g.xs[0]!);
         const open = !folded.has(g.id);
         return (
@@ -533,7 +535,8 @@ export function UsagePage() {
             {open && <div className="g-fade flex flex-col pl-5">{g.xs.map(row)}</div>}
           </div>
         );
-      })}
+        });
+      })()}
     </section>
   );
   return (
@@ -1254,7 +1257,8 @@ const OUT = "opacity-35 grayscale";
 /** A login's avatar, and its models in a panel floating out of it (the user, 2026-11-12: no key
  *  of their own): with the pointer over it only; each one's hit rate, tokens and cost, the login's
  *  own over them. A press on the avatar is the row's. */
-function Models({ open, onOpen, x, name, mark, small }: { open: boolean; onOpen: (o: boolean) => void; x: LoginSum; name: string; mark: ReactNode; small: ReactNode }) {
+/** top: what goes over it all (a computer's quota). */
+function Models({ open, onOpen, x, name, mark, small, top }: { open: boolean; onOpen: (o: boolean) => void; x: LoginSum; name: string; mark: ReactNode; small: ReactNode; top?: ReactNode }) {
   const hit = hitRate(x.sum);
   const cost = x.sum.cost > 0 ? dollars(x.sum.cost) : "";
   return (
@@ -1275,6 +1279,7 @@ function Models({ open, onOpen, x, name, mark, small }: { open: boolean; onOpen:
         {mark}
       </Popover.Trigger>
       <PopSurface side="right" align="start" sideOffset={8} className="w-[min(320px,calc(100vw-16px))] p-3">
+        {top}
         <div className="flex min-w-0 items-center gap-2 pb-2">
           {small}
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
@@ -1325,11 +1330,11 @@ function ModelTable({ logins }: { logins: LoginSum[] }) {
   const rows = [...all.values()].filter((m) => totalOf(m.sum) > 0).sort((a, b) => b.sum.cost - a.sum.cost || totalOf(b.sum) - totalOf(a.sum));
   return (
     <section aria-label={t("usage.model")} className="g-fade grid grid-cols-[0.875rem_minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-2 text-xs tabular-nums">
-      {/* Its head on the list's head's line, the model's name first under it, as 来源 is. */}
-      <span className="col-span-2 text-[11px] leading-4 text-ink-4">{t("usage.model")}</span>
-      <span className="text-right text-[11px] leading-4 text-ink-4">{t("usage.colHit")}</span>
-      <span className="text-right text-[11px] leading-4 text-ink-4">{t("usage.tokensMetric")}</span>
-      <span className="text-right text-[11px] leading-4 text-ink-4">{t("usage.cost")}</span>
+      {/* Its head on the list's head's line (as tall as its 来源 / 电脑 switch), the model's name first under it. */}
+      <span className="col-span-2 text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.model")}</span>
+      <span className="text-right text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.colHit")}</span>
+      <span className="text-right text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.tokensMetric")}</span>
+      <span className="text-right text-[11px] leading-6 pointer-coarse:leading-8 text-ink-4">{t("usage.cost")}</span>
       {rows.map((md) => (
         <ModelLine key={md.key} md={md} />
       ))}

@@ -111,6 +111,41 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("at bot's computer: %+v", at.Rows)
 	}
 	l.want(422, "socket", "GET", "/v1/internal/usage?machine=nobody", nil, nil)
+	// A turn that ran there says so in its row, and is the computer's alone.
+	if err := st.AddUsage(store.Usage{At: now.UnixMilli(), Terminal: "local", Session: "d", Machine: botID, Agent: "claude", Model: "haiku", Input: 3}); err != nil {
+		t.Fatal(err)
+	}
+	l.want(200, "socket", "GET", "/v1/internal/usage?machine=bot", nil, &at)
+	if len(at.Rows) != 1 || at.Rows[0].Machine != botID || at.Rows[0].Input != 3 || at.Terminals[botID].Name != "bot" {
+		t.Fatalf("at bot's computer: %+v", at)
+	}
+	var here api.Usage
+	l.want(200, "socket", "GET", "/v1/internal/usage?machine=local", nil, &here)
+	if len(here.Rows) != 3 {
+		t.Fatalf("at this computer: %+v", here.Rows)
+	}
+	for _, r := range here.Rows {
+		if r.Machine != "" {
+			t.Fatalf("at this computer, another's: %+v", r)
+		}
+	}
+
+	// Counted to another: the host's and no one's rows become the app's; a person who manages only.
+	l.want(403, bot, "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{"local"}, To: "me"}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{"local"}, To: "nobody"}, nil)
+	l.want(400, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{botID}, To: "bot"}, nil)
+	var moved api.UsageMoved
+	l.want(200, "socket", "POST", "/v1/internal/usage/reassign", api.UsageMove{From: []string{"local", "", api.SourceIridium}, To: "bot"}, &moved)
+	if moved.Moved != 4 {
+		t.Fatalf("moved: %+v", moved)
+	}
+	var after api.Usage
+	l.want(200, "socket", "GET", "/v1/internal/usage", nil, &after)
+	for _, r := range after.Rows {
+		if r.Terminal != botID {
+			t.Fatalf("a row still another's: %+v", r)
+		}
+	}
 }
 
 // A row the agent gave no cost (or 0) is priced at its maker's list price; one it priced keeps it.
@@ -192,14 +227,13 @@ func TestUsageVia(t *testing.T) {
 	if len(own.Rows) != 2 {
 		t.Fatalf("the app's own, what came by it too: %+v", own.Rows)
 	}
-	// Whose a turn is, and what it came by: a computer's ir as its owner; an app's login.
+	// Whose a turn is, and what it came by: an app's login.
 	l.s.turns.mu.Lock()
 	l.s.turns.init()
-	l.s.turns.turn["s1"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo", Via: "pc"}}
 	l.s.turns.turn["s2"] = &turnOf{base: &gate.Identity{App: botID, Login: "u1"}}
 	l.s.turns.turn["s3"] = &turnOf{base: &gate.Identity{App: gate.WebApp, Login: "kumo"}}
 	l.s.turns.mu.Unlock()
-	for id, want := range map[string][2]string{"s1": {"kumo", "pc"}, "s2": {botID + "/u1", botID}, "s3": {"kumo", ""}} {
+	for id, want := range map[string][2]string{"s2": {botID + "/u1", botID}, "s3": {"kumo", ""}} {
 		if w, v := l.s.Owner(id); w != want[0] || v != want[1] {
 			t.Errorf("Owner(%s) = %q, %q; want %v", id, w, v, want)
 		}

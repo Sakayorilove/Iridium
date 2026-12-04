@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,11 +43,10 @@ type Options struct {
 	// Roots are the directories files may be read and written under; none: all but the denied.
 	Roots []string
 	// Deny are paths never served, besides its own TOKEN's, ~/.ssh and the agents' logins (denied).
-	Deny   []string
-	Agents []wire.AgentInfo
-	// Shell: command lines run here, a person's on its page and its agents' (ir sh); else it
-	// starts nothing but the agents (an argv beginning with one of theirs) (docs/exec.md). Roots
-	// and Shell are where it begins: a grant the person here allows widens them while it runs.
+	Deny []string
+	// Shell: command lines run here, a person's on its page and agents' (ir sh); else it starts
+	// nothing (docs/exec.md). Roots and Shell are where it begins: a grant the person here allows
+	// widens them while it runs.
 	Shell bool
 	// Ask asks the person at its terminal question, a grant from the Iridium's page: true, they
 	// allowed it. nil: no one to ask, and grants of more are declined.
@@ -57,9 +55,9 @@ type Options struct {
 	// AskEach, when set, is asked in Ask's place, the request taken apart: each thing asked for
 	// (Item) allowed or not on its own (the desktop app's panel). Its answer is one bool an item.
 	AskEach func(ctx context.Context, by string, items []Item) []bool
-	// Widened is told what it allows after a request widened it (a grant, an agent started that
-	// was off), so that its owner's settings keep it.
-	Widened func(shell bool, roots, off []string)
+	// Widened is told what it allows after a request widened it (a grant), so that its owner's
+	// settings keep it.
+	Widened func(shell bool, roots []string)
 	// Denied tells the person at its terminal of something it turned down (Denial), each once a
 	// minute at most.
 	Denied func(Denial)
@@ -70,6 +68,8 @@ type Options struct {
 	// fs.write.part, as one from before it (tests).
 	NoRun       bool
 	NoWritePart bool
+	// NoTerm: it says no term in its caps, as one from before terminals (tests).
+	NoTerm bool
 	// HoldLongLines: a line of its output longer than the push's window is held back till the
 	// process ends, as an executor before v0.2.90 did (tests: the Iridium takes the rest itself,
 	// relay.go unhold).
@@ -79,9 +79,6 @@ type Options struct {
 	// IR: an ir program (this binary) for the agents started with their session's own TOKEN: linked
 	// as <State>/bin/ir, first on their PATH (docs/exec.md "远端的 ir"). "": none.
 	IR string
-	// Iridium: the socket of this computer's own Iridium, if one runs here: its roles are given
-	// (iridium.roles, roles.go), said in the hello while it answers. "": none.
-	Iridium string
 	// HTTPClient dials the Iridium; nil: http.DefaultClient.
 	HTTPClient *http.Client
 	// Connected is told each time the hello is answered: the terminal name the Iridium knows it by.
@@ -102,14 +99,13 @@ type Executor struct {
 
 	mu    sync.Mutex
 	conn  *wire.Conn
+	up    *wire.Conn // conn, once its hello is answered
 	holds map[string]*holder
-	runs  map[string]*running // run's, by their ID
+	runs  map[string]*running  // run's, by their ID
+	terms map[string]*terminal // terminals, by their ID
 	// shell and roots are what it has now: Options' widened by grants.
 	shell bool
 	roots []string
-	// off: the agents its owner turned off (by name, wire.AgentInfo.Agent): not offered in the
-	// hello, not started (Set).
-	off   map[string]bool
 	told  map[Denial]time.Time // Denied, by when it was last told
 	asked sync.Mutex           // one question at its terminal at a time
 }
@@ -130,7 +126,7 @@ func New(o Options) (*Executor, error) {
 	if o.MachineID == "" {
 		o.MachineID = machineid.Hash()
 	}
-	e := &Executor{o: o, holds: map[string]*holder{}, runs: map[string]*running{}, shell: o.Shell, roots: slices.Clone(o.Roots), told: map[Denial]time.Time{}}
+	e := &Executor{o: o, holds: map[string]*holder{}, runs: map[string]*running{}, terms: map[string]*terminal{}, shell: o.Shell, roots: slices.Clone(o.Roots), told: map[Denial]time.Time{}}
 	if err := e.load(); err != nil {
 		return nil, err
 	}
@@ -225,56 +221,46 @@ func (e *Executor) session(ctx context.Context) error {
 		if e.conn == c {
 			e.conn = nil
 		}
+		if e.up == c {
+			e.up = nil
+		}
 		for _, h := range e.holds {
 			h.untail(c)
 		}
 		e.mu.Unlock()
 		e.dropRuns(c)
+		e.dropTerms(c)
 	}()
 	var named wire.HelloReply
 	h := e.hello()
-	if err := c.Call(ctx, "hello", h, &named); err != nil {
+	// Not for ever: one dialed whose hello is never answered is dialed again.
+	hctx, cancel := context.WithTimeout(ctx, helloWait)
+	err = c.Call(hctx, "hello", h, &named)
+	cancel()
+	if err != nil {
 		c.Close()
 		<-done
 		return fmt.Errorf("hello: %w", err)
 	}
+	e.mu.Lock()
+	e.up = c
+	e.mu.Unlock()
 	if e.o.Connected != nil {
 		e.o.Connected(named.Name)
 	}
 	if e.o.Replied != nil {
 		e.o.Replied(named)
 	}
-	if e.o.Iridium != "" && !slices.Contains(h.Caps, wire.CapRoles) {
-		go e.lateIridium(ctx, c)
-	}
 	return <-done
 }
+
+// helloWait is how long a hello's answer is waited for (the Iridium ends one that has said none
+// in 30 s; a var for tests).
+var helloWait = 40 * time.Second
 
 // rolesLook is how often a connection whose hello said no roles looks whether this computer's
 // own Iridium answers now (a var for tests).
 var rolesLook = 5 * time.Second
-
-// lateIridium: this computer's own Iridium was not up as the hello was said (started with it, in
-// the same process: kumo, 2026-12-03, Otae-1's roles never shown): once it answers, the
-// connection is made again, its hello saying its roles.
-func (e *Executor) lateIridium(ctx context.Context, c *wire.Conn) {
-	t := time.NewTicker(rolesLook)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.Done():
-			return
-		case <-t.C:
-		}
-		if e.iridiumUp() {
-			e.o.Logf("executor: this computer's Iridium answers now: connecting again to say its roles")
-			c.Close()
-			return
-		}
-	}
-}
 
 // Close ends every process it runs, as its own exit would (their pipes go with it).
 func (e *Executor) Close() {
@@ -296,6 +282,7 @@ func (e *Executor) Close() {
 	for _, cmd := range cmds {
 		killTree(cmd, true)
 	}
+	e.endTerms()
 	// Each killed hold's exit is written as its process is reaped: wait for that, so that
 	// nothing is written into the state folder after Close.
 	end := time.After(5 * time.Second)
@@ -333,20 +320,14 @@ func (e *Executor) hello() wire.Hello {
 	if e.o.NoRun {
 		caps = []string{wire.CapGrant}
 	}
+	if runtime.GOOS != "windows" && !e.o.NoTerm {
+		caps = append(caps, wire.CapTerm)
+	}
 	if !e.o.NoWritePart {
 		caps = append(caps, wire.CapWritePart)
 	}
-	if e.iridiumAnswers() {
-		caps = append(caps, wire.CapRoles)
-	}
 	e.mu.Lock()
 	shell, roots := e.shell, slices.Clone(e.roots)
-	var agents []wire.AgentInfo
-	for _, a := range e.o.Agents {
-		if !e.off[a.Agent] {
-			agents = append(agents, a)
-		}
-	}
 	var holds []wire.HoldState
 	for _, h := range e.holds {
 		holds = append(holds, h.state())
@@ -355,7 +336,7 @@ func (e *Executor) hello() wire.Hello {
 	return wire.Hello{
 		Protocol: wire.Protocol, Program: e.o.Program, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		Home: home, Sep: string(filepath.Separator), Scratch: filepath.Join(e.o.State, "scratch"),
-		Env: helloEnv(e.o.Env), Agents: agents, Holds: holds, IRClient: e.o.IR != "",
+		Env: helloEnv(e.o.Env), Holds: holds, IRClient: e.o.IR != "",
 		// The older two said too, for an older Iridium.
 		Shell: &shell, NoShell: !shell, AgentShell: shell, Roots: roots,
 		MachineID: e.o.MachineID, Caps: caps,
@@ -417,43 +398,21 @@ func (e *Executor) withIR(env []string, dir string) []string {
 // shQuote is s as one word for sh.
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// agentArgv: argv begins with one of the agents' own that is on.
-func (e *Executor) agentArgv(argv []string) bool {
-	a := e.agentOf(argv)
-	return a != "" && !e.isOff(a)
-}
-
-// agentOf is the agent whose own argv begins argv; "": none.
-func (e *Executor) agentOf(argv []string) string {
-	for _, a := range e.o.Agents {
-		if len(a.Argv) > 0 && len(argv) >= len(a.Argv) && slices.Equal(argv[:len(a.Argv)], a.Argv) {
-			return a.Agent
-		}
-	}
-	return ""
-}
-
-func (e *Executor) isOff(agent string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.off[agent]
-}
-
 // Set is what its owner allows now, at this computer (the desktop app's switches, kumo,
-// 2026-11-20): command lines, the folders served (none: all), the agents turned off. At once for
-// what starts from now on; what runs keeps running. The connection is made again, so that its
-// Iridium hears the hello with them.
-func (e *Executor) Set(shell bool, roots []string, off []string) {
-	m := map[string]bool{}
-	for _, a := range off {
-		m[a] = true
-	}
+// 2026-11-20): command lines, the folders served (none: all). At once for what starts from now
+// on; what runs keeps running, but terminals, which end with command lines turned off. The
+// connection is made again, so that its Iridium hears the hello
+// with them.
+func (e *Executor) Set(shell bool, roots []string) {
 	e.mu.Lock()
-	same := e.shell == shell && slices.Equal(e.roots, roots) && maps.Equal(e.off, m)
-	e.shell, e.roots, e.off = shell, slices.Clone(roots), m
+	same := e.shell == shell && slices.Equal(e.roots, roots)
+	e.shell, e.roots = shell, slices.Clone(roots)
 	e.mu.Unlock()
 	if !same {
-		e.o.Logf("executor: set: shell %v, roots %s, agents off %s", shell, strings.Join(roots, ", "), strings.Join(off, ", "))
+		e.o.Logf("executor: set: shell %v, roots %s", shell, strings.Join(roots, ", "))
+		if !shell {
+			e.endTerms() // a terminal is a command line that goes on
+		}
 		e.Drop()
 	}
 }
@@ -479,6 +438,9 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 	// ".browser" calls enforce the web file browser's dot-name rules on top of scope; an older
 	// executor rejects the unknown method so those rules are never silently skipped.
 	read := fileRead{scope: p.Scope, browser: strings.HasSuffix(method, ".browser")}
+	if strings.HasPrefix(method, "term.") {
+		return e.termCall(method, params)
+	}
 	switch method {
 	case "run":
 		var rp wire.RunParams
@@ -495,12 +457,6 @@ func (e *Executor) handle(ctx context.Context, method string, params json.RawMes
 			return nil, bad("%v", err)
 		}
 		return e.stopRun(rp.Run)
-	case "iridium.roles":
-		var rp wire.RolesParams
-		if err := json.Unmarshal(params, &rp); err != nil {
-			return nil, bad("%v", err)
-		}
-		return e.iridiumRoles(ctx, rp.ID)
 	case "grant":
 		var gp wire.GrantParams
 		if err := json.Unmarshal(params, &gp); err != nil {
@@ -633,19 +589,9 @@ func (e *Executor) start(id string, spec spec) (any, error) {
 	if id == "" || strings.ContainsAny(id, `/\.`) || len(spec.Argv) == 0 {
 		return nil, bad("bad hold.start")
 	}
-	if a := e.agentOf(spec.Argv); a != "" && e.isOff(a) {
-		// Turned off here: the Iridium may only ask; the person here says.
-		if yes := e.askEach(context.Background(), "", []Item{{Kind: ItemAgent, Value: a}}); !yes[0] {
-			return nil, &wire.Error{Code: wire.CodeDenied, Message: a + " does not start here: its owner turned it off"}
-		}
-		e.mu.Lock()
-		delete(e.off, a)
-		e.mu.Unlock()
-		e.widened()
-	}
-	if !e.shellOn() && !e.agentArgv(spec.Argv) {
+	if !e.shellOn() {
 		e.deny(Denial{What: DeniedShell})
-		return nil, &wire.Error{Code: wire.CodeDenied, Message: "command lines do not run here (only its agents start): its owner turned them off"}
+		return nil, &wire.Error{Code: wire.CodeDenied, Message: "command lines do not run here: its owner turned them off"}
 	}
 	e.mu.Lock()
 	if h := e.holds[id]; h != nil {
@@ -951,13 +897,7 @@ func (e *Executor) readable(path string, read fileRead) (string, error) {
 
 // checkReadable makes the same check without notifying the terminal.
 func (e *Executor) checkReadable(path string, read fileRead) (string, error) {
-	var more []string
-	for _, a := range e.o.Agents {
-		if a.Scope != "" {
-			more = append(more, a.Scope)
-		}
-	}
-	real, err := e.checkAllowed(path, more)
+	real, err := e.checkAllowed(path, nil)
 	if err != nil {
 		return "", err
 	}
@@ -1354,9 +1294,14 @@ func exitOf(ps *os.ProcessState, err error) wire.Exit {
 // Link is the connection to the Iridium as it is now: up or not, its last round trip (0 before
 // the first ping), for the desktop app's list (kumo, 2026-11-22: connection and its steadiness
 // are what matter of a join).
+// Up once the Iridium has answered its hello (it takes the computer for connected then), not
+// from the dial: one dialed and never answered was shown connected (kumo, 2026-12-04).
 func (e *Executor) Link() (up bool, rtt time.Duration) {
 	e.mu.Lock()
 	c := e.conn
+	if c != e.up {
+		c = nil
+	}
 	e.mu.Unlock()
 	if c == nil {
 		return false, 0

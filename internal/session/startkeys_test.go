@@ -25,12 +25,12 @@ type starter struct {
 
 func (k *starter) Agent() api.Agent  { return api.AgentAgy }
 func (k *starter) Bind(harness.Host) {}
-func (k *starter) StartKeys(string) []api.Attached {
+func (k *starter) StartKeys() []api.Attached {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return slices.Clone(k.keys)
 }
-func (k *starter) DefaultPreset(string) string {
+func (k *starter) DefaultPreset() string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.def
@@ -96,7 +96,7 @@ func TestStartKeys(t *testing.T) {
 		{Place: "mode", Content: map[string]string{"": `<button id="k2.on">K</button>`}},
 	}, def: "p1"}
 	r := newRig(t, func(_ *config.Config, o *Options) { o.Channels = harness.Set{api.AgentAgy: k} })
-	if got := r.m.StartKeys(api.AgentAgy, ""); len(got) != 2 {
+	if got := r.m.StartKeys(api.AgentAgy); len(got) != 2 {
 		t.Errorf("start keys: %+v", got)
 	}
 	if _, err := r.m.Create(bg, api.NewSession{Agent: api.AgentAgy, Cwd: r.cwd, Attach: "nope"}, "网页"); !errors.Is(err, ErrBadRequest) {
@@ -245,7 +245,7 @@ func TestStartKeys(t *testing.T) {
 func TestStartUltracode(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	keys := r.m.StartKeys(api.AgentClaude, "")
+	keys := r.m.StartKeys(api.AgentClaude)
 	if len(keys) != 1 || keys[0].From != FromIR || !strings.Contains(keys[0].Content["en"], `id="claude.ultracode"`) || strings.Contains(keys[0].Content["en"], "pressed") {
 		t.Errorf("claude's keys: %+v", keys)
 	}

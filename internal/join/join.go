@@ -1,8 +1,8 @@
-// Package join is `ir join <address>`: this machine as an executor of another Iridium
-// (docs/exec.md). The first time it pairs (a code to match on that Iridium's page), then it keeps
-// the TOKEN and runs the executor (internal/remote/executor), connecting again whenever the
-// connection ends. It runs in the foreground only: the window closed, it ends, and the agents it
-// started with it. On Windows it is all of Iridium there is.
+// Package join is this machine as a computer of another Iridium (docs/exec.md): it comes in by
+// a join code (the line a person's own page gives, or the desktop app logged in there), or, when
+// an agent here asked for it, by a pairing a person there allows; then it keeps the TOKEN and
+// runs the executor (internal/remote/executor), connecting again whenever the connection ends.
+// The runtime runs it (internal/desktop); ir pair pairs an app that is no computer.
 package join
 
 import (
@@ -11,22 +11,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -36,32 +31,30 @@ import (
 	"github.com/kumoSleeping/iridium/internal/version"
 )
 
-// Usage is ir join's help.
-const Usage = `usage: ir join <address> [--name name] [--roots dir,…] [--no-shell]
-  Run agents for another Iridium while this runs: pair once (a code to match on its page), then
-  stay connected till it is stopped (Ctrl-C, the window closed), the agents it started with it.
-  --name     this machine's name there (default: the host name, 12 characters at most)
-  --roots     the only directories it may read and write files under (default: all of them)
-  --no-shell  no command lines from that Iridium run here (a person's on its page, its agents'
-              ir sh): only the agents start here
-`
-
 // Options are one join.
 type Options struct {
 	URL   string // the Iridium: https://host[:port]
 	Name  string
 	Roots []string
-	// Shell: command lines run here, a person's on that Iridium's page and its agents' (ir sh);
-	// else only the agents start here (docs/exec.md). The command line's default (kumo,
+	// Shell: command lines run here, a person's on that Iridium's page and agents' (ir sh); else
+	// none (docs/exec.md). The command line's default (kumo,
 	// 2026-11-18): off with --no-shell.
 	Shell bool
+	// Code: a join code of that Iridium (its page's line, or the desktop app's login there): it
+	// pairs with it and is the code's maker's computer, nobody asked. Used once: CodeDone is told
+	// when the Iridium answered it, taken or not. Card: with no code it pairs by a card a person
+	// there allows (an agent here asked for the join). Neither, and no TOKEN: ErrNoCode.
+	// CardDone is told when the card was allowed (Card is off from then).
+	Code     string
+	CodeDone func()
+	Card     bool
+	CardDone func()
 	// Base is where joins keep their state (BaseDir): tokens/<key>, the TOKENs; <key>/, the
 	// executor's own directory.
-	Base   string
-	Agents []wire.AgentInfo
-	HTTP   *http.Client // nil: a client with timeouts
-	Out    io.Writer    // what a person reads
-	Logf   func(string, ...any)
+	Base string
+	HTTP *http.Client // nil: a client with timeouts
+	Out  io.Writer    // what a person reads
+	Logf func(string, ...any)
 	// Bot: pair as an app that is not a computer (ir pair): its name, Type and Program only.
 	Bot     bool
 	Type    string
@@ -75,13 +68,10 @@ type Options struct {
 	// AskEach, Widened: the executor's (executor.Options): a request asked item by item, and
 	// what it allows after one widened it.
 	AskEach func(ctx context.Context, by string, items []executor.Item) []bool
-	Widened func(shell bool, roots, off []string)
+	Widened func(shell bool, roots []string)
 	// Live is told each executor as it is made (one each time it pairs again): the desktop app
 	// sets what its owner allows on it, at once (executor.Set).
 	Live func(*executor.Executor)
-	// Iridium: the socket of this computer's own Iridium, if one runs here, whose roles the
-	// Iridium joined may start here (executor.Options.Iridium); "": none.
-	Iridium string
 	// Proxy: it follows its Iridium's release through that Iridium (<origin>/install/…), not from
 	// GitHub: a computer that cannot reach GitHub (ir join --proxy).
 	Proxy bool
@@ -90,113 +80,22 @@ type Options struct {
 // Program is a program that joins: iridium (its executor, its desktop app, ir join), or
 // ir-computer (cmd/ir-computer, kept for the lines given out before).
 type Program struct {
-	Name  string // as a person types it: ir join, ir-computer
-	Self  string // what it says it is in its pairing and hello, before the version: iridium
-	Usage string
+	Name string // what it says of itself in an error: ir
+	Self string // what it says it is in its pairing and hello, before the version: iridium
 	// Update: connected to an Iridium of another release, it fetches that one's of itself and asks
 	// to restart (update.go): an executor alone; not where an Iridium runs in the same program,
 	// which updates with its own release.
 	Update bool
 }
 
-// IRJoin is ir join.
-var IRJoin = Program{Name: "ir join", Self: "iridium", Usage: Usage}
+// IRJoin is the runtime's own join (no window).
+var IRJoin = Program{Name: "ir", Self: "iridium"}
 
 func (o *Options) prog() Program {
 	if o.Prog.Name == "" {
 		return IRJoin
 	}
 	return o.Prog
-}
-
-// again is the command line a person runs to pair again.
-func (o *Options) again() string { return o.prog().Name + " " + o.URL }
-
-// Main runs ir join with args (after "join").
-func Main(args []string, stdout, stderr io.Writer) int { return IRJoin.Main(args, stdout, stderr) }
-
-// Main runs p with args.
-func (p Program) Main(args []string, stdout, stderr io.Writer) int {
-	if slices.Contains(args, "--resident") {
-		return p.leftover(args, stdout, stderr)
-	}
-	fs := flag.NewFlagSet(p.Name, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	name := fs.String("name", "", "")
-	roots := fs.String("roots", "", "")
-	_ = fs.Bool("shell", false, "") // the default since 2026-11-18; still taken
-	noShell := fs.Bool("no-shell", false, "")
-	base := fs.String("state", "", "") // where joins keep their state (tests)
-	// As given, for the restart after an update: the loop below takes the address out of args, and
-	// the new one, started without it, only printed its usage.
-	given := append([]string(nil), args...)
-	var pos []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprint(stdout, p.Usage)
-				return 0
-			}
-			fmt.Fprintf(stderr, "%s: %v\n\n%s", p.Name, err, p.Usage)
-			return 2
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
-	}
-	if len(pos) != 1 {
-		fmt.Fprint(stderr, p.Usage)
-		return 2
-	}
-	u, err := Address(pos[0])
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", p.Name, err)
-		return 2
-	}
-	o := Options{URL: u, Name: *name, Shell: !*noShell, Base: *base, Out: stdout, Prog: p}
-	// This computer's own Iridium, if one runs here: its roles are offered to the one joined.
-	o.Iridium = cmp.Or(os.Getenv("IRIDIUM_SOCKET"), hostConfig().SocketPath())
-	if o.Base == "" {
-		o.Base, err = BaseDir()
-	} else {
-		o.Base, err = filepath.Abs(o.Base)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", p.Name, err)
-		return 1
-	}
-	if *roots != "" {
-		for _, r := range strings.Split(*roots, ",") {
-			if r = homePath(strings.Trim(strings.TrimSpace(r), `"'`)); r != "" {
-				abs, err := filepath.Abs(r)
-				if err != nil {
-					fmt.Fprintf(stderr, "%s: %v\n", p.Name, err)
-					return 2
-				}
-				o.Roots = append(o.Roots, abs)
-			}
-		}
-	}
-	logger := log.New(stderr, "", log.LstdFlags)
-	o.Logf = logger.Printf
-	// Interrupted, or the window closed (a hang-up; on Windows its close comes as SIGTERM).
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
-	if err := o.removeOld(sysRun); err != nil {
-		o.logf("%s: %v", p.Name, err)
-	}
-	err = o.Run(ctx)
-	if errors.Is(err, ErrRestart) {
-		stop()
-		o.say("重启")
-		return reexec(selfExe(), given)
-	}
-	if err != nil && ctx.Err() == nil {
-		fmt.Fprintf(stderr, "%s: %v\n", p.Name, err)
-		return 1
-	}
-	return 0
 }
 
 // Address is the Iridium's base URL from what a person typed: a URL, or a host (https, http for
@@ -300,9 +199,6 @@ func (o *Options) program() string { return o.prog().Self + " " + version.Versio
 // Run pairs if there is no TOKEN, then runs the executor till ctx ends. A TOKEN the Iridium turns
 // down is forgotten and it pairs again.
 func (o *Options) Run(ctx context.Context) error {
-	if o.Agents == nil {
-		o.Agents = FindAgents(o.Logf)
-	}
 	if err := os.MkdirAll(o.stateDir(), 0o700); err != nil {
 		return err
 	}
@@ -319,10 +215,10 @@ func (o *Options) Run(ctx context.Context) error {
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("another %s runs here: %v", o.again(), err)
+		return fmt.Errorf("another %s is joined to %s here: %v", o.prog().Name, o.URL, err)
 	}
 	defer unlock()
-	told := false
+	told, up := false, false
 	for {
 		tok, err := o.token(ctx)
 		if err != nil {
@@ -333,12 +229,22 @@ func (o *Options) Run(ctx context.Context) error {
 		var ex *executor.Executor
 		ex, err = executor.New(executor.Options{
 			URL: wsURL(o.URL), Token: tok, State: o.stateDir(), Roots: o.Roots, Deny: []string{o.tokenDir()},
-			Agents: o.Agents, Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(), Iridium: o.Iridium,
+			Shell: o.Shell, Program: o.program(), HTTPClient: o.HTTP, Logf: o.logf, IR: selfExe(),
 			Connected: func(name string) {
+				up = true
 				o.say("已连接 %s（%s）：关闭此窗口即断开", o.URL, name)
 				if !told {
 					told = true
 					o.say("%s", o.grants(ex))
+				}
+			},
+			// Said once as it drops (it dials again by itself, and says 已连接 when it is back):
+			// nothing was said, and the app's menu went on saying 已连接 of one long gone (kumo,
+			// 2026-12-04: connected here, offline at the server).
+			Disconnected: func(err error) {
+				if up {
+					up = false
+					o.say("已断开 %s：%v", o.URL, err)
 				}
 			},
 			Denied: o.denied, Ask: o.ask(), AskEach: o.AskEach, Widened: o.Widened,
@@ -364,8 +270,29 @@ func (o *Options) Run(ctx context.Context) error {
 		if err := os.Remove(o.tokenFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		if o.Code == "" && !o.Card {
+			// Taken away there: it is not this computer's to come back by itself.
+			o.say("已移除：%s 不再接受这台电脑", o.URL)
+			return ErrRemoved
+		}
 		o.say("%s 不再接受这台电脑，重新配对", o.URL)
 	}
+}
+
+// ErrRemoved: the Iridium no longer takes this computer's TOKEN (removed on its page) and there
+// is nothing to come back by. ErrNoCode: no TOKEN, and neither a join code nor a card to pair
+// by. ErrBadCode: the join code was used, expired or never one.
+var (
+	ErrRemoved = errors.New("已移除")
+	ErrNoCode  = errors.New("未接入")
+	ErrBadCode = errors.New("接入码已失效")
+)
+
+// HasToken reports whether a TOKEN for the Iridium at address is kept under base (BaseDir).
+func HasToken(base, address string) bool {
+	o := Options{URL: address, Base: base}
+	b, err := os.ReadFile(o.tokenFile())
+	return err == nil && len(bytes.TrimSpace(b)) > 0
 }
 
 func wsURL(base string) string {
@@ -395,6 +322,14 @@ func (o *Options) token(ctx context.Context) (string, error) {
 		return "", err
 	}
 	o.say("已配对 %s", o.URL)
+	if o.Card {
+		// Allowed by the card, once: its TOKEN refused later is this computer taken away there
+		// (ErrRemoved), not something to ask for again.
+		o.Card = false
+		if o.CardDone != nil {
+			o.CardDone()
+		}
+	}
 	return tok, nil
 }
 
@@ -412,29 +347,42 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 	if name == "" {
 		name = MachineName()
 	}
+	if !o.Bot && o.Code == "" && !o.Card {
+		return "", ErrNoCode
+	}
 	who := api.PairRequest{Name: name, Type: api.TypeComputer, OS: runtime.GOOS, Arch: runtime.GOARCH, Program: o.program(), Shell: &o.Shell, NoShell: !o.Shell, AgentShell: o.Shell}
 	const path = "/v1/internal/pair"
 	if o.Bot {
 		who = api.PairRequest{Name: name, Type: o.Type, Program: o.Program}
 		if o.Login != "" {
-			who.Login = &api.PairLogin{ID: o.Login}
+			// What it asks is the login's name; its ID is Iridium's, given back as it is allowed
+			// (an older Iridium takes this as the ID).
+			who.Login = &api.PairLogin{ID: o.Login, Name: o.Login}
 		}
 	} else {
-		if o.Agents == nil {
-			o.Agents = FindAgents(o.Logf)
-		}
-		// Its home and computer, as its hello will say them: with agents, its home is its scope
-		// there unless the person gives another; on that Iridium's own computer, it carries none.
+		// Its home and computer, as its hello will say them.
 		who.Home, _ = os.UserHomeDir()
 		who.MachineID = machineid.Hash()
-		for _, a := range o.Agents {
-			who.Agents = append(who.Agents, api.ExecAgent{Agent: a.Agent, Version: a.Version})
-		}
 	}
 	full := false
 	for {
 		var p api.Pairing
+		byCode := !o.Bot && o.Code != ""
+		who.JoinCode = ""
+		if byCode {
+			who.JoinCode = o.Code
+		}
 		code, refusal, err := o.call(ctx, http.MethodPost, path, who, &p)
+		if byCode && err == nil && (code == http.StatusOK || refusal.Code == "bad_code") {
+			// Answered: the code is spent, or never was one.
+			o.Code = ""
+			if o.CodeDone != nil {
+				o.CodeDone()
+			}
+			if code != http.StatusOK {
+				return "", ErrBadCode
+			}
+		}
 		if err == nil && code == http.StatusForbidden && refusal.Code == "too_many_pending" {
 			if !full {
 				o.say("%s 待批的配对太多：等待中", o.where())
@@ -447,11 +395,11 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 		}
 		full = false
 		if err == nil && code == http.StatusUnprocessableEntity && refusal.Code == "bad_name" {
-			return "", fmt.Errorf("名字 %q 不能用（%s）：用 --name 换一个", name, refusal.NameError)
+			return "", fmt.Errorf("名字 %q 不能用（%s）", name, refusal.NameError)
 		}
 		if err == nil && code != http.StatusOK {
 			err = fmt.Errorf("HTTP %d %s", code, refusal.Message)
-		} else if err == nil && p.Code == "" {
+		} else if err == nil && (p.Request == "" || p.Code == "" && !byCode) {
 			err = errors.New("no code in the answer")
 		}
 		if err != nil {
@@ -464,10 +412,13 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 			}
 			continue
 		}
-		o.say("配对码 %s：在 %s 的网页上核对后允许", p.Code, o.where())
+		if !byCode {
+			o.say("配对码 %s：在 %s 的网页上核对后允许", p.Code, o.where())
+		}
 	poll:
-		for {
-			if !sleep(ctx, pairPoll) {
+		for first := true; ; first = false {
+			// By a code it is allowed already: asked after at once.
+			if !(byCode && first) && !sleep(ctx, pairPoll) {
 				return "", ctx.Err()
 			}
 			var st api.PairState
@@ -479,6 +430,9 @@ func (o *Options) pair(ctx context.Context) (string, error) {
 				o.say("配对码已过期，重新申请")
 				break poll
 			case st.Status == "allowed" && st.Token != "":
+				if st.Login != "" {
+					o.Login = st.Login
+				}
 				return st.Token, nil
 			case st.Status == "denied":
 				return "", errDenied

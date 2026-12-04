@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/dshhome"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
-	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
@@ -600,50 +598,6 @@ func (x *Index) Sync(machine string) bool {
 	return d != nil && d.Sync
 }
 
-// ScanMachine looks again now at what is known of dsh at machine id (asked for: a "sync now"):
-// its registry, and its sessions that are listed. It finds no session: those are told of.
-func (x *Index) ScanMachine(ctx context.Context, id string) error {
-	if x.hub == nil {
-		return nil
-	}
-	mc := x.hub.Machine(id)
-	if _, _, ok := dshHome(mc); !ok {
-		return nil
-	}
-	defer x.lockMachine(id)()
-	d := x.at(id)
-	if d == nil {
-		return nil
-	}
-	x.scanRegistry(ctx, id, mc, d, false)
-	var vis store.Visibility
-	if x.o.Store != nil {
-		var err error
-		if vis, err = x.o.Store.Visibility(); err != nil {
-			return err
-		}
-	}
-	sizes := map[string]int64{}
-	run := limiter(remoteCalls)
-	for sid, s := range d.Sessions {
-		if vis != nil && !vis.Shown(string(api.AgentDsh), sid) {
-			continue
-		}
-		sizes[sid] = s.Size
-		run(func() { x.lookRemote(ctx, mc, d, sid, s) })
-	}
-	run(nil)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	x.putRemote(id, d)
-	x.saveRemote(id, d)
-	for sid, was := range sizes {
-		x.follow(ctx, mc, id, d, sid, d.Sessions[sid], was)
-	}
-	return nil
-}
-
 // lookRemote looks at one session there: its transcript's name, size and time, and once its
 // header (a subagent's parent; its folder, if none was told). Its directory is the one dsh keeps
 // its folder's sessions in; a session whose folder is not known is looked for under each.
@@ -953,68 +907,4 @@ func (x *Index) Fetch(ctx context.Context, id string) error {
 		x.Changed(id)
 	}
 	return nil
-}
-
-// DshWorkspaces is what a new session at machine (a terminal ID or name) may open in: dsh's
-// workspaces there, DSH Desktop's order (their folders gone left out); else, when its registry
-// is not known, the folders of its sessions, the latest first. Paths are the machine's own.
-func (x *Index) DshWorkspaces(ctx context.Context, machine string) ([]api.DshWorkspace, error) {
-	if x.hub == nil {
-		return nil, fmt.Errorf("no machine %q", machine)
-	}
-	mc := x.hub.Find(machine)
-	if mc == nil {
-		return nil, fmt.Errorf("no machine %q", machine)
-	}
-	if _, _, ok := dshHome(mc); !ok {
-		if _, online := mc.Hello(); !online {
-			return nil, fmt.Errorf("%w: %s", wire.ErrOffline, machine)
-		}
-		return []api.DshWorkspace{}, nil // no dsh there
-	}
-	defer x.lockMachine(mc.ID())()
-	d := x.at(mc.ID())
-	if d == nil {
-		return []api.DshWorkspace{}, nil
-	}
-	x.scanRegistry(ctx, mc.ID(), mc, d, true) // as it is now, its folders looked at
-	x.saveRemote(mc.ID(), d)
-	// Listed: a session of its there, not a subagent, not archived here.
-	vis, err := x.o.Store.Visibility()
-	if err != nil {
-		return nil, err
-	}
-	listed := func(id string) bool {
-		s := d.Sessions[id]
-		return s != nil && !s.Sub && vis.Shown(string(api.AgentDsh), id)
-	}
-	out := []api.DshWorkspace{}
-	if d.Registry != nil {
-		for _, w := range d.Registry.Workspaces {
-			if !d.Gone[w.ID] {
-				n := 0
-				for _, id := range w.Sessions {
-					if listed(id) {
-						n++
-					}
-				}
-				out = append(out, api.DshWorkspace{Title: cmp.Or(w.Title, remote.Base(d.Sep, w.Path)), Path: w.Path, UpdatedAt: w.UpdatedAt, Sessions: n})
-			}
-		}
-		return out, nil
-	}
-	latest, count := map[string]int64{}, map[string]int{}
-	for id, s := range d.Sessions {
-		if !s.Sub && s.Cwd != "" {
-			latest[s.Cwd] = max(latest[s.Cwd], s.Mtime, s.Last)
-			if listed(id) {
-				count[s.Cwd]++
-			}
-		}
-	}
-	for cwd, at := range latest {
-		out = append(out, api.DshWorkspace{Title: remote.Base(d.Sep, cwd), Path: cwd, UpdatedAt: at, Sessions: count[cwd]})
-	}
-	slices.SortFunc(out, func(a, b api.DshWorkspace) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
-	return out, nil
 }

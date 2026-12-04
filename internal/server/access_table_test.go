@@ -28,7 +28,7 @@ import (
 
 // Who may do what (docs/api.md "身份"), every route and Satori method by every kind of caller:
 // H the host's socket, T a login of ir_web not a guest, B a guest in channel A (not B), A an
-// agent in a turn B started, P an app in 访客模式 named in A, C a computer's own TOKEN. A row
+// agent in a turn B started, P an app (its login) named in A, C a computer's own TOKEN. A row
 // says who gets past (its letters); one not there is refused (401, 403) or does not find what
 // it asks for (404, or 422 of a session, user or guild it does not see). Where a route names a
 // channel ({id}, $CH), the callers a guest ask of A, then of B, which none of them gets; the
@@ -152,7 +152,7 @@ var accessTable = map[string]accessRow{
 	"PUT internal/sessions/{id}/effort":               {who: "HT", body: `{"effort":"x"}`},
 	"PUT internal/sessions/{id}/ultracode":            {who: "HT"},
 	"PUT internal/sessions/{id}/preset":               {who: "HT"},
-	"PUT internal/sessions/{id}/attach/{place}":       {who: ""}, // a non-guest app's: none of these
+	"PUT internal/sessions/{id}/attach/{place}":       {who: ""}, // an app's alone, and every app is a guest (sessionRoute): no one
 	"DELETE internal/sessions/{id}/attach/{place}":    {who: ""},
 	"POST internal/sessions/{id}/queue/{input}/steer": {who: "HT"},
 	"POST internal/sessions/{id}/continue":            {who: "HT"},
@@ -169,25 +169,36 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/uploads/{upload}":                {who: "HTBAP"},
 
 	// Files, command lines, computers.
-	"POST internal/links":                            {who: "HA", body: `{"path":"/nonexistent"}`},
-	"GET internal/files":                             {who: "H"},
-	"POST internal/files/copy":                       {who: "H", body: `{"from":"/nonexistent","to":"/nonexistent2"}`},
-	"GET internal/web/files":                         {who: "T"},
-	"GET internal/web/files/content":                 {who: "T"},
-	"GET internal/folders":                           {who: "HT"},
-	"POST internal/folders":                          {who: "HT", body: `{"path":"$WORK","name":"made"}`},
-	"POST internal/computers/{id}/shell":             {who: "H", body: `{"line":"true"}`},
-	"GET internal/shell/{run}":                       {who: "HT"},
-	"DELETE internal/shell/{run}":                    {who: "HT"},
-	"GET internal/computers/{id}/roles":              {who: "HT"},
-	"GET internal/computers/{id}/{agent}/workspaces": {who: "HT"},
-	"POST internal/computers/{id}/{agent}/sync":      {who: "HT"},
-	"PUT internal/computers/{id}/{agent}/config":     {who: "HT"},
-	"POST internal/computers/{id}/grant":             {who: "HT"},
-	"GET internal/external/sessions":                 {who: "HT", skip: true},
-	"POST internal/external/adopt":                   {who: "HT"},
-	"POST internal/cli":                              {who: ""},
-	"GET internal/exec":                              {who: "C"}, // an executor: an app's own TOKEN
+	"POST internal/links":                {who: "HA", body: `{"path":"/nonexistent"}`},
+	"GET internal/files":                 {who: "H"},
+	"POST internal/files/copy":           {who: "H", body: `{"from":"/nonexistent","to":"/nonexistent2"}`},
+	"GET internal/web/files":             {who: "T"},
+	"GET internal/web/files/content":     {who: "T"},
+	"GET internal/folders":               {who: "HT"},
+	"POST internal/folders":              {who: "HT", body: `{"path":"$WORK","name":"made"}`},
+	"POST internal/computers/{id}/shell": {who: "H", body: `{"line":"true"}`},
+	"GET internal/shell/{run}":           {who: "HT"},
+	// Terminals: of a computer's, who may run command lines there (terms_test.go); one not there
+	// is a 422 of its own, to those who may have terminals at all.
+	"GET internal/terms":                          {who: "HTBA"},
+	"POST internal/terms":                         {who: "HT", skip: true}, // it would open a shell
+	"POST internal/terms/run":                     {who: "HT", body: `{"computer":"host","line":"true"}`},
+	"GET internal/terms/{id}":                     {who: "HTBA"},
+	"GET internal/terms/{id}/screen":              {who: "HTBA"},
+	"POST internal/terms/{id}/input":              {who: "HTBA"},
+	"DELETE internal/terms/{id}":                  {who: "HTBA"},
+	"GET internal/terms/{id}/ws":                  {who: "HTBA"},
+	"DELETE internal/shell/{run}":                 {who: "HT"},
+	"PUT internal/computers/local/{agent}/config": {who: "HT"},
+	"POST internal/computers/{id}/grant":          {who: "HT"},
+	"POST internal/computers/code":                {who: "HTB"},
+	"GET internal/joined":                         {who: "HT"},
+	"POST internal/joined":                        {who: "HT", body: `{"address":"https://other.example.com"}`},
+	"DELETE internal/joined/{host}":               {who: "HT"},
+	"GET internal/external/sessions":              {who: "HT", skip: true},
+	"POST internal/external/adopt":                {who: "HT"},
+	"POST internal/cli":                           {who: ""},
+	"GET internal/exec":                           {who: "C"}, // an executor: an app's own TOKEN
 
 	// Credentials, GitHub.
 	"GET internal/secrets":                             {who: "HT"},
@@ -209,9 +220,7 @@ var accessTable = map[string]accessRow{
 	"PUT internal/me/device":                          {who: "HTBAP", body: `{"device":"phone"}`}, // an app: a 422 of its own
 	"PUT internal/apps/{id}/profile":                  {who: "HT", body: `{"name":""}`, id: "$KUMO"},
 	"PUT internal/apps/{id}/device":                   {who: "HT", body: `{"device":"phone"}`, id: "$KUMO"},
-	"PUT internal/apps/{id}/agents":                   {who: "HT", body: `{"off":[]}`},
 	"PUT internal/apps/{id}/owner":                    {who: "HT", body: `{"clear":true}`},
-	"PUT internal/apps/{id}/guest":                    {who: "HT", body: `{"guest":false}`},
 	"PUT internal/apps/ir_web/logins/{login}/guest":   {who: "HT", body: `{"guest":false}`},
 	"POST internal/apps":                              {who: "HTA", body: `{"name":""}`}, // an agent: a need
 	"POST internal/apps/{id}/token":                   {who: "HTA"},
@@ -222,6 +231,9 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/apps/{id}/logins/{login}/avatar": {who: "HT"},
 	"GET internal/apps":                               {who: "HTBAP"},
 	"GET internal/usage":                              {who: "HTBAP"},
+	"POST internal/quota/refresh":                     {who: "HT", body: `{"agent":"pi"}`},
+	"POST internal/usage/reassign":                    {who: "HT", body: `{"from":["gone"],"to":"$KUMO"}`},
+	"POST internal/rehearsal/own":                     {who: "HT"},
 	"GET internal/quota":                              {who: "HT"},
 	"POST internal/invites":                           {who: "HT"},
 	"GET internal/needs":                              {who: "HTBP"},
@@ -239,6 +251,10 @@ var accessTable = map[string]accessRow{
 	"POST internal/public/flow/retry":                 {who: "HT"},
 	"POST internal/public/tunnel":                     {who: "H"}, // the host's own ir; no tunnel here: 409
 	"POST internal/public/local":                      {who: "H"}, // this machine's cookie: the socket in person, never over the network
+	"GET internal/serverlinks":                        {who: "HT"},
+	"POST internal/serverlinks":                       {who: "HT"}, // a person in person: past the guard, a 400 for no url
+	"DELETE internal/serverlinks/{id}":                {who: "HT"}, // a 422 of its own: none there
+	"POST internal/serverlinks/{id}/pair":             {who: "HT"}, // a 422 of its own: none there
 	"GET internal/update":                             {who: "HTBAP"},
 	"POST internal/update/check":                      {who: "HT", skip: true},
 	"POST internal/update":                            {who: "HT", skip: true},
@@ -320,7 +336,6 @@ func newAccessWorldAs(t *testing.T, folders bool) *accessWorld {
 	w.otherAgent = l.create(200, "socket", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "alone"})
 	l.waitReply("socket", w.otherAgent, "ok: alone")
 	w.bot = l.newApp("bot")
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
 	now := time.Now()
 	l.s.st.AddLogin(w.bot.App.ID, "main", "main", 20, now)
 	l.s.st.ApproveLogin(w.bot.App.ID, "main", now)

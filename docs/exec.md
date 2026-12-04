@@ -4,6 +4,8 @@
 
 另一台机器（Windows、Mac、Linux）跑一个**执行端**：替这边启动 agent 进程、转发它的输入输出、读写文件。会话还是这边托管，网页、驱动、记录解析、卡片全部照旧。第一个实现是 dsh 插件 `dsh-remote-iridium`（2026-11-08 定）；第二个是 Iridium 二进制自己的 `ir join <地址>`（Linux、Mac）；第三个是单独的小程序 `ir-computer <地址>`（Windows、Mac、Linux，2026-11-13），2026-11-22 起由 `ir` 本身取代（`ir start --no-server --join <地址>`，见“安装”）。不做节点：别的机器都以执行端接入，见 `plan.md`“别的机器”（用户，2026-11-08）。
 
+**2026-12-04 起（kumo）**：agent 只由它所在那台机器上的 Iridium 驱动。接入的电脑只有文件和命令行：握手里报的 agent 不收，能力只留 `run`、`grant`、分块写，它发来的事件（`desktop.*`、`session.attach`）不处理（`internal/remote/hub.go`）。下面讲在那边跑 agent 的部分（镜像、进程、问模型、远端工作区、远端 DSH、挂元素、通道、远端的 ir）现在只用于本机的门（`ServeLocal`：这台电脑上的 DSH Desktop 用执行端协议接进来），别的电脑上不再发生。以前在别的电脑上跑过的会话照旧列着、能读，不能再启动；别的 Iridium 上的 agent 经 Link 用（`docs/link.md`）。
+
 执行端不懂会话、历史、审批，也不懂 agent 的协议：会话归这边托管，agent 的协议由这边现有的驱动讲。这边断开时，那边的回合照样跑完；断开期间不能发话、不能答审批。
 
 ## 镜像
@@ -24,9 +26,10 @@
 - 接入是单向的（用户，2026-11-08）：批准的一方能用申请方的 agent 和文件；反过来要对方也申请一次。
 - 一个 TOKEN 同时只有一条连接，新连上的顶掉旧的。
 - 断了执行端自己重连，退避 1 秒起、最多 30 秒。断开期间它启动的进程照跑，输出照写盘。
+- 连接状态（2026-12-04，kumo：电脑上显示已连接，服务端说不在线）：电脑端每次断开说一行“已断开 <地址>：<原因>”（之前只在连上时说“已连接”，断了不说，应用的菜单一直停在“已连接”），连回来再说“已连接”；应用菜单和小窗口里显示“已断开”。握手（`hello`）得到回答才算连上（之前拨通就算）；`hello` 40 秒没回答就断开重拨。
 - 心跳（用户，2026-11-08）：两边每 25 秒发一次事件 `{"event":"ping"}`（不用回），免得 Cloudflare 这类代理把闲着的连接切掉（约 100 秒）；对方发过 ping、之后 70 秒什么都没收到，就断开重连。从不发 ping 的旧版对方不因为安静被断。这边还用 WebSocket 的 ping 量往返时间，网页上机器名后的灯（顶上的切换和它的菜单里）：绿，慢（超过 300 ms）或刚断开为黄，断开超过 10 秒为红。断开 10 秒内连回来，网页不显示“已断开”；`ir sh` 遇到刚断开的机器先等最多 10 秒。
-- 多个 Iridium（用户，2026-11-08）：执行端的 TOKEN 和托管进程按 Iridium 分开放，目录名是它的主机和端口（`ir.kumo.ltd`、`127.0.0.1-7811`，`ir join`、dsh 插件、开发脚本都照这个）。换到另一个 Iridium 再换回来，原来的 TOKEN 还在，不用重新配对；那边的 Bot 被移除了（连接被拒，401/403）才删掉 TOKEN 重新申请。同一个 Iridium 只跑一份（加锁）：同一个 TOKEN 的新连接会顶掉旧的，两份会互相顶。Bot 被移除时，这边立刻断开它的连接（`Hub.Drop`），不等它下次连。
-- 终端里的 `ir`（聊天）在电脑上（2026-12-03）：本机 socket 没有 Iridium 回应时，找这台电脑配对过的 Iridium（`<join 目录>/tokens/<主机-端口>` 的 TOKEN，地址在 `<主机-端口>/url`，执行端每次启动写；旧的没有就从目录名推），经 HTTPS 带这个 TOKEN 连（REST 和 `/v1/events`），以电脑的主人说话。配对了几个：`ir --server <名字或地址>` 选一个，`--server local` 是本机的。join 目录：Linux `$XDG_STATE_HOME/iridium-join`（默认 `~/.local/state/iridium-join`），macOS `~/Library/Application Support/iridium-join`，Windows `%LOCALAPPDATA%\iridium\join`。
+- 多个 Iridium（用户，2026-11-08）：执行端的 TOKEN 和托管进程按 Iridium 分开放，目录名是它的主机和端口（`ir.kumo.ltd`、`127.0.0.1-7811`，`ir computer`、dsh 插件、开发脚本都照这个）。换到另一个 Iridium 再换回来，原来的 TOKEN 还在，不用重新配对；那边的 Bot 被移除了（连接被拒，401/403）才删掉 TOKEN 重新申请。同一个 Iridium 只跑一份（加锁）：同一个 TOKEN 的新连接会顶掉旧的，两份会互相顶。Bot 被移除时，这边立刻断开它的连接（`Hub.Drop`），不等它下次连。
+- 终端里的 `ir`（聊天）连别的 Iridium：不再用电脑的 TOKEN（kumo，2026-12-04 撤掉），走设备登录 `ir login <地址>`，见 `docs/web.md`“命令行”。电脑的 TOKEN 只连执行端。
 - 不睡（用户，2026-11-08）：macOS 上执行端手上有进程在跑时，每 30 秒起一次 `caffeinate -i -t 60`，挡住闲置睡眠（挡不住合盖）；都跑完了就照常睡。
 - 帧是 JSON 文本，一帧一个：
   - 请求 `{"id":7,"method":"hold.start","params":{…}}`，两边都能发。
@@ -53,10 +56,10 @@
 - `scratch`：执行端自己的一个目录，这边往里写启动用的文件（dsh 的 `--patch`）。
 - `agents`：装了哪些 agent、怎么启动（`argv` 是程序部分，驱动接着加参数）。dsh 直接给 `node` 和 `bin.js`，不经 `.cmd`；`scope` 是它的 `@deepseek-ai` 包目录（这边从里面读预设），`home` 是 `DSH_HOME`。dsh 低于 0.2.2 不给开。Codex 给 `codex` 本身（npm 装的给 `node` 和 `codex.js`），不给 `home`：这边看那边环境里的 `CODEX_HOME`。
 - `holds`：它手上全部进程（`{hold, outSize, inSeq, exit}`，`inSeq` 是写进去的最后一行的序号）。这边据此对账：哪些还在跑、输入从哪儿续；这边起过、它却没有的，算进程没了。
-- `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），`ir join --no-shell` 关。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。没有 `shell` 的旧执行端按旧的两个字段算：`shell = agentShell && !noShell`（旧的 `noShell` 只启动 agent，`agentShell` 让 agent 也能 `ir sh`）。新执行端两套都报，给旧 Iridium 看。dsh 插件仍报旧的两个。
+- `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），接入后在那台电脑的详情里关（应用里是“授权操作”下的开关）。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。没有 `shell` 的旧执行端按旧的两个字段算：`shell = agentShell && !noShell`（旧的 `noShell` 只启动 agent，`agentShell` 让 agent 也能 `ir sh`）。新执行端两套都报，给旧 Iridium 看。dsh 插件仍报旧的两个。
 - `roots`（2026-11-17）：可访问的文件夹（那边的完整路径），有 `grant` 能力的执行端才报；不报为不知道。
 - `machineId`（2026-11-10）：这台电脑标识的哈希（Linux `/etc/machine-id`，Mac `IOPlatformUUID`，Windows `MachineGuid`；`sha256("iridium machine " + 标识)` 的前 16 字节，hex）。和这边自己的一样，就是主机上的应用：去掉它报的 agent（主机的 agent 只归主机），连接照收。环境变量 `IRIDIUM_MACHINE_ID` 换掉标识（测试、和主实例在同一台电脑的 ir-test 用；`none` 表示没有）。只防误操作，不防伪造。
-- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`iridium.roles`（2026-12-03）：见“电脑自己的角色”。
+- `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`term`（2026-12-04）：见“终端”；Linux、macOS 的执行端报，Windows 不报。
 
 **接入就是让这边能在那台机器上以那个账户运行程序。** `hold.start` 的 `argv` 由这边定，执行端不加限制（`shell` 关着时除外）；`roots` 只管文件读写，管不住进程。所以同不同意由那台机器的主人决定：装插件、跑 `ir join` 就是同意；不想让这边执行命令，就带 `--no-shell`；只开放部分文件夹，带 `--roots`。默认两样都不限（kumo，2026-11-18：这边和那台电脑是同一个人的，默认的限制只是添堵），凭据文件照旧不给（见“文件”）。
 
@@ -99,14 +102,6 @@
 - 起的是什么：那边的 agent 程序本身，家目录里，那边的环境（这边的 `IRIDIUM_TOKEN` 去掉，不发 TOKEN，执行端也就不放 `ir`）；没有系统提示，不写任何启动文件到那边（scratch 不动；pi 用 `auto`，不放审批扩展）；不发消息，没有回合。这边的托管目录用完即删，不建会话、不进列表、不记用量、不通知谁；守护进程中途退出留下的，下次启动（本机）或那台电脑重连（那边）时停掉删掉。
 - 它自己启动时做的事照做：Claude 带 `--settings '{"disableAllHooks":true}'`，用户的 hooks（`SessionStart` 在内）不跑（不认这个键的旧版 Claude 会跑）；Claude 在第一回合前不写记录，Codex 第一回合前不写 rollout（以代码和驱动里的注释为据，未用真 agent 实测）；pi 启动时照常加载它自己的扩展，第一回合前是否写会话文件未实测。
 
-## 电脑自己的角色（kumo，2026-12-03）
-
-接入的电脑自己也可能跑着一个 Iridium（同一个二进制），有自己的角色。这边加成员时选了那台，列的是那台的角色，不是这边的；加进来的就照那个角色在那台跑。
-
-- `iridium.roles {id?}` → `{roles: [{id, name, agent, model?, preset?, persona?, avatar?}]}`：执行端经那台 Iridium 的 unix socket（`ir join` 用本机配置的 socket，桌面应用用它自己的）读 `GET /v1/internal/roles`，只回在那台跑的（`machine` 为空），`avatar` 是取来的头像转成的 data: URL（每张最多 2MB，一次最多约 6MB）；给了 `id` 只回那一个。
-- `caps` 报 `iridium.roles` 只在握手时那台 Iridium 答得上；没设 socket、没在跑都不报。握手时还没起来的（桌面应用、`iridium run` 里它和接入一起启动，接入先连上；kumo，2026-12-03），执行端每 5 秒看一次，答得上了就断开重连，重新握手时报上。和这边在同一台电脑上的不算（它的角色就是这边的）。
-- 这边：`GET /v1/internal/computers/{id}/roles` 列出（只列用它带着、没关掉的 agent 的），`remoteRole` 开会话时再问一次，照角色抄一份：agent、默认模型、预设、名字当称呼、设定、头像。思考强度、审批模式照旧当场选。这边不记那个角色，会话也不算这边哪个角色的。
-
 ## 命令（可选，`run`，2026-11-10）
 
 agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文件，边跑边推回。执行端在 `caps` 里报 `run` 才用；没报的（dsh 插件、旧执行端）照旧当一个托管进程（`sh-<ID>`）跑，这边轮询它的输出。网页上的 `$` 仍走托管进程。
@@ -124,6 +119,27 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 连接断了，执行端结束这条连接要的全部命令；这边告诉 `ir sh` 连接断了、命令已停。
 - 进程退出后它留在后台、还占着输出的（`x &`），2 秒后一起结束。
 - 这边：`POST /v1/internal/computers/{id}/shell` 带 `Accept: application/x-ndjson`，执行端有 `run` 时回 NDJSON 流（`api.ShellEvent`：`out`、`err`，最后一行 `done` 带 `exit`、`signal` 或 `error`）；没有 `run` 时回 `ShellStarted`，照旧轮询 `GET /v1/internal/shell/{run}`。`ir sh` 断开（`--timeout` 到了）就 `run.stop`。
+
+## 终端（可选，`term`，2026-12-04）
+
+一个伪终端里跑一个程序，归执行端：连接断了照跑，连回来接上（`docs/term.md`）。有 `term` 的电脑上 `ir sh` 走这里，不走 `run`。`shell` 关着一律 `denied`；关掉时已开的全部结束。
+
+| 请求 | 参数 → 回答 |
+|---|---|
+| `term.open` | `{term, line?, cwd?, cols, rows, agent?, meta?}` → `{}`：`term` 是这边定的编号；`line` 给了是 `/bin/sh -c line`，不给是登录 shell（`$SHELL -l`）；`agent` 为真时环境里加 `PAGER=cat` 等；`meta` 原样存着，`term.list` 里还回来（这边重启后靠它知道是谁开的）。开了就听它的事件 |
+| `term.in` | `{term, data}` → `{}`：键入的字节（base64） |
+| `term.resize` | `{term, cols, rows}` → `{}` |
+| `term.close` | `{term}` → `{}`：先挂断（SIGHUP），2 秒后还在就 KILL |
+| `term.attach` | `{term, from}` → `{}`：这条连接从此听它；先补发 `from` 之后还留着的输出，已结束的再补 `term.exit` |
+| `term.list` | → `{terms: [{term, line?, cwd?, cols, rows, agent?, meta?, started, base, end, exit?}]}`：那边的终端，结束的留十分钟；`base`、`end` 是还留着的输出的起止偏移 |
+
+| 事件 | 参数 |
+|---|---|
+| `term.out` | `{term, at, data}`：程序写的字节（base64，可能切在字符中间），`at` 是它在全部输出里的偏移 |
+| `term.exit` | `{term, code, signal?, error?}`，最后一条 |
+
+- 每个终端留最后 1 MB 输出；`term.attach` 的 `from` 比 `base` 小时从 `base` 补起，这边告诉网页中间缺了一段。
+- 执行端退出，它的终端全部结束。
 
 ## 文件（必需）
 
@@ -162,12 +178,12 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 ## 机器并进应用（0.2，2026-11-11）
 
 - 没有单独的“机器”：执行端就是一个带 Agent 的应用，`GET /v1/internal/apps` 里它的 `computer` 是最后一次 `hello` 报的情况加上在线、延迟。
-- 报上来的 agent 默认都开；应用详情的“带的 agent”里逐个开关（`PUT /v1/internal/apps/{id}/agents`），关掉的不在那里启动，也不在新会话里列。只做命令行的电脑：agent 全关、`shell` 开。
+- 接入的电脑不带 agent（kumo，2026-12-04）：握手里报的不收，`computer.agents` 只有 Iridium 这台有；逐个开关（`PUT /v1/internal/apps/{id}/agents`）和 `--agents` 都删了。
 - 电脑与应用分组列出（2026-11-13）：配对申请带 `os` 的为电脑（`type` 固定为 `computer`），其余为应用。连接按 hello 的 `machineId` 归入电脑：同一台电脑的其余连接带最早配对的那条的应用 ID（`computer.under`，主机上的带 `local`），列表据此把它们排在一起，平铺不分层级。`machineId` 存于 `machines.info`，不新增表。
 
 ## 网页（用户，2026-11-08）
 
-- 不做“添加 harness”：执行端连上就自动出现，终端列表里是一个 Bot，新会话的 agent 里多出它带的 agent。
+- 不做“添加 harness”：执行端连上就自动出现，终端列表里是一个 Bot。
 - 新会话选 agent：别的机器上的 agent 在 logo 右下角带那个 Bot 的头像（插件上传，默认按系统），旁边写机器名，以区分本机和多台机器；没连上的画淡，点了提示“未连接”。
 - 会话列表（用户，2026-11-10）：远端组名后带那个头像，组里会话不再带；不在远端组里的远端会话（挂在拉起者下面的）logo 右下角一朵云、名字后面带头像，头像按字形中线对齐。断开时状态灯显示“已断开”。
 
@@ -201,12 +217,21 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 ## 安装（2026-11-22）
 
-电脑一端就是 `ir` 本身（程序文件叫 `iridium`，取代 `cmd/ir-computer`）：`ir start --no-server --join <地址>` 常驻只当执行端，`ir serve --no-server --join <地址>` 在终端里跑一次；代码还是 `internal/join`，握手和配对里的 `program` 是 `ir-app <版本>`。装好后再接入别的用 `ir join <地址>`，不再接入用 `ir leave <地址>`。
+电脑一端就是 `ir` 本身（程序文件叫 `iridium`）；代码在 `internal/join`，握手和配对里的 `program` 是 `ir-app <版本>`。电脑归个人，只管文件和命令行（kumo，2026-12-04）：`ir join`、`ir leave` 和 `--agents`、`--name`、`--roots`、`--no-shell` 都删了；名字在电脑详情里改，命令行和文件夹用“放开”。
+
+**接入码**（kumo，2026-12-04）：一台电脑怎么成为某个人的电脑，不用配对卡。
+
+- 人在网页上（管理 › 自己的详情 › 添加电脑）拿到一行命令，里面带一次性的接入码：`POST /v1/internal/computers/code` → `{code, expiresAt}`，只有人本人能要（网页登录，访客也行；主机上要到的码不归谁），agent 和应用不行。一次有效，10 分钟，只在内存里。
+- 那台电脑上粘贴这一行：安装脚本装好后跑 `ir computer <地址> <接入码> [--proxy]`（已装 ir 的只跑这一句；这个入口不在帮助里，agent 不能跑）。它把接入写进设置（`app.json` 的 `code`），运行时配对时带上 `PairRequest.joinCode`：不出配对卡、不用谁批，电脑直接归要码的人。同一台机器（`machineId` 相同、主人相同）再接是同一台电脑换新 TOKEN；名字被占用的加 `-2`。码用过、过期或不对：403 `bad_code`，那边写“接入码已失效”。
+- 桌面应用：应用登录了哪台服务器、那台的“授权操作”开着，就以那个登录的身份接入，不显示码、不出卡。应用窗口里那台服务器的网页（已登录）发现本机的接入在等（`AppServer.wants`），自己要一个接入码经桥交给应用（`ir:joincode`，只收这个窗口自己那台服务器的、只在接入开着又没有 TOKEN 时）；那台的网页没开着时应用在后台开一个。旧版服务器的网页不会给码（`ir:hello` 不带 `joincode`），照旧走配对卡。
+- 在服务器上移除这台电脑：电脑这边 TOKEN 被拒，写“已移除”，设置里那台的接入关掉，不再重新申请。
+- 一台无头的 Iridium（X）接到另一台（Y）当电脑：人在 Y 的网页拿那一行，在 X 上跑。X 的 管理 › Iridium 列出“已接入”（`GET /v1/internal/joined`，随 `apps` 一起给），每行有移除（`DELETE /v1/internal/joined/{host}`），页面上不能添加。
+- agent 来办：X 上的 agent `POST /v1/internal/joined {address}` 得到 202 和一条请求（`computer_join`），X 上非访客的人允许后，X 向 Y 发配对请求，Y 上出带配对码的卡，Y 的人核对后允许，电脑归允许的人；状态和配对码在 `GET /v1/internal/joined`。移除同理（`computer_leave`）。agent 拿不到接入码，也跑不了那一行。
 
 - 安装脚本只装程序，之后的参数交给 `ir`（`internal/joinscript` 的 `install.sh`、`install.ps1`）：
-  - 推荐：`curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <地址>`；Windows `powershell -c "& ([scriptblock]::Create((irm https://github.com/kumoSleeping/Iridium/releases/latest/download/install.ps1))) start --no-server --join <地址>"`（cmd、PowerShell 都能粘）。不带参数只安装，最后打印下一步的命令。
+  - `curl -fsSL <地址>/install | sh -s -- computer <地址> <接入码>`；Windows `powershell -c "& ([scriptblock]::Create((irm <地址>/install.ps1))) computer <地址> <接入码>"`（cmd、PowerShell 都能粘）。不带参数只安装（GitHub 发布里也有同一份脚本）。
   - 一个 Iridium 也给同一份脚本：`<地址>/install`、`/install.ps1`，免登录，装那个 Iridium 的版本（不是发布版的装 latest）。下载照样从 GitHub；带 `?proxy` 时经那个 Iridium 下载，给连不上 GitHub 的电脑。
-- 管理 › 自己的详情 › 添加电脑（kumo，2026-12-02，原来是电脑组的“+”）：开关是常驻（`start`，关掉是 `serve`）、执行命令（`--no-shell`）、每个 agent（`--agents`）、文件夹（`--roots`）、经服务器下载（`?proxy` 和 `--proxy`）；下面两条命令：未装 ir 的（安装脚本加参数）、已装 ir 的（`ir join <地址> …`，不常驻时 `ir serve --no-server --join …`）。
+- 管理 › 自己的详情 › 添加电脑（kumo，2026-12-02，原来是电脑组的“+”；2026-12-04 起带接入码）：选系统、经服务器下载（`?proxy` 和 `--proxy`），下面两条命令：未装 ir 的（安装脚本加 `computer <地址> <接入码>`）、已装 ir 的（`ir computer <地址> <接入码>`）。常驻、执行命令、agent、文件夹那几个开关都没有了。接入码进这一页之前就取好，电脑数变了换新的。
 - 脚本做的事：从 GitHub 下 `iridium-<系统>-<架构>.tar.gz` 和同一发布的 `SHA256SUMS`，校验后放到 `~/.local/opt/iridium/iridium`（Windows `%LOCALAPPDATA%\Iridium\iridium.exe`），`ir` 链到 `~/.local/bin`（Windows 旁边的 `ir.cmd`，那个目录加进用户 Path 和这次会话的 Path）；已装的替换（Windows 先把正在运行的改名为 `.old.<时间>`）。
   - Mac 有屏幕（不是 SSH）且发布里有应用时，改下 `iridium-app-darwin-<架构>.zip`，解到 `/Applications`（不可写就 `~/Applications`），`~/.local/opt/iridium/iridium` 链到 `Iridium.app` 里的程序，只有一份。`~/.local/bin` 不在 PATH 上时写进 `~/.zprofile`。
   - Linux 桌面（有 `DISPLAY` 或 `WAYLAND_DISPLAY`）：菜单里加 `iridium.desktop`，图标是压缩包里的 `icon.png`。Windows：开始菜单加 `Iridium.lnk`。
@@ -218,11 +243,11 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 主机上的命令行：`POST /v1/internal/computers/host/shell`，给不在主机上的 agent 用（它自己的工具只够得到它那台电脑）。别的电脑上的会话，提示词的 `Where:` 一行写了这条命令。
 - Mac 用 curl 下载的不带隔离标记，可直接运行；从终端起，文件夹的访问授权算在终端名下。
 
-**ir-computer（待删）**：`/join`、`/join.ps1` 和 `/join/ir-computer-*` 已删（用户，2026-11-22），之前给出去的旧命令不再能用。`cmd/ir-computer` 还在源码里、发布里还有 `ir-computer-*`，已经在跑的 ir-computer 更新时从 GitHub 下裸二进制；之后连同 `release.sh` 里那段一起删掉。
+**ir-computer（已删，kumo，2026-12-04）**：`cmd/ir-computer` 和发布里的 `ir-computer-*` 都没有了。还在跑的旧 ir-computer 不再能自己更新，换成 `ir`（网页上添加电脑的那一行）。已经配对的旧电脑 TOKEN 照旧能连（只连执行端）；启动参数里的 `--join`、`--name`、`--roots`、`--no-shell`、`--agents` 只为 2026-12-04 之前写下的服务还读着。
 
 ## 开发测试用的连接
 
-`scripts/dev/shell-bot.mjs`：`ir join` 的 Node 实现，用于在开发者的 Mac 上测试 `ir sh`，不进发布包。它借用 dsh 插件的执行端，配对一次后只提供命令执行（`agentShell`，按 `shell` 开着算），不带 agent；名字默认取主机名；`ir api help` 的 `internal/machines/{id}/shell` 说明里也写了怎么起，agent 连不上那台时照着告诉人。用时再起：30 分钟没起过命令就退出（`IDLE=分钟`，0 不退），TOKEN 不被接受（401）也退出并删掉 TOKEN，下次启动重新配对。这类连接可按协议自行实现；也可用 `ir join <地址> --shell`，再在应用管理中关闭它带的全部 agent，效果相同（`--no-agents` 已删，2026-11-11；旧常驻单元里还有的照收、不起作用）。
+`scripts/dev/shell-bot.mjs`：电脑接入的 Node 实现，用于在开发者的 Mac 上测试 `ir sh`，不进发布包。它借用 dsh 插件的执行端，配对一次后只提供命令执行（`agentShell`，按 `shell` 开着算），不带 agent；名字默认取主机名；`ir api help` 的 `internal/machines/{id}/shell` 说明里也写了怎么起，agent 连不上那台时照着告诉人。用时再起：30 分钟没起过命令就退出（`IDLE=分钟`，0 不退），TOKEN 不被接受（401）也退出并删掉 TOKEN，下次启动重新配对。这类连接可按协议自行实现；也可用 `ir join <地址> --shell`，再在应用管理中关闭它带的全部 agent，效果相同（`--no-agents` 已删，2026-11-11；旧常驻单元里还有的照收、不起作用）。
 
 `scripts/dev/exec-mini.py`：只用 Python 标准库（WebSocket 也是手写）的最小执行端，证明照协议就能接入：配对、握手报本机找到的 agent（默认 pi）、进程、文件、心跳、重连、`run`。可同时接多个 Iridium，配置在 `~/.iridium-exec-mini/config.json`：`add <地址> [--name] [--agents pi,…] [--shell] [--agent-shell]`、`on`/`off`/`rm <地址>`、`ls`；`run` 常驻，配置改了 2 秒内跟上，`off` 断开并结束那边起的进程。默认只开自己的 agent，加 `--shell` 才执行命令。只有 401 才删 TOKEN 重新配对，403（带原因码）等一会儿再连。单个前台：`python3 -I scripts/dev/exec-mini.py https://<Iridium> [名字] [agent…] [--shell]`。要带自己的 User-Agent：Cloudflare 拒 Python 默认的（1010）。
 
@@ -252,7 +277,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 6. 网页：新会话选机器；列表标机器名。
 7. 一个 Go 写的参考执行端（`internal/remote/executor`），测试用；回放录制的假 dsh 在 `internal/testagent/dsh.go`。
 8. （已做）Claude 在执行端：驱动的 `Spawn` 按 `Remote` 走（系统提示文件写到那边），记录在那边的 `~/.claude/projects/` 用 `FindRemote` 找。只读那边的 `~/.claude`。项目目录名照 Claude 的规则（每个不是 ASCII 字母数字的 UTF-16 单元换成 `-`）；超过 200 的 Claude 会截断加哈希，这种找不到记录。
-9. （已做，`internal/join`）`ir join <地址>`：二进制的执行端模式，复用 `internal/remote/executor`，配对、存 TOKEN、常驻（见“平台差异”）、找 agent（npm 的 `.cmd` 垫片解析成 `node` + 入口 js）。
+9. （已做，`internal/join`）二进制的执行端模式（当时叫 `ir join <地址>`，2026-12-04 换成接入码），复用 `internal/remote/executor`，配对、存 TOKEN、常驻（见“平台差异”）、找 agent（npm 的 `.cmd` 垫片解析成 `node` + 入口 js）。
 10. （已做）`ir cp`、列目录（`GET /v1/internal/files?machine=`）认执行端的 `机器:路径`（`fs.read`/`fs.write`/`fs.list`），只给本机的 `ir`：读按 `MaxRead` 分块不限大小；写到那边按 `MaxRead` 分块（`fs.write.part`，2026-11-30），不限大小；没报 `fs.write.part` 的旧执行端仍是一次 `fs.write`，限 4MB。`ir sh` 已做。
 11. （已做）执行端上的会话里 agent 调 `ir`，见“远端的 ir”。
 12. 任何 agent 都能在执行端跑（2026-11-08）：驱动不分本机和那边，程序取 `SpawnOptions.Command`（那边是握手的 `argv`），启动文件经 `LaunchFile`、系统提示经 `PromptFile`（那边写进 scratch）；agent 的不同只在注册表一行（`internal/agents`）：`FindRemote`（那边的记录在哪）、`HomeEnv`（握手给的家目录放进哪个变量）、`MinRemote`（最低版本）。已接：Claude、dsh、pi（已做，用 `scripts/dev/exec-mini.py` 在测试实例上实测：开会话、工具调用、记录镜像、执行端重启后续跑、停止）、Codex（2026-11-09，只有测试，实机待跑）。Codex 的家目录是那边的 `CODEX_HOME`，没有就 `~/.codex`；记录是 `sessions/YYYY/MM/DD/rollout-<那边本地时间>-<线程>.jsonl`，日期按那边的本地时间。线程 id 是 UUIDv7，前 48 位是毫秒时间：取它的 UTC 日期和前后各一天（任何时区的本地日期都在其中）三个目录，再看 `archived_sessions/`；不是 v7 的（旧版）从最新的日目录往回找，最多 400 个。没有线程（第一回合前）就没有记录；停了再开按线程 `thread/resume`。系统提示在这边读、经协议发过去，那边不写文件。测试：`internal/agents` 的 `TestCodexFindRemote`（三个日期、归档、旧 id、上限），`internal/session` 的 `TestRemoteCodex`（Go 参考执行端：用握手的 `argv` 和那边的 `CODEX_HOME` 启动、按线程找到记录并镜像；没有假的 Codex app-server，agent 是一个记下启动参数的 shell，回合没测）。
@@ -275,9 +300,8 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 - 分组（用户，2026-11-08；2026-11-10 改）：Desktop 里不在任何工作区的会话（它的“未分组”）不归组（`workspace` 0，`loose`），不列，除非人开的或挂在拉起者下面；以前自动放进组的留在原组。读不到工作区登记表时照文件夹分组。执行端重新配对换了机器 ID，自动归到旧 ID 分组的会话改归新 ID 的分组。
 - 不同步（用户，2026-11-08）：插件在 dsh 设置里有自己的一页“Iridium”（`settings.section`，不在“插件”里；dsh web 和 DSH Desktop 共用这套设置外壳），上面是地址，下面每个工作区一个开关“同步到 Iridium”，最后一行是“未分组”（不在任何工作区里的会话，多是一次性的对话）。关掉的工作区按文件夹记在插件配置的 `unsynced`，未分组记在 `ungrouped: false`，随 `held.list` 报给这边（`unsynced`、`unsyncedUngrouped`）；这些会话（连同它们的子 agent）不列出，新会话的工作区列表里也没有，改了几秒内生效。只是这边不列，执行端照样能读那些文件。
 - 隐藏：撤了（2026-11-10）：组列不列由里面有没有人开的会话定，组的 `hidden`（库、`PATCH`）删掉。
-- 同步（用户，2026-11-09）：远端组右键菜单的“同步 DSH”（那台机器装了 dsh 才有，`POST /v1/internal/computers/{id}/dsh/sync`）立刻重读那台机器：工作区和会话（不等 30 秒的扫描）、模型和供应商（带 Desktop 此刻的设置重新探测，不用 3 分钟的缓存）、预设；那台机器的会话随即刷新。在跑的 agent 用的还是启动时的，下次启动才换。
-- 新会话：目录选择器在装了 dsh 的远端机器上，最上面列它的工作区（`GET /v1/internal/computers/{id}/dsh/workspaces`），每行名字、路径、会话数，点一下就在那里开（2026-11-10，见“远端工作区”）。
-- 插件在 Desktop 进程里用 dsh 自己的服务：`sessions.list()`、`agents.get()`、`sessionController.selectModel`（插件的 `held.js`），`workspaceRegistry` 的 `resolveByPath`、`create`、`attachSession`。`ir join` 没有 `held.list`：不显示 Desktop 里开着的。
+- 同步（用户，2026-11-09）：远端组右键菜单的“同步 DSH”（那台机器装了 dsh 才有；2026-12-04 起接口已删）立刻重读那台机器：工作区和会话（不等 30 秒的扫描）、模型和供应商（带 Desktop 此刻的设置重新探测，不用 3 分钟的缓存）、预设；那台机器的会话随即刷新。在跑的 agent 用的还是启动时的，下次启动才换。
+- 插件在 Desktop 进程里用 dsh 自己的服务：`sessions.list()`、`agents.get()`、`sessionController.selectModel`（插件的 `held.js`），`workspaceRegistry` 的 `resolveByPath`、`create`、`attachSession`。`ir` 的接入没有 `held.list`：不显示 Desktop 里开着的。
 
 ## 挂元素（2026-11-11）
 

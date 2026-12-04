@@ -11,19 +11,21 @@
 // till it is made. Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, X, Trash2 } from "lucide-react";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, App, Computer, ExecAgent, Login, Need, PendingInvite, Role } from "./api/types.gen";
-import { AddComputer, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink, ServerLinkOffer } from "./api/types.gen";
+import { AddComputer, joinCodeAhead, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
 import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
+import { mayShell } from "./tty/open";
+import { TermRows } from "./tty/rows";
 import { CacheRows } from "./device/page";
 import { AuthenticatorFold, AuthenticatorState, DevicesCount, DevicesFold, devicesQ } from "./devices";
-import { AddItemRow, ItemRow } from "./itemrow";
+import { AddItemRow, Disc, ItemRow } from "./itemrow";
 import { ahead as cacheAhead } from "./device/state";
 import { CacheTotal } from "./device/total";
 import { LangSwitch, ThemeSwitch, type ThemePref } from "./me";
@@ -34,8 +36,12 @@ import { modeName } from "./modes";
 import { Pills } from "./pills";
 import { PublicField, usePublic } from "./publicaccess";
 import { RoleFace, RoleLine, useRoles } from "./roles";
-import { NewRoleFold, placeOf, RoleFold } from "./rolespage";
+import { NewRoleFold, RoleFold } from "./rolespage";
+import { HERE as ASKED_HERE } from "./chat/choices";
 import { Field, SureFoot, Unfold } from "./rows";
+import { AccountsQuota } from "./chat/meters";
+import { ahead, useAhead } from "./prefetch";
+import { quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
@@ -63,8 +69,8 @@ function useWide() {
   return [setEl, wide] as const;
 }
 
-/** What is chosen: a row of the list ("l:" a login, "i:" an invite, "p:" an app, "c:" a computer,
- *  "a:" an agent), or a row being made (NEW_*). What is under one unfolds in its detail. */
+/** What is chosen: a row of the list ("l:" a login, "i:" an invite, "p:" an app, "k:" a Link out
+ *  to another Iridium, "c:" a computer, "a:" an agent), or a row being made (NEW_*). What is under one unfolds in its detail. */
 const NEW_INVITE = "new:invite";
 const NEW_COMPUTER = "new:computer";
 const NEW_APP = "new:app";
@@ -91,7 +97,10 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   // A guest's 管理 (docs/api.md "身份"; kumo, 2026-11-30): Iridium's settings and its own
   // login (its passkeys, its GitHub), nothing of anyone else's.
   const logins = (data?.logins ?? []).filter((l) => ofWeb(l) && (manages || l.id === me?.login));
-  const apps = manages ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host) : [];
+  // The Links out to other Iridiums (docs/link.md): each a row of its own; the other Iridium as
+  // an app here is that row, not one more.
+  const links = manages ? (data?.links ?? []) : [];
+  const apps = manages ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host && !links.some((l) => l.app === a.id)) : [];
   const invites = manages ? (data?.invites ?? []) : [];
   const appLogins = (id: string) => (data?.logins ?? []).filter((l) => l.app === id);
   // The row a part of the old routes (#/settings/apps …, a need's) stands for.
@@ -101,7 +110,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
     if (x === "ir" || (x === "public" && manages)) return IR;
     // A guest's: its own login, any part asked for.
     if (!manages) return mine ? `l:${mine.id}` : IR;
-    if (x === "apps" && apps[0]) return `p:${apps[0].id}`;
+    if (x === "apps" && (links[0] || apps[0])) return links[0] ? `k:${links[0].id}` : `p:${apps[0].id}`;
     // 电脑 (kumo, 2026-12-02): one's own, in one's own detail; 凭据 under Iridium's computer as before.
     if (x === "secrets" && host) return `c:${host.id}`;
     if (x === "computers") return me?.login && mine?.id === me.login ? `l:${mine.id}` : IR;
@@ -122,11 +131,12 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   const login = k === "l" ? logins.find((l) => l.id === id) : undefined;
   const invite = k === "i" ? invites.find((i) => i.id === id) : undefined;
   const app = k === "p" ? apps.find((a) => a.id === id) : undefined;
+  const link = k === "k" ? links.find((l) => l.id === id) : undefined;
   const computer = k === "c" ? computers.find((a) => a.id === id) : undefined;
   const agent = k === "a" && manages ? infos.find((x) => x.agent === id)?.agent : undefined;
   const need = k === "q" ? needs.find((c) => c.id === id) : undefined;
   // One removed or answered (here or elsewhere): back to none chosen.
-  if (sel && data && !sel.startsWith("new:") && sel !== IR && !login && !invite && !app && !computer && !agent && !need) setSel("");
+  if (sel && data && !sel.startsWith("new:") && sel !== IR && !login && !invite && !app && !link && !computer && !agent && !need) setSel("");
   // A computer, and one being added, are under the row they were opened from: their owner's (one's
   // own), else Iridium's. That row stays lit; the way back goes to it.
   const ownRow = me?.login && logins.some((l) => l.id === me.login) ? `l:${me.login}` : IR;
@@ -168,6 +178,9 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       )}
       {manages && (
         <Group title={t("manage.apps")}>
+          {links.map((l) => (
+            <Row key={l.id} id={`k:${l.id}`} face={<Avatar src={peerOf(l, data?.apps)?.avatar} name={l.name} size={FACE} />} name={l.name} line={<LinkState l={l} />} on={lit === `k:${l.id}`} onClick={() => choose(`k:${l.id}`)} />
+          ))}
           {apps.map((a) => {
             const n = appLogins(a.id).length;
             return <Row key={a.id} id={`p:${a.id}`} face={<Avatar src={a.avatar} name={a.name} size={FACE} />} name={a.name} line={n > 1 ? t("apps.loginCount", { n }) : <Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />} on={lit === `p:${a.id}`} onClick={() => choose(`p:${a.id}`)} />;
@@ -190,9 +203,9 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
 
   const detail =
     at === IR ? (
-      <IrDetail theme={theme} setTheme={setTheme} publicOpen={tab === "public"} host={host} unowned={unowned} open={(id) => choose(`c:${id}`)} add={me?.host && !me.login ? addComputer : undefined} />
+      <IrDetail theme={theme} setTheme={setTheme} publicOpen={tab === "public"} host={host} unowned={unowned} joined={manages ? (data?.joined ?? []) : []} open={(id) => choose(`c:${id}`)} add={me?.host && !me.login ? addComputer : undefined} />
     ) : at === NEW_APP ? (
-      <NewApp done={(made) => choose(made ? `p:${made}` : "")} />
+      <NewApp done={(made) => choose(made ?? "")} />
     ) : at === NEW_INVITE ? (
       <NewInvite done={(made) => setSel(made ? `i:${made}` : "")} />
     ) : at === NEW_COMPUTER ? (
@@ -205,6 +218,8 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       <InviteDetail key={invite.id} i={invite} gone={() => setSel("")} />
     ) : app ? (
       <AppDetail key={app.id} a={app} logins={appLogins(app.id)} />
+    ) : link ? (
+      <LinkDetail key={link.id} l={link} peer={peerOf(link, data?.apps)} />
     ) : computer ? (
       <ComputerDetail key={computer.id} a={computer} want={computer.host ? want : ""} />
     ) : agent ? (
@@ -361,24 +376,21 @@ function NeedFace({ c, size }: { c: Need; size: number }) {
 function NeedDetail({ c }: { c: Need }) {
   if (c.kind === "app_join") return <PairDetail c={c} />;
   return (
-    <div className="@container pt-2">
+    <div className="@container pt-2 sm:pr-10">
       <ConfirmCard c={c} at="terminals" />
     </div>
   );
 }
 
-/** An app or a computer asking to join: its code to check against the one it shows, the agents
- *  it brings (one turned off is off there from the start); 拒绝 or 允许 at the foot. The TOKEN goes
- *  to it, never here. */
+/** An app or a computer asking to join: its code to check against the one it shows; 拒绝 or 允许
+ *  at the foot. The TOKEN goes to it, never here. */
 function PairDetail({ c }: { c: Need }) {
   const m = c.pair;
-  const carried = m?.agents?.map((a) => a.agent) ?? [];
-  const [off, setOff] = useState<string[]>([]);
   const [busy, setBusy] = useState<"" | "allow" | "deny">("");
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow && off.length ? { agentsOff: off } : undefined);
+      const r = await api.answerConfirm(c.id, allow);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
     } catch (e) {
@@ -387,7 +399,6 @@ function PairDetail({ c }: { c: Need }) {
       setBusy("");
     }
   };
-  const flip = (list: string[], set: (v: string[]) => void, a: string) => set(list.includes(a) ? list.filter((x) => x !== a) : [...list, a]);
   return (
     <div className="flex flex-col">
       <Head
@@ -405,17 +416,14 @@ function PairDetail({ c }: { c: Need }) {
           <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{c.code}</span>
         </Field>
         {m?.login && <Field label={t("manage.logins")}>{m.login.name || m.login.id}</Field>}
+        {/* What another Iridium offers (docs/link.md): its logins, approved with it. */}
+        {!!m?.logins?.length && (
+          <Field label={t("manage.logins")}>
+            <span className="min-w-0 truncate">{m.logins.map((l) => l.name || l.id).join("  ")}</span>
+          </Field>
+        )}
         {!m?.os && <BotWarning here={!!m?.hostHome} className="pb-2" />}
       </Block>
-      {carried.length > 0 && (
-        <Block title={t("manage.carried")}>
-          <AgentLines>
-            {carried.map((a) => (
-              <AgentLine key={a} a={a} on={!off.includes(a)} onChange={() => flip(off, setOff, a)} />
-            ))}
-          </AgentLines>
-        </Block>
-      )}
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
           {t("ask.deny")}
@@ -435,11 +443,13 @@ const NEW_ROLE_HERE = "\u0000new";
 
 /** This page's and its Iridium's: how it looks, its language, what this device keeps, the update,
  *  installing it, signing out. */
-function IrDetail({ theme, setTheme, publicOpen, host, unowned, open: openComputer, add }: { theme: ThemePref; setTheme: (v: ThemePref) => void; publicOpen?: boolean; host?: App; unowned: App[]; open: (id: string) => void; add?: () => void }) {
+function IrDetail({ theme, setTheme, publicOpen, host, unowned, joined, open: openComputer, add }: { theme: ThemePref; setTheme: (v: ThemePref) => void; publicOpen?: boolean; host?: App; unowned: App[]; joined: Joined[]; open: (id: string) => void; add?: () => void }) {
   const lang = useLang();
   const me = useMe().data;
   const irFace = useFacePick((b) => api.serverFace(b), t("apps.serverFace"));
   const [cache, setCache] = useState(false);
+  // 添加电脑's line has a join code in it: asked for ahead of that page.
+  const codeAhead = useAhead(add ? joinCodeAhead : undefined, []);
   return (
     <div className="flex flex-col">
       {/* Iridium's face: the picture set for it, else its mark; for one who manages, the key to
@@ -483,9 +493,10 @@ function IrDetail({ theme, setTheme, publicOpen, host, unowned, open: openComput
       {(host || add) && (
         <Block title={t("manage.computers")}>
           <ComputerRows computers={host ? [host] : []} open={openComputer} />
-          {add && <AddItemRow id="computer-add:ir" label={t("manage.addComputer")} onClick={add} />}
+          {add && <AddItemRow id="computer-add:ir" label={t("manage.addComputer")} onClick={add} extra={codeAhead} />}
         </Block>
       )}
+      <JoinedRows list={joined} />
       {/* Those of nobody (paired before computers were a person's): 归属 and removal in their detail. */}
       {unowned.length > 0 && (
         <Block title={t("manage.unowned")}>
@@ -496,18 +507,77 @@ function IrDetail({ theme, setTheme, publicOpen, host, unowned, open: openComput
   );
 }
 
+/** This computer as a computer of other Iridiums (kumo, 2026-12-04): each it is joined to, how
+ *  its join stands, and its removal. It is joined by that Iridium's own line (添加电脑 there),
+ *  run here: no adding on this page. None joined: no block. The list comes with the apps; while
+ *  one is not connected yet (its code to be allowed there), it is read again every few seconds. */
+function JoinedRows({ list }: { list: Joined[] }) {
+  const qc = useQueryClient();
+  const waiting = list.some((j) => !j.connected);
+  useEffect(() => {
+    if (!waiting) return;
+    const id = setInterval(() => void qc.invalidateQueries({ queryKey: ["apps"] }), 4000);
+    return () => clearInterval(id);
+  }, [waiting, qc]);
+  if (!list.length) return null;
+  const leave = async (host: string) => {
+    try {
+      await api.leaveJoined(host);
+      await qc.invalidateQueries({ queryKey: ["apps"] });
+    } catch (e) {
+      toast(t("manage.leave"), { error: true, description: errText(e) });
+    }
+  };
+  return (
+    <Block title={t("manage.joined")}>
+      {list.map((j) => (
+        <ItemRow
+          key={j.url}
+          id={`joined:${j.host}`}
+          face={
+            <Disc>
+              <Server size={18} />
+            </Disc>
+          }
+          name={<span className="truncate">{j.host}</span>}
+          line={<JoinedState j={j} />}
+          end={
+            <SureKey label={t("manage.leave")} sure={t("manage.leaveSure")} run={() => void leave(j.host)}>
+              <Trash2 size={14} />
+            </SureKey>
+          }
+        />
+      ))}
+    </Block>
+  );
+}
+
+/** How a join stands, in a word: connected; the code a person there checks and allows; else what
+ *  the join last said, its first clause. */
+function JoinedState({ j }: { j: Joined }) {
+  if (j.connected)
+    return (
+      <>
+        <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
+        {t("link.connected")}
+      </>
+    );
+  const said = (j.status ?? "").split("：")[0];
+  const code = /^配对码 (\S+)/.exec(said)?.[1];
+  return <>{code ? t("confirm.pairCode", { code }) : said || t("top.connecting")}</>;
+}
+
 // --- agents as lines ---
 
 /** An agent as a line of its own (kumo, 2026-11-27: side by side there was no room for more):
- *  its mark and name, faint when off; its switch at the right, or the state as words. */
-function AgentLine({ a, on, onChange }: { a: string; on: boolean; onChange?: (on: boolean) => void }) {
+ *  its mark and name. */
+function AgentLine({ a }: { a: string }) {
   return (
     <span className="flex h-9 items-center gap-2 pointer-coarse:h-11">
-      <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && "opacity-35 grayscale")}>
+      <span className="grid">
         <Logo agent={a as Agent} size={15} />
       </span>
-      <span className={cn("min-w-0 flex-1 truncate transition-colors duration-(--dur-2)", on ? "text-ink" : "text-ink-3")}>{agentName(a as Agent)}</span>
-      {onChange ? <Switch label={agentName(a as Agent)} on={on} onChange={onChange} /> : <span className={cn("text-xs", on ? "text-ink-2" : "text-ink-4")}>{on ? t("manage.on") : t("manage.off")}</span>}
+      <span className="min-w-0 flex-1 truncate text-ink">{agentName(a as Agent)}</span>
     </span>
   );
 }
@@ -643,6 +713,8 @@ export function LoginDetail({ l, computers = [], open: openComputer = () => {}, 
   // change, nothing removed, its name and face its profile's (PUT me/profile).
   const full = managesApps(me);
   const gh = useQuery(githubQ).data?.bindings.find((b) => b.member === l.id);
+  // 添加电脑's line has a join code in it: asked for ahead of that page.
+  const codeAhead = useAhead(add ? joinCodeAhead : undefined, []);
   const [open, setOpen] = useState<"" | "passkeys" | "github" | "devices" | "auth">("");
   const flip = (x: "passkeys" | "github" | "devices" | "auth") => setOpen((o) => (o === x ? "" : x));
   useQuery({ ...passkeysQ(l.id), enabled: !!me?.public }); // asked ahead: it unfolds whole
@@ -716,7 +788,7 @@ export function LoginDetail({ l, computers = [], open: openComputer = () => {}, 
       {(computers.length > 0 || add) && (
         <Block title={t("manage.computers")}>
           <ComputerRows computers={computers} open={openComputer} />
-          {add && <AddItemRow id={`computer-add:${l.id}`} label={t("manage.addComputer")} onClick={add} />}
+          {add && <AddItemRow id={`computer-add:${l.id}`} label={t("manage.addComputer")} onClick={add} extra={codeAhead} />}
         </Block>
       )}
       {/* Its removal at its foot, never one's own (kumo, 2026-12-03: a trash key by the name was
@@ -743,27 +815,50 @@ function PasskeysFold({ login }: { login: Login }) {
 
 /** A new app made by hand (kumo, 2026-12-02): its name, 创建; made, its row chosen, its address and
  *  TOKEN shown there once (AppToken). */
-function NewApp({ done }: { done: (id?: string) => void }) {
+/** What 新建 of the Links makes: a Bot (an app made here by a name, its TOKEN for the Bot's
+ *  adapter), or a Link out to another Iridium (its address, and the agents of this one offered
+ *  there: it pairs there by a code, no TOKEN copied). done: the row made ("p:…", "k:…"). */
+function NewApp({ done }: { done: (row?: string) => void }) {
   const qc = useQueryClient();
+  const [kind, setKind] = useState<"bot" | "iridium">("bot");
   const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [offered, setOffered] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const roles = useRoles();
+  const kinds = (useAgents().data ?? []).filter((x) => !x.missing).map((x) => x.agent);
+  // What may be offered: each kept role, then each kind of agent here; by its key ("r:", "a:").
+  const offers: { key: string; face: ReactNode; name: string; offer: ServerLinkOffer }[] = [
+    ...roles.map((r) => ({ key: `r:${r.id}`, face: <RoleFace role={r} size={20} />, name: r.name, offer: { login: loginName(r.name), role: r.id } })),
+    ...kinds.map((a) => ({ key: `a:${a}`, face: <Logo agent={a} size={15} />, name: agentName(a), offer: { login: a, agent: a } })),
+  ];
+  const chosen = offers.filter((o) => offered.includes(o.key));
   // Its face, picked (and cropped) before it is made: given to it as it is made.
   const [face, setFace] = useState<{ blob: Blob; url: string } | null>(null);
   const pick = useFacePick(async (b) => setFace((old) => (old && URL.revokeObjectURL(old.url), { blob: b, url: URL.createObjectURL(b) })));
+  const ready = kind === "bot" ? !!name.trim() : !!url.trim() && chosen.length > 0;
   const make = async () => {
-    if (!name.trim()) return;
+    if (!ready) return;
     setBusy(true);
     try {
+      if (kind === "iridium") {
+        const l = await api.newLink({ url: address(url), offered: chosen.map((o) => o.offer) });
+        await qc.invalidateQueries({ queryKey: ["apps"] });
+        return done(`k:${l.id}`);
+      }
+      // A face still being cropped: as it is framed (not lost for want of 完成).
+      const avatar = (await pick.finish()) ?? face?.blob;
       const tok = await api.makeApp(name.trim());
-      if (face) await api.profile({ avatar: face.blob }, tok.app.id).catch((e) => toast(t("term.avatar"), { error: true, description: errText(e) }));
+      if (avatar) await api.profile({ avatar }, tok.app.id).catch((e) => toast(t("term.avatar"), { error: true, description: errText(e) }));
       showSecret({ token: tok, at: HERE });
       await qc.invalidateQueries({ queryKey: ["apps"] });
-      done(tok.app.id);
+      done(`p:${tok.app.id}`);
     } catch (e) {
-      toast(t("manage.create"), { error: true, description: nameError(e) });
+      toast(t("manage.create"), { error: true, description: kind === "bot" ? nameError(e) : errText(e) });
       setBusy(false);
     }
   };
+  const flip = (key: string) => setOffered((v) => (v.includes(key) ? v.filter((x) => x !== key) : [...v, key]));
   return (
     <form
       className="flex flex-col"
@@ -772,21 +867,156 @@ function NewApp({ done }: { done: (id?: string) => void }) {
         void make();
       }}
     >
-      <Head face={<AvatarKey label={t("term.avatar")} onClick={pick.open} src={face?.url} name={name.trim() || "?"} size={40} />} name={t("manage.new")} />
+      <Head
+        face={kind === "bot" ? <AvatarKey label={t("term.avatar")} onClick={pick.open} src={face?.url} name={name.trim() || "?"} size={40} /> : <Avatar name={hostOf(url) || "?"} size={40} />}
+        name={t("manage.new")}
+        keys={
+          <Pills
+            label={t("manage.kind")}
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: "bot", label: "Bot" },
+              { value: "iridium", label: "Iridium" },
+            ]}
+          />
+        }
+      />
       {pick.crop}
       {pick.input}
       <Block>
-        <Field label={t("term.name")}>
-          <input autoFocus value={name} maxLength={32} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
-        </Field>
+        <Unfold open={kind === "bot"}>
+          <Field label={t("term.name")}>
+            <input autoFocus value={name} maxLength={32} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
+          </Field>
+        </Unfold>
+        <Unfold open={kind === "iridium"}>
+          <Field label={t("manage.endpoint")}>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
+          </Field>
+          <span className="block px-2 pt-2 text-[11px] leading-4 text-ink-4">{t("manage.agents")}</span>
+          <div className="flex flex-col px-2 text-sm">
+            {offers.map((o) => {
+              const on = offered.includes(o.key);
+              return (
+                <span key={o.key} className="flex h-9 items-center gap-2 pointer-coarse:h-11">
+                  <span className={cn("grid w-5 shrink-0 place-items-center transition-[opacity,filter] duration-(--dur-2)", !on && "opacity-35 grayscale")}>{o.face}</span>
+                  <span className={cn("min-w-0 flex-1 truncate transition-colors duration-(--dur-2)", on ? "text-ink" : "text-ink-3")}>{o.name}</span>
+                  <Switch label={o.name} on={on} onChange={() => flip(o.key)} />
+                </span>
+              );
+            })}
+          </div>
+        </Unfold>
       </Block>
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey onClick={() => done()}>{t("me.cancel")}</SecondKey>
-        <MainKey type="submit" busy={busy} disabled={!name.trim()}>
+        <MainKey type="submit" busy={busy} disabled={!ready}>
           {t("manage.create")}
         </MainKey>
       </div>
     </form>
+  );
+}
+
+/** An address as typed, with its scheme: https unless it says. */
+const address = (v: string) => (/^https?:\/\//i.test(v.trim()) ? v.trim() : `https://${v.trim()}`);
+/** The host of an address being typed ("" none yet). */
+const hostOf = (v: string) => {
+  try {
+    return v.trim() ? new URL(address(v)).hostname : "";
+  } catch {
+    return "";
+  }
+};
+/** A role's name as a login's ID at the other Iridium: no "/", at most 64 characters. */
+const loginName = (name: string) => name.replaceAll("/", " ").trim().slice(0, 64);
+
+/** The other Iridium of a Link as an app here, once there is one. */
+const peerOf = (l: ServerLink, apps?: App[]) => (l.app ? apps?.find((a) => a.id === l.app) : undefined);
+
+/** How a Link stands, in a word: connected, its pairing (the code both sides show while a person
+ *  there is to allow it), or cut off. */
+function LinkState({ l }: { l: ServerLink }) {
+  if (l.pairing === "pending") return <>{t("confirm.pairCode", { code: l.code ?? "" })}</>;
+  if (l.pairing) return <>{t(l.pairing === "denied" ? "github.denied" : l.pairing === "expired" ? "github.expired" : l.pairing === "refused" ? "link.refused" : "top.connecting")}</>;
+  if (!l.connected) return <>{t(l.error ? "status.offline" : "top.connecting")}</>;
+  return (
+    <>
+      <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />
+      {t("link.connected")}
+    </>
+  );
+}
+
+/** A Link out to another Iridium: its address; while it pairs, the code to read to who allows it
+ *  there, and once that ended without a TOKEN, 重试; the agents offered there, each as its login
+ *  stands there; its removal at the foot (the channels kept here stay). */
+function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
+  const qc = useQueryClient();
+  const roles = useRoles();
+  const again = () =>
+    void api.pairLink(l.id).then(
+      () => qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => toast(t("public.retry"), { error: true, description: errText(e) }),
+    );
+  const remove = () =>
+    void api.removeLink(l.id).then(
+      () => qc.invalidateQueries({ queryKey: ["apps"] }),
+      (e) => toast(t("apps.delete"), { error: true, description: errText(e) }),
+    );
+  const ended = !!l.pairing && l.pairing !== "pending" && l.pairing !== "asking";
+  // The code last shown, drawn still while its line folds away.
+  const [code, setCode] = useState(l.code ?? "");
+  if (l.code && l.code !== code) setCode(l.code);
+  return (
+    <div className="flex flex-1 flex-col">
+      <Head
+        face={<Avatar src={peer?.avatar} name={l.name} size={40} />}
+        name={l.name}
+        figures={
+          <span className="flex items-center gap-1.5">
+            <LinkState l={l} />
+          </span>
+        }
+      />
+      <Block>
+        <Field label={t("manage.endpoint")}>
+          <span className="min-w-0 truncate select-all">{l.url}</span>
+        </Field>
+        <Unfold open={l.pairing === "pending"}>
+          <Field label={t("manage.pairCode")}>
+            <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{code}</span>
+          </Field>
+        </Unfold>
+        <Unfold open={ended}>
+          <Field label={t("manage.pairing")}>
+            <LinkState l={l} />
+            <IconKey label={t("public.retry")} onClick={again} className="size-8">
+              <RefreshCw size={15} />
+            </IconKey>
+          </Field>
+        </Unfold>
+        <Unfold open={!!l.error && !l.connected}>
+          <p className="m-0 px-2 text-xs break-words text-ink-3">{l.error}</p>
+        </Unfold>
+      </Block>
+      <Block title={t("manage.agents")}>
+        {l.offered.map((o) => {
+          const role = o.role ? roles.find((r) => r.id === o.role || r.name === o.role) : undefined;
+          return (
+            <ItemRow
+              key={o.login}
+              id={`${l.id}/${o.login}`}
+              face={role ? <RoleFace role={role} size={FACE} /> : <AgentFace a={(o.agent || "claude") as Agent} size={FACE} />}
+              name={<span className="truncate">{o.login}</span>}
+              line={o.state === "ok" ? t("link.offered") : o.state === "pending" ? t("apps.pending") : (o.state ?? "")}
+            />
+          );
+        })}
+      </Block>
+      <SureFoot label={t("apps.delete")} sure={t("term.revokeSure")} run={remove} />
+    </div>
   );
 }
 
@@ -844,18 +1074,6 @@ function AppToken({ a }: { a: App }) {
 
 export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
   const qc = useQueryClient();
-  // 访客模式 (on: only the channels whose people name it), drawn changed as it is pressed
-  // (PUT …/guest), back as it was if refused.
-  const [guest, setGuest] = useState(!!a.guest);
-  const [seen, setSeen] = useState(!!a.guest);
-  if (!!a.guest !== seen) (setSeen(!!a.guest), setGuest(!!a.guest));
-  const toGuest = (on: boolean) => {
-    setGuest(on);
-    void api.setAppGuest(a.id, on).then(
-      () => qc.invalidateQueries({ queryKey: ["apps"] }),
-      (e) => (setGuest(!on), toast(t("guest.mode"), { error: true, description: errText(e) })),
-    );
-  };
   const face = useFacePick((b) => api.profile({ avatar: b }, a.id).then(() => qc.invalidateQueries({ queryKey: ["apps"] })));
   return (
     <div className="flex flex-1 flex-col">
@@ -870,10 +1088,11 @@ export function AppDetail({ a, logins }: { a: App; logins: Login[] }) {
       />
       {face.crop}
       {face.input}
-      <Block>
-        <GuestField on={guest} onChange={toGuest} />
-        <BotWarning here={!!a.hostHome} className="pb-2" />
-      </Block>
+      {a.hostHome && (
+        <Block>
+          <BotWarning here className="pb-2" />
+        </Block>
+      )}
       <AppToken a={a} />
       {/* One login: the app is one bot, its face and name the head's (kumo, 2026-12-02). Several
           (an app that brought them): each a row, its face changed by pressing it, removed by its
@@ -930,9 +1149,16 @@ const osName = (m?: Computer) => (m?.os ? (systems[m.os] ?? m.os) : "");
 /** Computers as rows of a detail (a person's, Iridium's): face, name, online or last seen and the
  *  system, no version (docs/前端设计规范.md "电脑列表"); pressed, its detail. */
 function ComputerRows({ computers, open }: { computers: App[]; open: (id: string) => void }) {
-  return computers.map((a) => (
+  return computers.map((a) => <ComputerRow key={a.id} a={a} open={open} />);
+}
+
+/** A computer's row. Iridium's: pointed at or pressed, its quota read again for its detail
+ *  (useRefreshQuota). */
+function ComputerRow({ a, open }: { a: App; open: (id: string) => void }) {
+  const refreshQuota = useRefreshQuota(a.computer?.agents);
+  const refresh = () => a.host && refreshQuota();
+  return (
     <ItemRow
-      key={a.id}
       id={`computer:${a.id}`}
       face={<ComputerFace a={a} size={FACE} />}
       name={<span className="truncate">{a.host ? "Iridium" : a.name}</span>}
@@ -943,8 +1169,9 @@ function ComputerRows({ computers, open }: { computers: App[]; open: (id: string
         </>
       }
       onClick={() => open(a.id)}
+      extra={ahead(refresh)}
     />
-  ));
+  );
 }
 
 function ComputerFace({ a, size }: { a: App; size: number }) {
@@ -979,6 +1206,10 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
     );
   const m = a.computer;
   const may = !a.host && !!m?.grant && a.online;
+  // Iridium's accounts' quota (kumo, 2026-12-04): what was read, read again as it opens.
+  const quota = quotaRead(useQuota()).length > 0 && !!a.host;
+  const refresh = useRefreshQuota(m?.agents);
+  useEffect(() => void (a.host && refresh()), [a.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-1 flex-col">
       <Head
@@ -1018,7 +1249,7 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
         {m && m.agents.length > 0 && (
           <AgentLines>
             {m.agents.map((x) => (
-              <AgentLine key={x.agent} a={x.agent} on={!x.off} />
+              <AgentLine key={x.agent} a={x.agent} />
             ))}
           </AgentLines>
         )}
@@ -1039,6 +1270,17 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
         )}
         {folders && m && <OpenFolder a={a} m={m} grant={grant} done={() => setFolders(false)} />}
       </Block>
+      {/* Read for the first time as it opens: slides open, pushing nothing at once. */}
+      <div className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", quota ? "grid-rows-[1fr] border-b border-edge" : "grid-rows-[0fr] opacity-0")}>
+        <div className="min-h-0 overflow-hidden">
+          <section className="flex flex-col py-2">
+            <span className="pt-1 text-[11px] leading-4 text-ink-4">{t("quota.title")}</span>
+            {a.host && <AccountsQuota className="px-2 pt-2 pb-1" />}
+          </section>
+        </div>
+      </div>
+      {/* Its terminals (docs/term.md): a shell opened where command lines run, by who may. */}
+      <TermRows computer={a.id} may={mayShell(a, me)} />
       <Block>
         {!a.host && m && (
           <Field label={t("manage.owner")}>
@@ -1108,7 +1350,8 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
   const s = useSettings().data;
   const qc = useQueryClient();
   const host = computers.find((c) => c.host)?.computer?.agents.find((x) => x.agent === a);
-  const there = computers.filter((c) => c.computer?.agents.some((x) => x.agent === a));
+  // Iridium's computer alone has agents (kumo, 2026-12-04).
+  const there = computers.filter((c) => c.host && c.computer?.agents.some((x) => x.agent === a));
   const mode = s?.modes?.[a] ?? "";
   const setMode = (v: string) =>
     void api.putSettings({ modes: { [a]: v } }).then(
@@ -1145,7 +1388,6 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
                 {!c.host && <Seen online={c.online} at={Math.max(c.computer?.seenAt ?? 0, c.lastSeenAt ?? 0)} />}
                 {x.version && <span>{x.version}</span>}
                 <span>{osName(c.computer)}</span>
-                <span className={cn("w-4 shrink-0 text-right", x.off ? "text-ink-4" : "text-ink-2")}>{x.off ? t("manage.off") : t("manage.on")}</span>
               </>
             );
             if (!foldable) return <FoldRow key={c.id} id={c.id} face={<ComputerFace a={c} size={FACE} />} name={<span className={cn(!c.host && !c.online && "text-ink-3")}>{c.host ? "Iridium" : c.name}</span>} line={line} />;
@@ -1160,7 +1402,7 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
                   onClick={() => setComp(comp === c.id ? "" : c.id)}
                 />
                 <Unfold open={comp === c.id}>
-                  <AgentComputerFold computer={c} agent={a} info={x} />
+                  <AgentComputerFold agent={a} info={x} />
                 </Unfold>
               </div>
             );
@@ -1170,7 +1412,7 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
       <Block title={t("manage.roles")}>
           {roles.map((r) => (
             <div key={r.id} className="flex flex-col">
-              <FoldRow id={r.id} face={<RoleFace role={r} size={FACE} />} name={r.name} line={<RoleLine role={r} at={placeOf(r)} className="truncate" />} open={role === r.id} onClick={() => setRole(role === r.id ? "" : r.id)} />
+              <FoldRow id={r.id} face={<RoleFace role={r} size={FACE} />} name={r.name} line={<RoleLine role={r} at={ASKED_HERE} className="truncate" />} open={role === r.id} onClick={() => setRole(role === r.id ? "" : r.id)} />
               <Unfold open={role === r.id}>
                 <RoleFold role={r} gone={() => setRole("")} />
               </Unfold>
@@ -1187,10 +1429,10 @@ function AgentDetail({ a, computers }: { a: Agent; computers: App[] }) {
   );
 }
 
-/** Per-computer agent settings unfolded under a computer row in AgentDetail: "sync new sessions"
- *  toggle (bidirectional with the host app) and, only when the local host app is neither connected
- *  nor auto-discovered, the manual install path fallback. */
-function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Agent; info: ExecAgent }) {
+/** An agent's settings at Iridium's computer, unfolded under its row in AgentDetail: "sync new
+ *  sessions" toggle (bidirectional with the host app) and, only when the local host app is neither
+ *  connected nor auto-discovered, the manual install path fallback. */
+function AgentComputerFold({ agent, info }: { agent: Agent; info: ExecAgent }) {
   const qc = useQueryClient();
   const [syncOn, setSyncOn] = useState(!!info.sync);
   const [savingSync, setSavingSync] = useState(false);
@@ -1213,7 +1455,7 @@ function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Ag
     setSyncOn(next);
     setSavingSync(true);
     try {
-      const got = await api.putAgentConfig(computer.id, agent, { sync: next });
+      const got = await api.putAgentConfig(agent, { sync: next });
       if (got.sync !== undefined) setSyncOn(got.sync);
       void qc.invalidateQueries({ queryKey: ["apps"] });
     } catch (e) {
@@ -1229,7 +1471,7 @@ function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Ag
     if (!dirty || savingPath) return;
     setSavingPath(true);
     try {
-      const got = await api.putAgentConfig(computer.id, agent, { path: pathVal.trim() });
+      const got = await api.putAgentConfig(agent, { path: pathVal.trim() });
       setPathVal(got.path ?? "");
       void qc.invalidateQueries({ queryKey: ["apps"] });
       toast(t("manage.saved"));
@@ -1249,12 +1491,12 @@ function AgentComputerFold({ computer, agent, info }: { computer: App; agent: Ag
       )}
       {info.pathNeeded && (
         <div className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-center sm:gap-3">
-          <label htmlFor={`path-${computer.id}-${agent}`} className="shrink-0 text-sm whitespace-nowrap">
+          <label htmlFor={`path-${agent}`} className="shrink-0 text-sm whitespace-nowrap">
             {t("manage.desktopPath")}
           </label>
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:justify-end">
             <input
-              id={`path-${computer.id}-${agent}`}
+              id={`path-${agent}`}
               type="text"
               value={pathVal}
               disabled={savingPath}

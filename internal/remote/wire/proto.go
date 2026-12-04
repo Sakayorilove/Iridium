@@ -107,15 +107,15 @@ func (h *Hello) ShellOn() bool {
 // CapGrant: grant (GrantParams), Roots in its hello, and it takes the event denied (DeniedEvent).
 // CapPersonas: agent.personas (the personas its host has, to take as a persona of Iridium's).
 // CapPersona: host supports per-session persona override (--persona own).
-// CapRoles: iridium.roles (RolesParams): the roles of the Iridium of its own computer, reached
-// at that one's socket; said only while that Iridium answers as the hello is made.
 const (
 	CapRun      = "run"
 	CapAttach   = "session.attach"
 	CapGrant    = "grant"
 	CapPersonas = "agent.personas"
 	CapPersona  = "session.persona"
-	CapRoles    = "iridium.roles"
+	// CapTerm: terminals (docs/term.md): term.open, term.in, term.resize, term.close, term.list,
+	// term.attach and the events term.out, term.exit. Without it a command line runs by run.
+	CapTerm = "term"
 	// CapWritePart: fs.write.part, fs.write.done and fs.write.drop (WritePartParams): a file
 	// written in pieces of at most MaxRead to a part beside its place, put there whole as it is
 	// done; else one fs.write, its frame within MaxFrame (at most 4 MB).
@@ -143,7 +143,7 @@ type HoldState struct {
 }
 
 // HelloReply answers hello: the name the Iridium knows it by, and the Iridium's version (an
-// ir-computer of another fetches that one's, from <origin>/join/, and asks to restart).
+// executor of an older release fetches that one's and restarts into it, join/update.go).
 type HelloReply struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
@@ -225,6 +225,78 @@ type RunExit struct {
 	Code   *int    `json:"code"`
 	Signal *string `json:"signal,omitempty"`
 	Error  string  `json:"error,omitempty"`
+}
+
+// TermOpen is term.open: a terminal of Cols by Rows opened there, in Cwd ("" its home), running
+// Line by sh, or with no Line its user's shell. Term is this side's ID for it. Agent: an agent's
+// command line (nothing pages in it). Meta is kept with it and given back by term.list. What it
+// writes comes as term.out events, its end as one term.exit; it outlives the connection: what it
+// wrote is kept (the last of it) for term.attach.
+type TermOpen struct {
+	Term  string          `json:"term"`
+	Line  string          `json:"line,omitempty"`
+	Cwd   string          `json:"cwd,omitempty"`
+	Cols  int             `json:"cols"`
+	Rows  int             `json:"rows"`
+	Agent bool            `json:"agent,omitempty"`
+	Meta  json.RawMessage `json:"meta,omitempty"`
+}
+
+// TermIn is term.in: Data typed into terminal Term.
+type TermIn struct {
+	Term string `json:"term"`
+	Data []byte `json:"data"`
+}
+
+// TermSize is term.resize: terminal Term is Cols by Rows now.
+type TermSize struct {
+	Term string `json:"term"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+}
+
+// TermRef is term.close: terminal Term ended (a hangup, then for good).
+type TermRef struct {
+	Term string `json:"term"`
+}
+
+// TermAttach is term.attach: this connection hears of terminal Term from now on, first what it
+// wrote from place From that is still kept, and its end if it has ended.
+type TermAttach struct {
+	Term string `json:"term"`
+	From int64  `json:"from"`
+}
+
+// TermOut is the event term.out: Data, what terminal Term's program wrote, as it came (bytes, cut
+// anywhere); At, its place in all it wrote.
+type TermOut struct {
+	Term string `json:"term"`
+	At   int64  `json:"at"`
+	Data []byte `json:"data"`
+}
+
+// TermExit is the event term.exit, a terminal's last: its program's exit code, or the signal
+// (without "SIG") that ended it; Error, why it could not start.
+type TermExit struct {
+	Term   string `json:"term"`
+	Code   *int   `json:"code"`
+	Signal string `json:"signal,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// TermState is a terminal there, in term.list's answer (TermList): as it was opened, where what
+// is kept of its output starts (Base) and ends (End), and its end if it has ended.
+type TermState struct {
+	TermOpen
+	Started int64     `json:"started"` // ms
+	Base    int64     `json:"base"`
+	End     int64     `json:"end"`
+	Exit    *TermExit `json:"exit,omitempty"`
+}
+
+// TermList is term.list's answer: the terminals there, ended ones for ten minutes.
+type TermList struct {
+	Terms []TermState `json:"terms"`
 }
 
 // Stat is a file there.
@@ -338,29 +410,6 @@ type Persona struct {
 	Description string `json:"description,omitempty"`
 	Text        string `json:"text"`
 	From        string `json:"from,omitempty"`
-}
-
-// RolesParams is iridium.roles: the roles of the Iridium of the executor's own computer that run
-// there (none kept for another of its computers); ID: that one alone.
-type RolesParams struct {
-	ID string `json:"id,omitempty"`
-}
-
-// RolesReply answers iridium.roles: the roles, by that Iridium's order; none: empty.
-type RolesReply struct {
-	Roles []Role `json:"roles"`
-}
-
-// Role is one role of that Iridium's (its api.Role): what it runs (Agent, its default Model and
-// dsh's Preset) and its card (Persona; Avatar, its face as a data: URL, none: it has none).
-type Role struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Agent   string `json:"agent"`
-	Model   string `json:"model,omitempty"`
-	Preset  string `json:"preset,omitempty"`
-	Persona string `json:"persona,omitempty"`
-	Avatar  string `json:"avatar,omitempty"`
 }
 
 // AttachParams is session.attach, from the executor: Content (Satori elements; a string, or one

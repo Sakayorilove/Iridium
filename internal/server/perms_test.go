@@ -16,10 +16,11 @@ import (
 	"github.com/kumoSleeping/iridium/internal/webapp"
 )
 
-// An app a guest (one given less than all before 2026-11-30) sees only the channels whose
-// people name it or its logins: everyone's ("*") does not count. It makes no session, opens no
-// folder and runs no command line. A app not a guest sees every one, as the host does.
-func TestGuestApp(t *testing.T) {
+// Every app is limited, by a fixed rule (kumo, 2026-12-04): it sees only the channels whose
+// people name it or its logins (everyone's, "*", does not count), speaks there and wakes the
+// agents there. It makes no session, opens no folder and runs no command line. The host sees
+// every one.
+func TestAppLimited(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	a, b := filepath.Join(l.work, "a"), filepath.Join(l.work, "b")
@@ -34,10 +35,6 @@ func TestGuestApp(t *testing.T) {
 	l.waitReply("web", inB, "ok: two")
 
 	app := l.newApp("bot")
-	if n := len(l.sessions(app.Token)); n < 2 {
-		t.Fatalf("an app not a guest sees every session: %d", n)
-	}
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
 	if list := l.sessions(app.Token); len(list) != 0 {
 		t.Fatalf("named nowhere, it sees: %+v", list)
 	}
@@ -83,7 +80,7 @@ func TestGuestApp(t *testing.T) {
 	l.want(403, app.Token, "GET", "/v1/internal/folders?path="+a, nil, nil)
 	c := caller{Identity: gate.Identity{App: app.App.ID, Name: "bot"}}
 	if err := l.s.needNonGuest(c); !access.IsDenied(err) {
-		t.Fatalf("an app in 访客模式: %v", err)
+		t.Fatalf("an app: %v", err)
 	}
 	// The host sees both.
 	l.want(200, "socket", "GET", "/v1/internal/sessions/"+inB, nil, nil)
@@ -113,10 +110,10 @@ func TestGuestApp(t *testing.T) {
 		t.Fatal("one login named: that one alone")
 	}
 
-	// Not a guest again: every one.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: false}, nil)
-	if !l.s.seenBy(u2, st(inB)) || l.s.needNonGuest(c) != nil {
-		t.Fatal("not a guest again")
+	// Its TOKEN says it is a guest.
+	var me api.Me
+	if l.want(200, app.Token, "GET", "/v1/internal/me", nil, &me); !me.Guest {
+		t.Fatalf("me: %+v", me)
 	}
 }
 

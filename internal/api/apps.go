@@ -32,10 +32,7 @@ type App struct {
 	Connections int   `json:"connections,omitempty"` // its live connections (a Bot's)
 	CreatedAt   int64 `json:"createdAt,omitempty"`
 	LastSeenAt  int64 `json:"lastSeenAt,omitempty"`
-	// Guest: 访客模式, the app and its logins see only the channels whose people name it or its
-	// logins (docs/api.md "身份"); else every channel. Not the host's, ir_web's or a computer's.
-	Guest     bool  `json:"guest,omitempty"`
-	UsedToday int64 `json:"usedToday"` // tokens of the turns it started today
+	UsedToday   int64 `json:"usedToday"` // tokens of the turns it started today
 	// Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
 	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
 	Device Device `json:"device,omitempty"`
@@ -76,8 +73,8 @@ type Computer struct {
 	Arch string `json:"arch,omitempty"`
 	Home string `json:"home"`
 	Sep  string `json:"sep"`
-	// Agents: those Iridium runs there, as it reported them; Off, turned off in its app's page
-	// (PUT /v1/internal/apps/{id}/agents): not started there, not offered for new sessions.
+	// Agents: those Iridium runs there: the host's own. Another computer's are its own
+	// Iridium's, none here (kumo, 2026-12-04).
 	Agents []ExecAgent `json:"agents"`
 	// Online: its executor is connected; listed as its app's (App.Online), not here.
 	Online bool  `json:"-"`
@@ -91,9 +88,6 @@ type Computer struct {
 	// Grant: it takes a grant (POST /v1/internal/machines/{id}/grant): Shell and Roots widened from
 	// here, confirmed at its terminal.
 	Grant bool `json:"grant,omitempty"`
-	// Roles: an Iridium of its own runs there, whose roles may be started there as they are
-	// (GET /v1/internal/computers/{id}/roles; docs/exec.md iridium.roles).
-	Roles bool `json:"roles,omitempty"`
 	// Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
 	Latency int64 `json:"latency,omitempty"`
 	// Program: what connects it, as its hello says (ir join and its version).
@@ -108,12 +102,6 @@ type Computer struct {
 
 // TypeComputer is the type of an app that paired as a computer (PairRequest.OS said).
 const TypeComputer = "computer"
-
-// AppAgents is PUT /v1/internal/apps/{id}/agents: the agents an app carries that are turned off there.
-// Any it reports later is on till turned off.
-type AppAgents struct {
-	Off []string `json:"off"`
-}
 
 // Login is a login of an app as listed: ir_web's, a browser with a passkey; another app's, as it
 // spoke (Satori-User-ID), waiting till approved (ApprovedAt 0). No secrets.
@@ -132,9 +120,9 @@ type Login struct {
 	ApprovedAt  int64  `json:"approvedAt,omitempty"` // 0: waits to be approved
 	UsedToday   int64  `json:"usedToday"`
 	Device      Device `json:"device,omitempty"`
-	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's are what their app
-	// is. Guilds: a guest's folder groups, each channel in which it enters; Channels: those it was
-	// given one by one (to who manages only).
+	// Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); not said of another app's, limited
+	// as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
+	// enters; Channels: those it was given one by one (to who manages only).
 	Guest    bool     `json:"guest,omitempty"`
 	Guilds   []int64  `json:"guilds,omitempty"`
 	Channels []string `json:"channels,omitempty"`
@@ -240,7 +228,7 @@ type BindPasskey struct {
 }
 
 // DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
-// 续期 (renew); "" from before.
+// 续期 (renew), 命令行 (cli); "" from before.
 type DeviceVia string
 
 const (
@@ -248,6 +236,7 @@ const (
 	ViaDevice  DeviceVia = "device"
 	ViaPasskey DeviceVia = "passkey"
 	ViaRenew   DeviceVia = "renew"
+	ViaCLI     DeviceVia = "cli" // 命令行: ir at a terminal (ir login); only what the chat uses
 )
 
 // DeviceLogin is a device's login (设备登录) of a login of ir_web, as listed: 180 days from when it
@@ -319,6 +308,10 @@ type Apps struct {
 	Logins  []Login         `json:"logins"`
 	Invites []PendingInvite `json:"invites"`
 	Full    bool            `json:"full,omitempty"`
+	// Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
+	Links []ServerLink `json:"links,omitempty"`
+	// Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
+	Joined []Joined `json:"joined,omitempty"`
 }
 
 // Me is GET /v1/internal/me: who calls. App: the app (HostID for the host, WebApp for a browser); Login:
@@ -334,8 +327,8 @@ type Me struct {
 	// Iridium's.
 	Named bool `json:"named,omitempty"`
 	Web   bool `json:"web,omitempty"` // a login of ir_web
-	// Guest: 访客模式, it sees only the channels it is given and manages nothing (docs/api.md
-	// "身份"); the host never.
+	// Guest: it sees only the channels it is given (an app, every one: those whose people name it)
+	// and manages nothing (docs/api.md "身份"); the host never.
 	Guest     bool   `json:"guest,omitempty"`
 	UsedToday int64  `json:"usedToday"`
 	Device    Device `json:"device,omitempty"`
@@ -354,11 +347,6 @@ type NewInvite struct {
 	// Login: 签发 again for this login there (its ID or name): the link logs in one more device
 	// of it; Name, Guest, Guilds and Channels are not read then.
 	Login string `json:"login,omitempty"`
-}
-
-// AppGuest is PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not.
-type AppGuest struct {
-	Guest bool `json:"guest"`
 }
 
 // Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
@@ -396,6 +384,8 @@ type AppToken struct {
 type Token struct {
 	App   App    `json:"app"`
 	Token string `json:"token,omitempty"`
+	// Login: the ID of the login it was given (Iridium's), the one it speaks as.
+	Login string `json:"login,omitempty"`
 }
 
 // NeedKind is what a Need waits for a person to decide.
@@ -415,6 +405,10 @@ const (
 	// NeedMachineGrant: a computer turned down an agent's request (command lines off there, a
 	// path outside its folders): allowed, the computer asks the person at its terminal.
 	NeedMachineGrant NeedKind = "machine_grant"
+	// NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
+	// as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
+	NeedComputerJoin  NeedKind = "computer_join"
+	NeedComputerLeave NeedKind = "computer_leave"
 	// NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
 	// answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
 	NeedAsk NeedKind = "ask"
@@ -488,8 +482,6 @@ type NeedAnswer struct {
 	ForSession bool `json:"forSession,omitempty"`
 	// Name: app_join, app_update allowed as a new app by this name in place of the one asked for.
 	Name string `json:"name,omitempty"`
-	// AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
-	AgentsOff []string `json:"agentsOff,omitempty"`
 	// Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
 	Guest    *bool    `json:"guest,omitempty"`
 	Channels []string `json:"channels,omitempty"`
@@ -507,7 +499,7 @@ type PairRequest struct {
 	OS         string      `json:"os,omitempty"`   // windows | darwin | linux
 	Arch       string      `json:"arch,omitempty"`
 	Program    string      `json:"program,omitempty"`
-	Agents     []ExecAgent `json:"agents,omitempty"`
+	Agents     []ExecAgent `json:"agents,omitempty"` // said by one from before 2026-12-04: not taken
 	Shell      *bool       `json:"shell,omitempty"`
 	NoShell    bool        `json:"noShell,omitempty"`
 	AgentShell bool        `json:"agentShell,omitempty"`
@@ -517,6 +509,12 @@ type PairRequest struct {
 	Wants json.RawMessage `json:"wants,omitempty" tstype:"-"`
 	// Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
 	Login *PairLogin `json:"login,omitempty"`
+	// JoinCode: a computer's join code (POST /v1/internal/computers/code, in the line the page
+	// gave): it is that code's maker's computer at once, nobody asked; never kept or shown.
+	JoinCode string `json:"joinCode,omitempty"`
+	// Logins: the logins another Iridium offers (docs/link.md), approved with it, each by the
+	// ID it says (as a login an app first speaks as later is); not a computer's.
+	Logins []PairLogin `json:"logins,omitempty"`
 	// OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
 	// Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
 	// Iridium's OS user (or one sharing that home). Both as the app says them: not proof.
@@ -537,7 +535,6 @@ type PairLogin struct {
 type ExecAgent struct {
 	Agent      string `json:"agent"`
 	Version    string `json:"version,omitempty"`
-	Off        bool   `json:"off,omitempty"`
 	Sync       *bool  `json:"sync,omitempty"`
 	PathNeeded bool   `json:"pathNeeded,omitempty"`
 	Path       string `json:"path,omitempty"`
@@ -561,22 +558,10 @@ type ComputerAgentState struct {
 type ExternalSession struct {
 	ID        string `json:"id"`
 	Agent     Agent  `json:"agent"`
-	Machine   string `json:"machine,omitempty"` // "" = host
 	Cwd       string `json:"cwd,omitempty"`
 	Title     string `json:"title,omitempty"`
 	UpdatedAt int64  `json:"updatedAt,omitempty"`
 	Archived  bool   `json:"archived,omitempty"`
-}
-
-// DshWorkspace is a folder a new dsh session at a machine may open in (GET
-// /v1/internal/machines/{id}/dsh/workspaces): one of dsh's workspaces there, as DSH Desktop's sidebar
-// has them, else a folder its sessions were in. Path is '/'-separated, as GET /v1/internal/folders gives.
-// Sessions: how many of its sessions Iridium lists (not archived, not kept from it), subagents aside.
-type DshWorkspace struct {
-	Title     string `json:"title"`
-	Path      string `json:"path"`
-	UpdatedAt int64  `json:"updatedAt,omitempty"` // ms
-	Sessions  int    `json:"sessions"`
 }
 
 // Pairing answers a pairing request: the code to show, and the request to ask after.
@@ -585,11 +570,35 @@ type Pairing struct {
 	Request string `json:"request"`
 }
 
+// Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
+// Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
+// 已断开, …).
+type Joined struct {
+	URL       string `json:"url"`
+	Host      string `json:"host"`
+	Connected bool   `json:"connected"`
+	Status    string `json:"status,omitempty"`
+}
+
+// NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
+type NewJoined struct {
+	Address string `json:"address"`
+}
+
+// JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's
+// own (PairRequest.JoinCode), once, till ExpiresAt.
+type JoinCode struct {
+	Code      string `json:"code"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
 // PairState is how a pairing request stands (GET /v1/internal/pair/{request}): pending, allowed (with the
 // TOKEN, given once), denied or expired.
 type PairState struct {
 	Status string `json:"status"`
 	Token  string `json:"token,omitempty"`
+	// Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
+	Login string `json:"login,omitempty"`
 }
 
 // NeedState is how a Need went, as the asker sees it: never a secret.

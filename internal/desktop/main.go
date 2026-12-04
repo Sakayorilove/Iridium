@@ -1,6 +1,6 @@
 // Package desktop is Iridium's desktop app (docs/app.md), part of the one binary: a window on an
 // Iridium's page (at first the one on this computer, which it starts), a tray icon, and this
-// computer joined to the other Iridiums in its list, as ir-computer joins (internal/join).
+// computer joined to the other Iridiums in its list (internal/join).
 // The joins and this computer's Iridium run in the runtime (runtime.go), the window only shows it;
 // with no window (ir serve --join), RunJoins runs the joins alone.
 package desktop
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const usage = "usage: iridium --join <address> [--name <name>] [--roots <dir>,...] [--no-shell] [--agents <agent>,...]\n"
+const usage = "usage: iridium --join <address> [--name <name>] [--roots <dir>,...] [--no-shell]\n"
 
 // Main is the window, with the tray; it returns when the app quits.
 func Main(o Options) int {

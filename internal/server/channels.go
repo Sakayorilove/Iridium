@@ -310,6 +310,19 @@ func (k *calls) current(session string) string {
 	return cs[len(cs)-1].Channel
 }
 
+// queued are the inputs of session's open calls that wait in its queue still: no turn took them.
+func (k *calls) queued(session string) []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var out []string
+	for _, c := range k.load(session) {
+		if !c.Held && waits(k.st, c, nil) {
+			out = append(out, c.Input)
+		}
+	}
+	return out
+}
+
 // answering is session's latest open call whose input its agent had been given (taken: the
 // inputs given before the words it wrote, answers.took): what it wrote answers that call, and is
 // said in its channel. Not one given after (its last turn's words heard late, as the next turn
@@ -518,6 +531,16 @@ func (s *Server) turnEnded(id string, taken []string, self, background bool) {
 	s.closeCalls(id, over)
 	if wait {
 		s.sweepLater(id)
+	}
+	// A call that waited for this turn (another channel's, deliverAs): its own turn now, whether
+	// this one ended by itself or was stopped. A stop pauses what waits in the queue; it was of
+	// this turn, not of the message that waited behind it.
+	if waiting := s.calls.queued(id); len(waiting) > 0 {
+		go func() {
+			if err := s.m.Requeue(context.Background(), id, waiting); err != nil {
+				s.logf("server: %s: the calls that waited for its turn: %v", id, err)
+			}
+		}()
 	}
 }
 
@@ -762,7 +785,14 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 	if _, bare := s.ch.Own(id); len(agents) < 2 && !bare {
 		agents = nil
 	}
-	return agents, s.ch.In(id)
+	in = s.ch.In(id)
+	// Started for a channel and not in it yet (addAgent, launch: its process starts, and the
+	// list is told, before it joins): listed as in it already, or it is drawn as a session of
+	// its own for that moment, a row that comes and goes (kumo, 2026-12-04).
+	if ch, ok := s.joining.Load(id); ok && !slices.Contains(in, ch.(string)) {
+		in = append(slices.Clone(in), ch.(string))
+	}
+	return agents, in
 }
 
 // membersChanged tells the pages a channel's members changed: the list of sessions again, and
@@ -774,6 +804,12 @@ func (s *Server) membersChanged() {
 
 // errNotMember: the caller sees the channel but is not one of its people.
 var errNotMember = &access.Denied{Reason: "not one of this channel's people: it can be read, not spoken in"}
+
+// notInChannel refuses an agent's ir that would speak in (or bring another into) channel ch, which
+// its session is not in: how it joins.
+func (s *Server) notInChannel(c caller, ch string) error {
+	return &access.Denied{Reason: fmt.Sprintf("your session is not in this channel: join it first (ir api POST internal/channels/%s/members session=%s), then say it; there @Nick calls an agent, and its answer calls you", ch, c.session)}
+}
 
 // inChannel checks that c is one of the people of channel ch (docs/channels.md "人"): the host
 // always; an agent of the channel; else the caller's login, as the channel's people name it.
@@ -963,6 +999,13 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	// An agent brings others into a channel it is in; into one it is not in, itself alone.
+	if c.session != "" && c.session != ch && !s.ch.Speaks(ch, c.session) {
+		if full, _ := s.sessionArg(r.Context(), c, req.Session); req.Session == "" || full != c.session {
+			s.error(w, s.notInChannel(c, ch))
+			return
+		}
+	}
 	// A guest: only its turn's agent, a new one into the channel it works for (guest.go).
 	if !s.nonGuest(c) && (req.Session != "" || req.Cwd != "" || !s.launchIn(c, ch, req.Machine)) {
 		s.error(w, errGuest)
@@ -1024,7 +1067,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		}
 	} else {
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Machine: st.Machine, Model: req.Model, Mode: req.Mode,
-			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Role: req.Role, RemoteRole: req.RemoteRole, Persona: req.Persona, Avatar: req.Avatar, ForChannel: true}
+			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, ForChannel: true}
 		if req.Cwd != "" {
 			ns.Machine = req.Machine
 		} else if req.Machine != "" && req.Machine != st.Machine && !(place.IsHost(req.Machine) && st.Machine == "") {
@@ -1034,11 +1077,13 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			// agent started here, with this computer's agent and model.
 			ns.Machine, ns.Cwd = req.Machine, ""
 		}
+		ns.JoinTo = ch
 		var err error
 		if id, err = s.create(ctx, c, ns); err != nil {
 			return "", err
 		}
 		started = true
+		defer s.joining.Delete(id)
 		s.keepSpawned(id, api.Spawned{By: c.session, Channel: ch})
 	}
 	// Its nick with the joining: one that does not join keeps the nick it had.
@@ -1061,52 +1106,39 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	return id, nil
 }
 
-// launch puts session id, just started by session by's agent (ir new), in the channel by works
-// for (docs/channels.md "拉起"): the one whose call it is answering, else its own. It is there as
-// one invited by it (Spawned, recv at). Not joined: the session goes to the archive. first: the words it was started with, given it as a call
-// from by in that channel (as by's own words there would be), its answer said there (kumo,
-// 2026-11-16: not kept in its own session, a face that flashed up and went).
-func (s *Server) launch(c caller, by, id, first string) error {
+// started: session by's agent started session id (ir api channel.create from inside its own).
+// It is a session as any, a row in the list as one a person starts (kumo, 2026-12-04: a channel
+// of its own, not put into the one by works for; that is what inviting does). The agent that
+// made it is in its channel, as whoever makes a group is in it: first, the words it was started
+// with, are said there by by, calling it, and what it answers is said there. by not an agent's
+// session (a person's shell, one gone): as any new session, its words its own.
+func (s *Server) started(c caller, by, id, first string) error {
 	st, err := s.m.State(by)
-	if err != nil || st.Archived || st.Subagent || st.Bare || by == id {
-		// Not an agent's session (a person's shell, one gone): as any new session, its words
-		// its own.
-		return s.firstWords(c, by, id, first)
-	}
-	ch := s.calls.current(by)
-	if ch == "" || !s.ch.Speaks(ch, by) {
-		ch = by
-	}
-	s.keepSpawned(id, api.Spawned{By: by, Channel: ch})
-	m, err := s.ch.Join(ch, id, nil, "", s.harnessOf)
-	if err != nil {
-		if err := s.st.Keep(spawnedKey(id), ""); err != nil {
-			s.logf("server: forgetting where %s was started: %v", id, err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = s.m.ArchiveTree(ctx, id, true)
-		return &createError{err}
-	}
-	s.logf("server: channel %s: %s launched %s as @%s", ch, by, id, m.Nick)
-	s.m.Refresh([]string{ch, id})
-	seq := s.tellMembers(c, ch, fmt.Sprintf("@%s 加入了频道", m.Nick), channel.Event{Type: "join", Member: m.Member, Nick: m.Nick, Name: s.agentName(id)})
-	s.membersChanged()
-	if strings.TrimSpace(first) == "" {
-		return nil
-	}
-	if seq == 0 {
+	if by == "" || by == id || err != nil || st.Archived || st.Subagent || st.Bare {
 		return s.firstWords(c, by, id, first)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	from := session.From(gate.HostID, "@"+s.ch.Nick(by))
-	o := s.originFor(c, by)
-	if _, err := s.deliverTo(ctx, ch, id, seq, first, "", from, nil, s.chain.reach(deliver.From{Session: by}, s.chain.of(ch, by)), &o); err != nil {
-		s.logf("server: channel %s: %s's first words to %s: %v", ch, by, id, err)
+	// Its own row, not hung under the one that started it.
+	if err := s.m.Detach(ctx, id); err != nil {
+		s.logf("server: %s, started by %s: its own row: %v", id, by, err)
+	}
+	m, err := s.ch.Join(id, by, nil, "", s.harnessOf)
+	if err != nil {
+		return &createError{err}
+	}
+	s.logf("server: channel %s: %s, which started it, is in it as @%s", id, by, m.Nick)
+	s.m.Refresh([]string{id, by})
+	s.membersChanged()
+	if strings.TrimSpace(first) == "" {
+		return nil
+	}
+	nick := s.ch.Nick(id)
+	if nick == "" {
 		return s.firstWords(c, by, id, first)
 	}
-	return nil
+	_, err = s.sendAs(ctx, c, s.fromOf(c, by), id, api.Send{Text: "@" + nick + " " + first})
+	return err
 }
 
 // firstWords gives session id, started by session by, the words it was started with, as its
@@ -1117,7 +1149,11 @@ func (s *Server) firstWords(c caller, by, id, first string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	_, err := s.sendAs(ctx, c, s.fromOf(c, by), id, api.Send{Text: first})
+	// The words it is started with are its first, whoever starts it: not an agent speaking in a
+	// channel it is not in (sendAs).
+	from := s.fromOf(c, by)
+	c.session = ""
+	_, err := s.sendAs(ctx, c, from, id, api.Send{Text: first})
 	return err
 }
 
@@ -1235,10 +1271,17 @@ func (s *Server) inSharedChannel(id string) bool {
 // (listsChannel) and a session's (a bare one's row is made whole by bareChannels), unless its
 // record's (rec) are later: its agent's own may not be read into the channel yet. A session alone
 // in its channel: its record's, unless a held message or a person's words are newer, or the last
-// words were taken back.
+// words were taken back; or its agent said words in other channels (docs/relay.md), which its
+// record has too: then its channel's last of its own.
 func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool) {
 	if _, bare := s.ch.Own(id); bare {
 		return nil, false
+	}
+	if !s.listsChannel(id) && s.ch.Marked(id) {
+		if m, ok := s.ch.Latest(id); ok {
+			return s.lastSaid(m), true
+		}
+		return nil, true
 	}
 	if !s.listsChannel(id) {
 		// A held message, or a person's words not in its record yet: its agent writes them there
@@ -1402,14 +1445,16 @@ func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
 	}
 	after := s.ch.People(ch)
 	ev := channel.Event{Type: "people", Everyone: slices.Contains(after, channel.Everyone)}
+	// Added, removed: those who came in or went out, not an entry spelled another way (one login
+	// gathered into everyone or its app's all is still in).
 	for _, p := range after {
 		// The host is one always: its own entry (it chose the people) is not news.
-		if !slices.Contains(before, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
+		if !s.coveredBy(before, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
 			ev.Added = append(ev.Added, p)
 		}
 	}
 	for _, p := range before {
-		if !slices.Contains(after, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
+		if !s.coveredBy(after, p) && p != channel.Everyone && !strings.HasPrefix(p, gate.HostID+"/") {
 			ev.Removed = append(ev.Removed, p)
 		}
 	}
@@ -1455,19 +1500,7 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 			failed = cmp.Or(failed, err)
 		}
 	}
-	for _, a := range setup.Agents {
-		if _, err := s.addAgent(ctx, c, id, st, a); err != nil {
-			// The channel is made and stays; it says who is not in it and why (kumo, 2026-11-18:
-			// answered with an error, the page stayed where it was and each press made another).
-			s.logf("server: channel %s: adding %s: %v", id, a.Agent, err)
-			who := cmp.Or(a.Nick, string(a.Agent), a.Role, a.Session)
-			if a.Machine != "" {
-				info, _ := s.gate().Endpoint(a.Machine)
-				who += "（" + cmp.Or(info.Name, a.Machine) + "）"
-			}
-			s.sat.Note(id, fmt.Sprintf("%s 未加入：%s", who, s.MaskText(err.Error())), c.ID(), nil)
-		}
-	}
+	s.addOthers(ctx, c, id, st, setup.Agents)
 	s.membersChanged()
 	if strings.TrimSpace(first) != "" {
 		if _, err := s.sendAs(ctx, c, s.fromOf(c, ""), id, api.Send{Text: first}); err != nil {
@@ -1477,36 +1510,52 @@ func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.Chann
 	return failed
 }
 
+// addOthers puts agents in new channel id (st: its state). One that cannot be started leaves the
+// channel without it: the channel is made and stays, and says who is not in it and why (kumo,
+// 2026-11-18: answered with an error, the page stayed where it was and each press made another).
+func (s *Server) addOthers(ctx context.Context, c caller, id string, st *api.SessionState, agents []api.NewMember) error {
+	for _, a := range agents {
+		if _, err := s.addAgent(ctx, c, id, st, a); err != nil {
+			s.logf("server: channel %s: adding %s: %v", id, a.Agent, err)
+			who := cmp.Or(a.Nick, string(a.Agent), a.Role, a.Session)
+			if a.Machine != "" {
+				info, _ := s.gate().Endpoint(a.Machine)
+				who += "（" + cmp.Or(info.Name, a.Machine) + "）"
+			}
+			s.sat.Note(id, fmt.Sprintf("%s 未加入：%s", who, s.MaskText(err.Error())), c.ID(), nil)
+		}
+	}
+	return nil
+}
+
 // choicesTried is how many sessions of a kind are asked for their models, the latest first.
 const choicesTried = 30
 
 // probeWait is how long agentChoices waits for a kind's models asked of the agent where none of
-// its sessions there said them: a Claude starting at another computer, its answer relayed.
+// its sessions said them.
 const probeWait = 20 * time.Second
 
-// agentChoices is what a new agent of kind {agent} may be started with: at ?machine= (none:
-// here), or where ?channel= runs. No harness lists its models before it runs, so they are those
-// the latest hosted session of the kind there has; none there (kumo, 2026-12-01: a Claude added
-// at another computer had no model to pick), with ?probe=1 (on intent only) the agent's own
-// there, its process started and asked (session.ProbeModels), kept as a session's would be. One
-// that cannot be asked: none, and the page adds it as it is.
+// agentChoices is what a new agent of kind {agent} may be started with, on this computer (an
+// agent runs nowhere else). No harness lists its models before it runs, so they are those the
+// latest hosted session of the kind has; none (kumo, 2026-12-01: a Claude added had no model to
+// pick), with ?probe=1 (on intent only) the agent's own, its process started and asked
+// (session.ProbeModels), kept as a session's would be. One that cannot be asked: none, and the
+// page adds it as it is.
 func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	kind, machine := api.Agent(r.PathValue("agent")), r.URL.Query().Get("machine")
+	kind, machine := api.Agent(r.PathValue("agent")), ""
 	if ch := r.URL.Query().Get("channel"); ch != "" {
-		_, st, err := s.seeingChannel(c, ch)
-		if err != nil {
+		if _, _, err := s.seeingChannel(c, ch); err != nil {
 			s.error(w, err)
 			return
 		}
-		machine = st.Machine
 	}
 	out := api.AgentChoices{Models: []api.Model{}, Efforts: []string{}}
 	// What one said last, kept (keepChoices), at once (kumo, 2026-11-15: the invite menu's models
 	// pop as the chat's own do); the sessions are asked after, for the next time.
 	if kept := s.st.Kept(choicesKey(kind, machine)); kept != "" && json.Unmarshal([]byte(kept), &out) == nil && len(out.Models) > 0 {
 		out.Presets = s.presetsAt(r.Context(), kind, machine)
-		out.Attached = s.m.StartKeys(kind, machine)
+		out.Attached = s.m.StartKeys(kind)
 		s.nameChoices(&out, kind, machine)
 		reply(w, http.StatusOK, out)
 		// One asking of a kind at a place at a time: each makes the whole list, and a menu's
@@ -1528,13 +1577,13 @@ func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if got == nil {
-		got = s.probeChoices(r.Context(), kind, machine, r.URL.Query().Get("probe") == "1")
+		got = s.probeChoices(r.Context(), kind, r.URL.Query().Get("probe") == "1")
 	}
 	if got != nil {
 		out = *got
 	}
 	out.Presets = s.presetsAt(r.Context(), kind, machine)
-	out.Attached = s.m.StartKeys(kind, machine)
+	out.Attached = s.m.StartKeys(kind)
 	s.nameChoices(&out, kind, machine)
 	reply(w, http.StatusOK, out)
 }
@@ -1597,7 +1646,10 @@ func (s *Server) presetsAt(ctx context.Context, kind api.Agent, machine string) 
 	ask := func(ctx context.Context, wait time.Duration) (*api.Presets, error) {
 		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
-		p, err := s.m.PagePresets(ctx, kind, machine)
+		if machine != "" {
+			return nil, nil // of a session that ran at another computer: what was kept
+		}
+		p, err := s.m.PagePresets(ctx, kind)
 		if err != nil || len(p.Presets) == 0 {
 			return nil, err
 		}
@@ -1662,16 +1714,16 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 	return nil, nil
 }
 
-// probeChoices are the models and efforts of kind at machine as the agent there says them
-// (session.ProbeModels), kept (choicesKey); nil when it cannot say them in time, or at all (an
-// executor without the agent, one turned off, agy), or within a failure's backoff. start: asked
-// for on intent (?probe=1: the page's + or a computer's key pointed at or pressed), its process
-// started there if need be; else only what a probe said lately, nothing started (a page's reading
-// ahead as it idles).
-func (s *Server) probeChoices(ctx context.Context, kind api.Agent, machine string, start bool) *api.AgentChoices {
+// probeChoices are the models and efforts of kind as the agent says them (session.ProbeModels),
+// kept (choicesKey); nil when it cannot say them in time, or at all (not installed, agy), or
+// within a failure's backoff. start: asked for on intent (?probe=1: the page's + pointed at or
+// pressed), its process started if need be; else only what a probe said lately, nothing started
+// (a page's reading ahead as it idles).
+func (s *Server) probeChoices(ctx context.Context, kind api.Agent, start bool) *api.AgentChoices {
+	const machine = ""
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.probeWait, probeWait))
 	defer cancel()
-	models, efforts, err := s.m.ProbeModels(ctx, kind, machine, start)
+	models, efforts, err := s.m.ProbeModels(ctx, kind, start)
 	if err != nil || len(models) == 0 {
 		return nil
 	}
@@ -1782,9 +1834,11 @@ const greetAsk = " 邀请你加入了这个频道。用一两句话跟大家打�
 // is one too (setPeople).
 var DefaultPeople = []string{channel.AppMember(api.WebApp), channel.AppMember(gate.HostID)}
 
-// setPeople makes people channel ch's, c with them (the host is one always).
+// setPeople makes people channel ch's, c with them (the host is one always). Not an app's login
+// (an agent's ir in a turn an app began): an app is among a channel's people only as one not a
+// guest names it (kumo, 2026-12-04: every app limited).
 func (s *Server) setPeople(c caller, ch string, people []string) error {
-	if len(people) > 0 && !slices.Contains(people, channel.Everyone) && !c.Host() {
+	if len(people) > 0 && !slices.Contains(people, channel.Everyone) && c.App == gate.WebApp {
 		if me := memberOf(c); !slices.Contains(people, me) && !slices.Contains(people, channel.AppMember(c.App)) {
 			people = append(people, me)
 		}
@@ -1801,40 +1855,13 @@ func (s *Server) setPeople(c caller, ch string, people []string) error {
 }
 
 // setNewPeople makes the people of channel ch, just made by c, people; none named, the
-// DefaultPeople and c's app (a Bot that makes one speaks in it, as any of its logins).
-// An app's login that makes a channel is one of its people from the start, so that it hears the
-// channel it made (kumo, 2026-12-02: an app hears the channels it is in; everyone is no one's):
-// "everyone" asked by it is the DefaultPeople and it.
+// DefaultPeople. An app makes no channel (kumo, 2026-12-04), nor is one of a channel an agent
+// of its turn starts.
 func (s *Server) setNewPeople(c caller, ch string, people []string) error {
-	app := !c.Host() && c.App != "" && c.App != gate.WebApp
-	if len(people) == 0 || app && slices.Contains(people, channel.Everyone) {
-		people = slices.DeleteFunc(slices.Clone(people), func(p string) bool { return p == channel.Everyone })
-		for _, p := range DefaultPeople {
-			if !slices.Contains(people, p) {
-				people = append(people, p)
-			}
-		}
-		if m := channel.AppMember(c.App); app && !slices.Contains(people, m) {
-			people = append(people, m)
-		}
-	}
-	return s.setPeople(c, ch, people)
-}
-
-// appFirstWords makes app login c one of channel id's people when its words are the channel's first
-// (kumo, 2026-12-02): it hears what answers them; "everyone" there is the DefaultPeople and it.
-func (s *Server) appFirstWords(c caller, id string) {
-	if c.Host() || c.App == "" || c.App == gate.WebApp || s.ch == nil || s.ch.End(id) > 0 || s.enters(c, id, func() (int64, bool) { return 0, false }) {
-		return
-	}
-	people := slices.DeleteFunc(s.ch.People(id), func(p string) bool { return p == channel.Everyone })
 	if len(people) == 0 {
 		people = slices.Clone(DefaultPeople)
 	}
-	people = append(people, memberOf(c))
-	if err := s.ch.SetPeople(id, people, s.harnessOf); err != nil {
-		s.logf("server: %s, its first words' app %s: %v", id, memberOf(c), err)
-	}
+	return s.setPeople(c, ch, people)
 }
 
 func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
@@ -2208,11 +2235,20 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
-	if c.byAgent() {
-		forbid(w, errors.New("an agent's ir may not change a channel's members"))
+	member := r.PathValue("member")
+	// An agent of the channel takes an agent out as a person does, itself too (kumo, 2026-12-04:
+	// its ir was refused, and one done with its work stayed till a person pressed 移出). It
+	// archives only a session it started itself; the people it never changes.
+	if c.byAgent() && !s.ch.Speaks(ch, c.session) {
+		forbid(w, errors.New("an agent's ir changes the members of a channel its agent is in"))
 		return
 	}
-	member := r.PathValue("member")
+	if id, _ := store.SessionOfMember(member); c.byAgent() && r.URL.Query().Get("archive") == "1" {
+		if sp := s.spawnedOf(id); c.session == "" || sp == nil || sp.By != c.session {
+			forbid(w, errors.New("an agent's ir archives only a session it started itself; without archive the member is only taken out"))
+			return
+		}
+	}
 	// Agents alone: the people are set whole (PUT …/people), which keeps whoever sets them in.
 	if _, ok := store.SessionOfMember(member); !ok {
 		refuse(w, http.StatusBadRequest, "bad_request", "member: an agent (agent:<session>); the people are set with PUT …/people")
@@ -2393,14 +2429,6 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	if tag := s.m.SourceTag(from); tag != "" {
 		u.Name = tag
 	}
-	// Another session's agent, not of the channel, writing to it with ir: its words are that
-	// agent's, drawn and counted as its, not as the login its turn acts for (kumo, 2026-11-21: a
-	// letter from another session showed as his). Whom it wakes is as for a letter: as before.
-	outsider := ""
-	if sender == "" && c.session != "" && c.session != ch {
-		outsider = c.session
-		u = satori.User{ID: store.AgentMember(outsider)}
-	}
 	unseen := ""
 	var given int64 // how far the agent that speaks has been given the channel, once this is sent
 	if sender != "" {
@@ -2473,12 +2501,9 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	}
 	// An agent's words are an agent's (kind "said"), marked as sent; its turn's last are final.
 	// A person's that wake no agent of a session's own channel are held for it (heldWords).
-	of := channel.Data{Quote: quote, Sent: sender != "" || outsider != "", Final: sender != "" && final}
-	if !s.multi(ch) && sender == "" && outsider == "" && !slices.Contains(wake, ch) {
+	of := channel.Data{Quote: quote, Sent: sender != "", Final: sender != "" && final}
+	if !s.multi(ch) && sender == "" && !slices.Contains(wake, ch) {
 		of.Held = true
-	}
-	if outsider != "" {
-		of.Session = outsider
 	}
 	// Its files, as the page draws them (the words given to the agents name them already).
 	of.Files = s.files.Refs(ch, req.Attachments)
@@ -2498,6 +2523,8 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	var seq int64
 	if relay != nil && relay.twin != 0 {
 		seq = s.sat.Settle(st.Session, relay.twin, req.ID, req.Text, lk.origin, of)
+	} else if req.Twin != 0 && sender == "" {
+		seq = s.sat.SettleInput(st.Session, req.Twin, req.ID, req.Text, lk.origin, of)
 	}
 	if seq == 0 {
 		seq = s.sat.Input(st.Session, req.ID, req.Text, u, lk.origin, of)
@@ -2510,18 +2537,11 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	if sender == "" {
 		author = readerOf(c)
 	}
-	if outsider != "" {
-		author = store.AgentMember(outsider)
-	}
 	named := s.names(ch, seq, req.Text, author)
 	// Said: a person's begins a new run.
 	if sender == "" {
 		lk = s.chain.person(ch, c.ID())
-		if outsider != "" {
-			go s.heard(ch, seq, req.Text, author, cmp.Or(s.ch.Nick(outsider), s.m.SourceTag(from)), lk)
-		} else {
-			go s.heard(ch, seq, req.Text, readerOf(c), u.Name, lk)
-		}
+		go s.heard(ch, seq, req.Text, readerOf(c), u.Name, lk)
 	} else {
 		if final {
 			go s.heard(ch, seq, req.Text, store.AgentMember(sender), s.ch.Nick(sender), lk)
@@ -2553,7 +2573,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		s.unnames(ch, seq, named)
 		return api.SendReply{}, firstErr
 	}
-	if s.multi(ch) && sender == "" && outsider == "" && len(namedNicks) == 0 {
+	if s.multi(ch) && sender == "" && len(namedNicks) == 0 {
 		s.overhear(ctx, ch, seq, req.Text, of.Files, u.Name, wake, list)
 	}
 	if sender != "" {
@@ -2760,8 +2780,7 @@ func (s *Server) deliverTo(ctx context.Context, ch, to string, seq int64, said, 
 func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, input, from string, images []agent.Image, lk link, react *assemble.Reaction, origin *gate.Identity) (bool, error) {
 	// One at a time for an agent: each is given what it has not seen, once.
 	defer s.chain.lock(to)()
-	said = satori.ForwardWords(said) // a forward in it as lines
-	said = s.farAttachments(ctx, to, ch, said) // at another computer: its attachments there
+	said = satori.ForwardWords(said)           // a forward in it as lines
 	list, by := s.agentsOf(ch)
 	me, ok := by[to]
 	if !ok {
@@ -2873,9 +2892,28 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	// The standing words again only when they changed, were never given here, or may be gone
 	// from the agent's context since (a compaction): docs/channels.md "增量".
 	static := assemble.ChannelStaticKey(cc)
-	if last, sameCh, ok := s.lastInjection(to, ch); ok && last.Static == static && !s.compactedSince(to, last.Line) {
+	last, sameCh, known := s.lastInjection(to, ch)
+	known = known && !s.compactedSince(to, last.Line)
+	if known && last.Static == static {
 		cc.Brief = true
 		cc.SameChannel = sameCh
+	}
+	// The terminals still running, its own and the channel's (docs/term.md "给 agent 的话"): told
+	// when they are not the ones it knows of, and those ended since with them. Not with a
+	// reaction, which is kept as no turn's words.
+	var termIDs []string
+	if react == nil {
+		running := s.termsFor(to, ch, origin)
+		for _, t := range running {
+			termIDs = append(termIDs, t.ID)
+		}
+		var told []string
+		if known {
+			told = last.Terms
+		}
+		if !slices.Equal(told, termIDs) {
+			cc.Terms, cc.TermsEnded = running, s.termsEnded(told, termIDs)
+		}
 	}
 	var in assemble.Injection
 	if react != nil {
@@ -2897,7 +2935,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	}
 	id := session.NewInputID()
 	rec := in.Record()
-	rec.Static, rec.Full, rec.Line = static, !cc.Brief, line
+	rec.Static, rec.Full, rec.Line, rec.Terms = static, !cc.Brief, line, termIDs
 	if rec, err := json.Marshal(rec); err == nil {
 		if err := s.st.AddInjection(store.Injection{Session: to, Channel: ch, Input: id, Seq: seq, At: givenAt, Record: string(rec)}); err != nil {
 			s.logf("server: channel %s: keeping what %s was given: %v", ch, to, err)
@@ -2908,7 +2946,18 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	if origin != nil {
 		s.noteInput(to, id, *origin)
 	}
-	_, queued, err := s.m.SendAs(ctx, to, id, in.String(), from, true, images...)
+	// At work for another channel: not joined into that turn. It waits for the turn's end and is
+	// a turn of its own after it, so that what the agent writes for each channel is said in that
+	// channel (kumo, 2026-12-05: joined into the turn, all it wrote from then on, the answer to
+	// the first channel too, was said in the second). For the channel it is at work for, and in
+	// a turn no channel called it for, it joins the turn as before.
+	steer := true
+	if taken, self := s.answers.given(to); !self {
+		if c, ok := s.answering(to, taken, false); ok && c.Channel != ch {
+			steer = false
+		}
+	}
+	_, queued, err := s.m.SendAs(ctx, to, id, in.String(), from, steer, images...)
 	if err != nil {
 		s.unnoteInput(id)
 		// Not given: not kept as given, or the next time would take the standing words as had.
@@ -3015,14 +3064,30 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 	for _, m := range rows {
 		// One an agent is writing now is not said yet: it, and what came after it, is given
 		// once it is whole (docs/next/ui.md).
-		if m.D.Writing && m.Author != me.Member {
+		if m.D.Writing && m.Author != me.Member && m.SaidIn == "" {
 			break
 		}
 		upTo = max(upTo, m.Seq)
 		if m.Author == me.Member || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 			continue
 		}
+		// An ask of an agent of another Iridium (satori applive.go): a card for the people here,
+		// not its login's words.
+		if m.D.Far && m.D.Asked != nil {
+			continue
+		}
 		id, agent := store.SessionOfMember(m.Author)
+		if m.SaidIn != "" {
+			// Its agent's words said in another channel (docs/relay.md): not said here; what it
+			// did for them is still what it did meanwhile.
+			if a := m.D.Activity; agent && a != nil {
+				if work[id] == nil {
+					work[id] = &activity.Activity{}
+				}
+				work[id].Sum(*a)
+			}
+			continue
+		}
 		msgs = append(msgs, strategy.Msg{Seq: m.Seq, Who: whoOf(m, by), Agent: agent, Text: fileNames(satori.ForwardWords(m.Text), m.D.Files), At: m.At})
 		if me.Nick != "" && len(deliver.Mentions(m.Text, []string{me.Nick})) > 0 {
 			named = true
@@ -3182,7 +3247,8 @@ func (s *Server) passOn(m channel.Message, sender string) {
 // writes is said where it was called, as a person answers where they were spoken to (kumo,
 // 2026-11-17). Which inputs it had been given by then is taken now, in order with its words;
 // the rest is done in its turn of answers, after what it wrote before and before its turn's end
-// closes the call.
+// closes the call. Said there, m is no part of its own channel any more (marked: docs/relay.md);
+// so too where those words were said there already (the same words read twice).
 func (s *Server) answer(id string, m channel.Message) {
 	taken, self := s.answers.given(id)
 	text, nick, final := m.Text, s.ch.Nick(id), m.D.Final
@@ -3192,7 +3258,14 @@ func (s *Server) answer(id string, m channel.Message) {
 		c, ok := s.answering(id, taken, self)
 		// Its own channel may have the same words twice (heard live, then read from its record
 		// as another): they are said for a call once.
-		ok = ok && c.Channel != m.Channel && s.ch.Speaks(c.Channel, id) && s.answers.first(id, c, text, m.Seq)
+		there := ok && c.Channel != m.Channel && s.ch.Speaks(c.Channel, id)
+		ok = there && s.answers.first(id, c, text, m.Seq)
+		// Marked in its own channel only (what an agent writes is written there first).
+		mark := func(where string) {
+			if m.Channel == id {
+				s.sat.SaidElsewhere(id, m.Seq, where)
+			}
+		}
 		w := &written{final: final}
 		if ok {
 			if st, err := s.m.State(id); err == nil {
@@ -3208,6 +3281,9 @@ func (s *Server) answer(id string, m channel.Message) {
 				whole := m
 				whole.D.Writing = false
 				s.sat.TwinNow(tw.channel, tw.seq, whole, false, "")
+				mark(tw.channel)
+			} else if there {
+				mark(c.Channel) // said there already
 			}
 			return
 		}
@@ -3218,10 +3294,13 @@ func (s *Server) answer(id string, m channel.Message) {
 		defer cancel()
 		if rep, err := s.sendChannelAs(ctx, caller{Identity: localIdentity, socket: true, agent: true, session: id}, session.From(gate.HostID, "@"+nick), c.Channel, api.Send{Text: text}, w); err != nil {
 			s.logf("server: channel %s: saying what %s wrote: %v", c.Channel, id, err)
-		} else if rep.Seq != 0 && (!has || tw.channel != c.Channel) {
-			// Record the message made here as m's twin so any work added to m after this updates
-			// this message instead of making a second one.
-			s.twins.put(id, m.Seq, twin{c.Channel, rep.Seq})
+		} else if rep.Seq != 0 {
+			if !has || tw.channel != c.Channel {
+				// Record the message made here as m's twin so any work added to m after this
+				// updates this message instead of making a second one.
+				s.twins.put(id, m.Seq, twin{c.Channel, rep.Seq})
+			}
+			mark(c.Channel)
 		}
 	})
 }
@@ -3704,6 +3783,8 @@ func (s *Server) liveSaid(m channel.Message, passing bool) {
 		}
 		if seq := s.sat.Twin(c.Channel, m, s.chain.of(c.Channel, id).origin); seq != 0 {
 			s.twins.put(id, m.Seq, twin{c.Channel, seq})
+			// Said there as it is written: no part of its own channel (docs/relay.md).
+			s.sat.SaidElsewhere(id, m.Seq, c.Channel)
 		}
 	})
 }

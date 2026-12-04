@@ -50,3 +50,4 @@ export function grouped<T extends { id: string }>(u: Usage | undefined, xs: read
   }
   return [...out].filter(([, list]) => list.length > 0).map(([id, list]) => ({ id, xs: list }));
 }
+

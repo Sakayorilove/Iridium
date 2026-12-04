@@ -74,6 +74,17 @@ type SendOpts struct {
 	ID string `json:"id,omitempty"`
 	// Quote: the message it answers, from its <quote id="…"/> (api.Send's).
 	Quote int64 `json:"-"`
+	// Writing: an app's login begins a message it is still writing (applive.go): not sent yet.
+	Writing bool `json:"writing,omitempty"`
+	// Ask: an app's login says an ask of its agent (applive.go): the ask itself (api.Ask).
+	// With it: Asked, what it asked (channel.Asked), kept past its close; For, the user here it
+	// is for.
+	Ask   json.RawMessage `json:"ask,omitempty"`
+	Asked json.RawMessage `json:"asked,omitempty"`
+	For   string          `json:"for,omitempty"`
+	// Twin: the message of the channel these words are already, written there live by their
+	// sender (applive.go): the one sent, no other made.
+	Twin int64 `json:"-"`
 }
 
 // Resolver is a Backend that takes a session's id as a caller may write it: whole or the start
@@ -187,6 +198,7 @@ type RecordGuard interface {
 // Service serves /v1/ and turns the sessions' notices into events.
 type Service struct {
 	names namedCache // Named, a moment kept (mentions.go)
+	alive appLives   // what apps are writing now (applive.go)
 	b     Backend
 	logf  func(string, ...any)
 	out   *outbox
@@ -224,6 +236,11 @@ type Service struct {
 	picks   map[string]map[int][]string // an ask's card: the options pressed so far, by group
 	words   map[string]map[int]string   // an ask's card: own words so far, by group
 	live    map[string]*saying          // session: what its agent is at in its turn (live.go); the worker's
+
+	// emu: an event of a message is looked at (elsewhere) and kept in the outbox, or a message
+	// marked as said elsewhere and its taking away kept (SaidElsewhere), one at a time: none is
+	// told after the taking away that should have come before it.
+	emu sync.Mutex
 }
 
 // OnSaid has f told each thing an agent says in a channel, after the event of it is kept; f
@@ -530,6 +547,26 @@ func (s *Service) logins(app string, sns map[string]int64) []Login {
 const Platform = "iridium"
 
 // person: app's logins are people (the page's, the host's), not a bot of an app.
+// Asider is a Backend that knows the sessions that are no channel of their own (docs/relay.md):
+// started for a channel and still in it, nobody having spoken in their own; or with nothing in
+// their own but what their agent said in other channels (marked: LogData.SaidIn). Their agents'
+// words are said in the channels that call them; the copy in their own is no conversation. To
+// all but the page such a session is not listed, its own channel reads empty and tells of no
+// message, unless all of it is asked for (_data.all).
+type Asider interface {
+	Aside(session string) bool
+}
+
+// aside: session is such a one, and c is not the page (a login of ir_web, the host's own
+// window): an app, or ir (Self).
+func (s *Service) aside(c Caller, session string) bool {
+	if person(c.App) && c.Self == nil {
+		return false
+	}
+	a, ok := s.b.(Asider)
+	return ok && a.Aside(session)
+}
+
 func person(app string) bool { return app == "ir_web" || app == "local" }
 
 // samePlatform: what Satori-Platform says names app.

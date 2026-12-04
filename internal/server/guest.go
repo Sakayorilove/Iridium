@@ -20,8 +20,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of ir_web,
-// an agent in a turn one started, an app in 访客模式. It sees only its channels (perms.go
+// What a guest may do (docs/api.md "身份"; kumo, 2026-11-30): a guest login of ir_web, an app
+// (its TOKEN and its logins: every one, kumo 2026-12-04), an agent in a turn one of them started.
+// It sees only its channels (perms.go
 // seenBy) and the people who share one with it; there it speaks, names and wakes the agents
 // already in it, and answers the questions of turns it started itself. It makes no
 // channel or session (but an agent in its turn starts one into the channel it works for), adds
@@ -45,7 +46,7 @@ var unattendedModes = []string{"auto", "dontAsk", "bypassPermissions", "danger-f
 const unknownOrigin = "\x00unknown"
 
 // errGuest: what a guest may not do.
-var errGuest = &access.Denied{Reason: "not for a guest, its agents, or an app in 访客模式"}
+var errGuest = &access.Denied{Reason: "not for a guest, an app or their agents"}
 
 // grantable: channel id may be given to a guest: a channel of its own (not an agent's
 // session, whose state is the agent's record, its work everywhere), not two people's.
@@ -207,16 +208,12 @@ func (s *Server) launchIn(c caller, ch string, machine string) bool {
 	return err == nil && (machine == "" || machine == st.Machine)
 }
 
-// launches: c, a guest, starts session req from its agent's session (ir new, alone): it
-// goes into the channel that agent works for, which must be one c enters.
+// launches: c, a guest, starts session req from its agent's session: only as a member it adds
+// to the channel that agent works for, which c enters (memberAdd, launchIn). A session of its
+// own (channel.create: a channel apart, kumo 2026-12-04; put into that channel before) a guest
+// makes none, by its agent neither.
 func (s *Server) launches(c caller, req *api.NewSession) bool {
-	if req.Agent == "" || req.Members != nil || req.Caller != c.session {
-		return false
-	}
-	if req.ForChannel {
-		return true // memberAdd checked where (launchIn)
-	}
-	return s.launchIn(c, s.calls.current(c.session), req.Machine)
+	return req.Agent != "" && req.Members == nil && req.Caller == c.session && req.ForChannel
 }
 
 // mayAnswerAsGuest: c, a guest, answers ask request of session id: a person (no agent), a
@@ -334,20 +331,37 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 	s.membersChanged()
 }
 
+// guestPerson: people entry p names one guest login of ir_web, which its own name alone brings
+// into a channel (everyone or ir_web's all do not); its ID.
+func (s *Server) guestPerson(p string) (string, bool) {
+	app, login, ok := strings.Cut(p, "/")
+	if !ok || app != gate.WebApp || login == "*" {
+		return "", false
+	}
+	if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
+		return "", false
+	}
+	return login, true
+}
+
+// coveredBy: people entry p is among people: named, or (not a guest) everyone or its app's all
+// are.
+func (s *Server) coveredBy(people []string, p string) bool {
+	if slices.Contains(people, p) {
+		return true
+	}
+	if _, ok := s.guestPerson(p); ok {
+		return false
+	}
+	app, _, _ := strings.Cut(p, "/")
+	return slices.Contains(people, channel.Everyone) || slices.Contains(people, channel.AppMember(app))
+}
+
 // entriesFollow: channel ch's people, before and after, were set by one not a guest in person:
 // a guest login of ir_web named in them now (by its own name) enters ch, one no longer named
 // does not.
 func (s *Server) entriesFollow(ch string, before, after []string) {
-	guest := func(p string) (string, bool) {
-		app, login, ok := strings.Cut(p, "/")
-		if !ok || app != gate.WebApp || login == "*" {
-			return "", false
-		}
-		if _, ok := s.gate().Endpoint(login); !ok || s.loginAccessOf(login).nonGuest {
-			return "", false
-		}
-		return login, true
-	}
+	guest := s.guestPerson
 	change := func(id string, in bool) {
 		chs := slices.Clone(s.loginAccessOf(id).channels)
 		if in == slices.Contains(chs, ch) || in && !s.grantable(ch) {
@@ -653,5 +667,5 @@ func (s *Server) draftToldIn(c caller, id string) bool {
 }
 
 // watchesNeeds: c's stream carries "needs": a person who manages (all of them, needsFor), or one
-// a guest (its own turns' questions alone, needsFor). Not a non-guest app's.
+// a guest or an app (its own turns' questions alone, needsFor).
 func (s *Server) watchesNeeds(c caller) bool { return s.panel(c) || !s.nonGuest(c) && !c.byAgent() }

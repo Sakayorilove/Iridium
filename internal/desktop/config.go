@@ -20,9 +20,8 @@ type Server struct {
 	Local bool `json:"local,omitempty"`
 	Off   bool `json:"off,omitempty"` // not joined (still shown when chosen)
 	// What it may do here (docs/exec.md): no command lines; only these folders ("": all).
-	NoShell   bool     `json:"noShell,omitempty"`
-	Roots     []string `json:"roots,omitempty"`
-	AgentsOff []string `json:"agentsOff,omitempty"` // the agents it may not start here, by name
+	NoShell bool     `json:"noShell,omitempty"`
+	Roots   []string `json:"roots,omitempty"`
 	// LoggedIn: the window was logged in to it (its cookie there); till its page says otherwise,
 	// it is opened at once, not the app's login page.
 	LoggedIn bool `json:"loggedIn,omitempty"`
@@ -41,6 +40,11 @@ type Server struct {
 	Proxy bool `json:"proxy,omitempty"`
 	// AlwaysAllow: what this Iridium asks for here is allowed, not asked (the panel's 以后都允许).
 	AlwaysAllow bool `json:"alwaysAllow,omitempty"`
+	// Code: a join code of this Iridium, to come in by (the line its page gave, or its page in
+	// the app's window, logged in): used once, then gone from here. Card: with no code, it pairs
+	// by a card a person there allows (an agent here asked to join it).
+	Code string `json:"code,omitempty"`
+	Card bool   `json:"card,omitempty"`
 }
 
 // Config is the app's own, kept on this computer: what it joins and how. What an Iridium may do

@@ -7,7 +7,7 @@
 // thoughts folded to a line.
 import { LongWords } from "./longwords";
 import { Forwards } from "./forwardcard";
-import { msgWords, splitForwards } from "./forward";
+import { fwdFileRefs, msgWords, splitForwards } from "./forward";
 import { linesOf } from "./channel/folds";
 import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, Reply, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
 import { Copyable } from "./copyable";
@@ -26,6 +26,7 @@ import { api } from "../api/client";
 import type { Block, Device, FileRef, Result } from "../api/types.gen";
 import type { Sent } from "../chats";
 import { errText, toast } from "../toast";
+import { showTerm, termAhead, termNamed, termState, useTerms } from "../tty/open";
 import { t } from "../i18n";
 import { agentName, Avatar, Badge, cn, IconKey, Logo, own, PopSurface, tilde, Tip, titleOf, useEver, useLongPress, useMenuAt, PopoverPortal } from "../ui";
 import { useHome, useMachines } from "../data";
@@ -265,7 +266,7 @@ function Face({ who }: { who: You | From }) {
  *  face's right button (a finger held down) opens, at that point. bare: under the head of the one before it
  *  from the same sender (docs/next/ui.md §1.5): no face nor name, their room kept. */
 type FaceMenu = (at: { x: number; y: number } | null, close: () => void) => ReactNode;
-const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: number; jump?: () => void; left?: boolean; card?: ReactNode; menu?: FaceMenu; under?: ReactNode; bare?: boolean; children: ReactNode }>(function Sender({ who, time, n, jump, left, card, menu, under, bare, children }, ref) {
+const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: number; jump?: () => void; left?: boolean; card?: ReactNode; menu?: FaceMenu; under?: ReactNode; bare?: boolean; wide?: boolean; children: ReactNode }>(function Sender({ who, time, n, jump, left, card, menu, under, bare, wide, children }, ref) {
   const [menuAt, setMenuAt] = useMenuAt();
   const menuEver = useEver(menuAt !== null);
   // The face's card, made as it is first opened (useEver).
@@ -331,7 +332,8 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
         )}
       </Tip>
       )}
-      <div className={cn("flex min-w-0 flex-col gap-1", left ? "items-start" : "items-end")}>
+      {/* wide: its column as wide as the row lets it (an agent's words of another Iridium, drawn as an agent's). */}
+      <div className={cn("flex min-w-0 flex-col gap-1", left ? "items-start" : "items-end", wide && "flex-1")}>
         <div data-nopick className={cn("flex max-w-full min-w-0 items-center gap-1", bare && "hidden")}>
           {/* The time on the inner side: after the name on the left, before it on the right. */}
           {!left && <When time={time} n={n} />}
@@ -390,14 +392,17 @@ export function QuoteLine({ who, words, icon: Icon = Reply }: { who?: ReactNode;
 }
 
 /** words: the text drawn another way than Worded's (a channel's, its nicks too: chat/channel). */
-export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; failed?: boolean; children?: ReactNode; time?: number; n?: number; going?: Going; words?: ReactNode; left?: boolean; card?: ReactNode; menu?: FaceMenu; quote?: ReactNode; under?: ReactNode; bare?: boolean }>(function YouBubble({ text, who, failed, children, time, n, going, words, left, card, menu, quote, under, bare }, ref) {
+export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; failed?: boolean; children?: ReactNode; time?: number; n?: number; going?: Going; words?: ReactNode; left?: boolean; card?: ReactNode; menu?: FaceMenu; quote?: ReactNode; under?: ReactNode; bare?: boolean; flow?: ReactNode; foot?: ReactNode }>(function YouBubble({ text, who, failed, children, time, n, going, words, left, card, menu, quote, under, bare, flow, foot }, ref) {
   // What the words name, where they name it (Worded); the files under the bubble, a picture as
   // large as an agent's (kumo, 2026-11-17: one small in the bubble could not be made out).
   const files = Children.count(children) > 0;
-  const bubble = !!text || !files;
+  // flow, foot: as Letter's (an agent's words of another Iridium: no bubble).
+  const far = flow !== undefined || foot !== undefined;
+  const bubble = !far && (!!text || !files);
   return (
-    <Sender ref={ref} who={who} left={left} card={card} menu={menu} under={under} time={time} n={n} bare={bare}>
+    <Sender ref={ref} who={who} left={left} card={card} menu={menu} under={under} time={time} n={n} bare={bare} wide={far}>
       {!bubble && quote}
+      {far && flow && <div className="max-w-full min-w-0 self-stretch">{flow}</div>}
       {bubble && (
         <div className="relative max-w-[min(560px,100%)] px-3.5 py-2">
           {going && <SendState state={going} />}
@@ -411,6 +416,7 @@ export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; fa
         </div>
       )}
       {files && <Sent left={left} going={bubble ? undefined : going}>{children}</Sent>}
+      {foot && <div className="max-w-full min-w-0 self-stretch">{foot}</div>}
     </Sender>
   );
 });
@@ -473,13 +479,18 @@ export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare,
 
 /** A letter: from another session's ir, a plugin or a peer. Not your words: on the left with the
  *  agents, in a grey bubble as a person's are (kumo, 2026-11-16: it was on the right). */
-export function Letter({ src, text, time, n, onJump, words, quote, card, menu, bare, children }: { src: From; text: string; time?: number; n?: number; onJump: (id: string) => void; words?: ReactNode; quote?: ReactNode; card?: ReactNode; menu?: FaceMenu; bare?: boolean; children?: ReactNode }) {
+/** flow: its words drawn as an agent's are, no bubble round them (an agent's of another Iridium,
+ *  docs/link.md), in place of the bubble; foot: under them (the work it carries). With either,
+ *  one of no words has no bubble. */
+export function Letter({ src, text, time, n, onJump, words, quote, card, menu, bare, flow, foot, children }: { src: From; text: string; time?: number; n?: number; onJump: (id: string) => void; words?: ReactNode; quote?: ReactNode; card?: ReactNode; menu?: FaceMenu; bare?: boolean; flow?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   // Its files as in your bubble (ir send -a); what it names, where it names it.
   const files = Children.count(children) > 0;
+  const far = flow !== undefined || foot !== undefined;
   return (
-    <Sender who={src} time={time} n={n} left jump={!card && src.session ? () => onJump(src.session!) : undefined} card={card} menu={menu} bare={bare}>
-      {!(text || !files) && quote}
-      {(text || !files) && (
+    <Sender who={src} time={time} n={n} left jump={!card && src.session ? () => onJump(src.session!) : undefined} card={card} menu={menu} bare={bare} wide={far}>
+      {(far || !(text || !files)) && quote}
+      {far && flow && <div className="max-w-full min-w-0 self-stretch">{flow}</div>}
+      {!far && (text || !files) && (
         <div className="max-w-[min(560px,100%)] min-w-0 rounded-xl rounded-tl-sm bg-fill px-3.5 py-2">
           {quote && <span data-nopick className="mb-1 block">{quote}</span>}
           <p className="m-0 text-md whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -488,6 +499,7 @@ export function Letter({ src, text, time, n, onJump, words, quote, card, menu, b
         </div>
       )}
       {files && <Sent left>{children}</Sent>}
+      {foot && <div className="max-w-full min-w-0 self-stretch">{foot}</div>}
     </Sender>
   );
 }
@@ -601,7 +613,9 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
   const end = seqs ? Math.max(seqs.end, Number(b.at) || 0) : 0;
   const text = names ? linkNicks(said, names, end) : said;
   // A file link's file shows where the words put it; the rest (file lines) under them.
-  const under = b.files?.filter((f) => !isLink(f)) ?? [];
+  // Those its forwards' messages carry are drawn in the forward.
+  const inside = fw.forwards.length ? fwdFileRefs(fw.forwards) : undefined;
+  const under = b.files?.filter((f) => !isLink(f) && !inside?.has(f.ref)) ?? [];
   // data-at: where a quote of it is gone to on a session's page (channel/jump.ts).
   return (
     <div data-at={b.at} ref={draft?.rise} className="flex min-w-0 flex-col items-start gap-2 pr-6">
@@ -610,7 +624,7 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
       ) : (
         text && <Markdown text={text} className="w-full" session={session} files={b.files ?? undefined} />
       )}
-      {!draft?.live && <Forwards fs={fw.forwards} />}
+      {!draft?.live && <Forwards fs={fw.forwards} at={{ session, files: b.files ?? [] }} />}
       {!draft?.live && !!under.length && <Files session={session} files={under} />}
     </div>
   );
@@ -1129,6 +1143,23 @@ const Lead = ({ mark, dim, children }: { mark: string; dim?: boolean; children: 
   </div>
 );
 
+/** The key to the terminal an ir sh step names (the one it reads or types into, or the one its
+ *  answer says still runs), while that terminal is there: its window (tty/open.ts showTerm). */
+function TermKey({ command, answer }: { command: string; answer?: string }) {
+  const id = termNamed(command, answer);
+  const x = useTerms().find((it) => it.id === id);
+  if (!x) return null;
+  return (
+    <div className="mt-0.5 ml-[7px] flex pl-3 shadow-[inset_1px_0_0_var(--edge)]">
+      <button type="button" onPointerEnter={termAhead} onFocus={termAhead} onPointerDown={termAhead} onClick={() => showTerm(x.id)} className="g-press flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 hover:g-picked hover:text-ink">
+        <SquareTerminal size={13} aria-hidden className="shrink-0" />
+        <span className="font-mono">{x.id}</span>
+        <span className={x.ended ? "text-ink-3" : ""}>{termState(x)}</span>
+      </button>
+    </div>
+  );
+}
+
 export function StepCard({ s, session }: { s: Step; session: string }) {
   const rawCmd = (() => {
     if (s.kind !== "tool" || !isShell(s.name)) return undefined;
@@ -1159,6 +1190,8 @@ export function StepCard({ s, session }: { s: Step; session: string }) {
           {/* The sessions it names by id, each a card going there (ir send, ir wait); not a list's
               many (ir ls): the sidebar has those. ir new's is under its line (Opened). */}
           {!newOfCall(s) && <NamedCards text={s.input ?? ""} also={s.result?.text} />}
+          {/* The terminal an ir sh names, while it is kept: its window (docs/term.md). */}
+          {rawCmd !== undefined && <TermKey command={rawCmd} answer={s.result?.text} />}
         </>
       )}
     </div>

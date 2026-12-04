@@ -12,11 +12,14 @@ import (
 // to it.
 func TestSendJoinsTurn(t *testing.T) {
 	_, work := rig(t)
+	own(t)
 	r := ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=one WAIT")
 	if r.code != 0 {
 		t.Fatalf("new: %+v", r)
 	}
 	sid := strings.TrimSpace(r.out)
+	// An agent speaks where its session is: ir runs in the session it writes to.
+	t.Setenv("IRIDIUM_SESSION", sid)
 	send := func(text string, more ...string) result {
 		return ir(append([]string{"api", "message.create", "channel_id=" + sid, "_data.text=" + text}, more...)...)
 	}
@@ -63,7 +66,7 @@ func TestSendJoinsTurn(t *testing.T) {
 	// An agent's.
 	send("seven WAIT")
 	time.Sleep(100 * time.Millisecond)
-	t.Setenv("IRIDIUM_SESSION", "caller-session")
+	t.Setenv("IRIDIUM_SESSION", sid)
 	if r := send("eight"); r.code != 0 {
 		t.Errorf("an agent's: %+v", r)
 	}

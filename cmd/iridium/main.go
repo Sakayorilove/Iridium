@@ -1,7 +1,7 @@
 // Command iridium is the whole of Iridium in one binary: with no arguments (or `iridium app`) the
 // desktop app (internal/desktop), `iridium serve` the daemon alone, `iridium hold` the holder it
 // starts for each agent process, and run as ir it is the CLI.
-// `iridium join` (ir join) makes the machine an executor of another Iridium.
+// A machine joins another Iridium as a computer by `ir computer` (the line that Iridium's page gives).
 package main
 
 import (
@@ -179,16 +179,18 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	var srv *server.Server // names terminals in source tags, once it is there
 	tag := func(id string) string { return srv.Tag(id) }
 	owner := func(id string) (string, string) { return srv.Owner(id) }
+	turnFor := func(id, input string) string { return srv.TurnFor(id, input) }
 	executors := &remote.Hub{Logf: log.Printf, Self: machineid.Hash(), LocalProcessStart: discover.ProcessStart}
 	// The harnesses' own channels (internal/harness): only here is an agent's own code wired in.
 	dshChannel := hdsh.New(hdsh.Options{
 		Remote:   executors,
 		StateDir: state,
 		Logf:     log.Printf,
-		GetSync:  d.Sync,
-		SetSync:  d.SetSync,
-		Adopt: func(ctx context.Context, machine string, s hdsh.DesktopSession) error {
-			return d.Adopt(ctx, machine, discover.DesktopSession{
+		// "": this computer's (discovery keeps what it mirrored of other computers by their ids).
+		GetSync: func() bool { return d.Sync("") },
+		SetSync: func(on bool) { d.SetSync("", on) },
+		Adopt: func(ctx context.Context, s hdsh.DesktopSession) error {
+			return d.Adopt(ctx, "", discover.DesktopSession{
 				ID:       s.ID,
 				Cwd:      s.Cwd,
 				Title:    s.Title,
@@ -201,7 +203,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 				Archived: s.Archived,
 			})
 		},
-		OnConfig: func(_ string, cfg hdsh.DesktopConfigEvent) {
+		OnConfig: func(cfg hdsh.DesktopConfigEvent) {
 			if cfg.SyncNewSessions != nil && srv != nil {
 				srv.TerminalsChanged()
 			}
@@ -209,7 +211,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	})
 	defer dshChannel.Close()
 	channels := harness.Set{api.AgentDsh: dshChannel}
-	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Discovery: d, Tag: tag, Owner: owner, Remote: executors, Channels: channels})
+	m, err := session.New(session.Options{Config: cfg, Store: st, Hub: h, Launcher: launcher(state), UnitPrefix: cfg.UnitPrefix, Discovery: d, Tag: tag, Owner: owner, For: turnFor, Remote: executors, Channels: channels})
 	if err != nil {
 		log.Print(err)
 		return 1, nil
@@ -236,6 +238,7 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 	srv.CLI = func(args []string, stdout, stderr io.Writer, hc *http.Client, machine, session, cwd string) int {
 		return cli.RunAt(args, stdout, stderr, hc, cli.At{Machine: machine, Session: session, Cwd: cwd})
 	}
+	srv.Joins = joins{}
 	srv.Updater = newUpdater(cfg, h)
 	h.Set("update", srv.Updater.State())
 	srv.Prices = pricing.Open(state)

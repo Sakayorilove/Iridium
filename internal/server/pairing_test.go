@@ -21,7 +21,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/config"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
-	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
 // public sends a request by the public host with no login (or with a TOKEN).
@@ -167,7 +166,7 @@ func TestExecPair(t *testing.T) {
 	}
 	cf := l.pending()
 	if cf.Kind != api.NeedAppUpdate || cf.Code != p.Code || cf.App == nil || cf.App.ID != old.App.ID || cf.Pair == nil || cf.Pair.Type != "computer" ||
-		cf.Pair.OS != "windows" || cf.Pair.Agents[0].Version != "0.2.2" || cf.Pair.Shell == nil || !*cf.Pair.Shell || cf.Pair.AgentShell {
+		cf.Pair.OS != "windows" || len(cf.Pair.Agents) != 0 || cf.Pair.Shell == nil || !*cf.Pair.Shell || cf.Pair.AgentShell {
 		t.Fatalf("the card: %+v %+v", cf, cf.Pair)
 	}
 	// An agent may not answer; the person at the host allows it, by a free name.
@@ -203,16 +202,15 @@ func TestExecPair(t *testing.T) {
 	}
 	var as api.Apps
 	l.want(200, "socket", "GET", "/v1/internal/apps", nil, &as)
-	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "home-pc-2" }); i < 0 || as.Apps[i].Type != "computer" || as.Apps[i].Guest {
+	if i := slices.IndexFunc(as.Apps, func(a api.App) bool { return a.Name == "home-pc-2" }); i < 0 || as.Apps[i].Type != "computer" {
 		t.Fatalf("listed: %+v", as.Apps)
 	}
 	if _, ok := (satoriBackend{l.s}).AppByToken(httptest.NewRequest("GET", "/v1/events", nil), st.Token); ok {
 		t.Fatal("the computer's TOKEN opens Satori's events")
 	}
 
-	// It connects: listed with the agents Iridium runs there, online; gone, still listed, away.
-	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: st.Token, State: t.TempDir(), Logf: t.Logf,
-		Agents: []wire.AgentInfo{{Agent: "dsh", Version: "0.2.2", Argv: []string{"node", "bin.js"}}, {Agent: "claude", Version: "2.1.318", Argv: []string{"claude"}}, {Agent: "nope", Version: "1"}}})
+	// It connects: listed, online; gone, still listed, away.
+	exe, err := executor.New(executor.Options{URL: "ws" + strings.TrimPrefix(l.base, "http") + "/v1/internal/exec", Token: st.Token, State: t.TempDir(), Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,16 +237,14 @@ func TestExecPair(t *testing.T) {
 		}
 	}
 	m := machine(true)
-	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 2 || c.Agents[0].Agent != "dsh" || c.Agents[1].Agent != "claude" || c.Home == "" || c.SeenAt == 0 {
+	if c := m.Computer; m.Name != "home-pc-2" || c.OS != "linux" && c.OS != "darwin" || len(c.Agents) != 0 || c.Home == "" || c.SeenAt == 0 {
 		t.Fatalf("the machine: %+v %+v", m, c)
 	}
-	// Another app sees it in the list too, without what manages it.
+	// An app (limited: it shares no channel with it) does not see it in the list.
 	var pub api.Apps
 	if l.public("GET", "/v1/internal/apps", old.Token, nil, &pub); pub.Full || len(pub.Invites) != 0 ||
-		!slices.ContainsFunc(pub.Apps, func(a api.App) bool {
-			return a.ID == m.ID && a.Computer != nil && !a.Guest
-		}) {
-		t.Fatalf("the public list: %+v", pub)
+		slices.ContainsFunc(pub.Apps, func(a api.App) bool { return a.ID == m.ID }) {
+		t.Fatalf("the list to an app: %+v", pub)
 	}
 	// Its folders, for the picker; one made there.
 	work := t.TempDir()
@@ -318,8 +314,8 @@ func TestExecPair(t *testing.T) {
 }
 
 // An app by a name there already: the person updates that one (the same app, a new TOKEN, the old
-// one void, its usage and trust as they were), or allows it by another name. What an older app
-// wants is read and dropped; a new one is not a guest (newAppGuest).
+// one void, its usage as it was), or allows it by another name. What an older app wants is read
+// and dropped; an app is a guest, as every one is.
 func TestUpdatePairing(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -347,13 +343,10 @@ func TestUpdatePairing(t *testing.T) {
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+cf.ID, api.NeedAnswer{Allow: true}, nil)
 	first := token(p)
 	var me api.Me
-	if code := l.public("GET", "/v1/internal/me", first, nil, &me); code != 200 || me.Name != "helper" || me.Guest {
+	if code := l.public("GET", "/v1/internal/me", first, nil, &me); code != 200 || me.Name != "helper" || !me.Guest {
 		t.Fatalf("the app: %d %+v", code, me)
 	}
 	id := me.ID
-	// Made a guest, it stays so as it pairs again.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/helper/guest", api.AppGuest{Guest: true}, nil)
-
 	// Again by the same name: an update; allowed, the same app, a new TOKEN, the old one void.
 	p, cf = ask("helper", "")
 	if cf.Kind != api.NeedAppUpdate || cf.App == nil || cf.App.ID != id {
@@ -464,8 +457,9 @@ func TestOpenIcons(t *testing.T) {
 }
 
 // An app may ask with the login it speaks as (ir pair --login): allowed, the login comes approved
-// with it, so its first Satori request goes through and READY/meta has it. A bad login ID is
-// refused at once; an update leaves a login there as it is.
+// with it, so its first Satori request goes through and READY/meta has it. Its ID is Iridium's,
+// told with the TOKEN; what it asked, its name (kumo, 2026-12-04). A bad login is refused at
+// once; an update leaves a login there as it is.
 func TestPairLogin(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -484,7 +478,7 @@ func TestPairLogin(t *testing.T) {
 	l.want(200, "socket", "POST", "/v1/internal/needs/"+nd.ID, api.NeedAnswer{Allow: true}, nil)
 	var st api.PairState
 	l.want(200, "socket", "GET", "/v1/internal/pair/"+p.Request, nil, &st)
-	if st.Status != "allowed" || st.Token == "" {
+	if st.Status != "allowed" || st.Token == "" || st.Login == "" || st.Login == "bot" {
 		t.Fatalf("the state: %+v", st)
 	}
 	var meta struct {
@@ -493,10 +487,10 @@ func TestPairLogin(t *testing.T) {
 			User     struct{ ID string } `json:"user"`
 		} `json:"logins"`
 	}
-	if code := l.public("POST", "/v1/meta", st.Token, nil, &meta); code != 200 || len(meta.Logins) != 1 || meta.Logins[0].User.ID != "bot" {
+	if code := l.public("POST", "/v1/meta", st.Token, nil, &meta); code != 200 || len(meta.Logins) != 1 || meta.Logins[0].User.ID != st.Login {
 		t.Fatalf("meta: %d %+v", code, meta)
 	}
-	hdr := http.Header{"Satori-Platform": {meta.Logins[0].Platform}, "Satori-User-ID": {"bot"}, "Authorization": {"Bearer " + st.Token}}
+	hdr := http.Header{"Satori-Platform": {meta.Logins[0].Platform}, "Satori-User-ID": {st.Login}, "Authorization": {"Bearer " + st.Token}}
 	if code := l.doWith("", "POST", "/v1/channel.list", map[string]any{}, nil, hdr); code != 200 {
 		t.Fatalf("channel.list as bot: %d", code)
 	}
@@ -514,14 +508,14 @@ func TestPairLogin(t *testing.T) {
 	}
 	n := 0
 	for _, x := range ls {
-		if x.ID == "bot" {
+		if x.ID == st.Login {
 			n++
 			if x.Name != "bot" || x.ApprovedAt.IsZero() {
 				t.Fatalf("bot changed: %+v", x)
 			}
 		}
 	}
-	if n != 1 {
+	if n != 1 || len(ls) != 1 {
 		t.Fatalf("logins: %+v", ls)
 	}
 }

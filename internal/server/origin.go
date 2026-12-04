@@ -367,9 +367,26 @@ func (s *Server) saidOrigin(id string) (gate.Identity, bool) {
 	return s.originOf(id)
 }
 
+// TurnFor is the channel session id's turn begun by input is for (session.Options.For): the one
+// the input was given from (its injection), a turn it began itself its home channel (homeOf),
+// else its own.
+func (s *Server) TurnFor(id, input string) string {
+	if s == nil {
+		return ""
+	}
+	if input != "" {
+		if ch, ok := s.st.InjectionChannel(id, input); ok {
+			return ch
+		}
+	} else if ch := s.homeOf(id); ch != "" {
+		return ch
+	}
+	return id
+}
+
 // Owner is the ID usage of session id's turn is counted to: its origin's, and the app it came by
-// (session.Options.Owner): a computer's TOKEN speaking as its owner, that computer (the owner's
-// login counted); an app's login, that app, the login counted as "<app>/<login>" (usageLogin).
+// (session.Options.Owner): an app's login, that app, the login counted as "<app>/<login>"
+// (usageLogin).
 func (s *Server) Owner(id string) (who, via string) {
 	if s == nil {
 		return "", ""
@@ -381,10 +398,7 @@ func (s *Server) Owner(id string) (who, via string) {
 	if o.Login == unknownOrigin {
 		return s.st.Opener(id), "" // counted to who opened it, as before
 	}
-	switch {
-	case o.Via != "":
-		return o.ID(), o.Via
-	case !o.Web() && !o.Host() && o.Login != "":
+	if !o.Web() && !o.Host() && o.Login != "" {
 		return usageLogin(o.App, o.Login), o.App
 	}
 	return o.ID(), ""

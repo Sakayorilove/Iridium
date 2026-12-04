@@ -362,8 +362,7 @@ func (b satoriBackend) Send(ctx context.Context, c satori.Caller, id, text strin
 		}
 		refs = append(refs, f.Ref)
 	}
-	req := api.Send{Text: text, Attachments: refs, Caller: o.Caller, ID: o.ID, Quote: o.Quote}
-	s.appFirstWords(cl, id)
+	req := api.Send{Text: text, Attachments: refs, Caller: o.Caller, ID: o.ID, Quote: o.Quote, Twin: o.Twin}
 	if _, ok := c.Self.(caller); ok {
 		return s.sendAs(ctx, cl, s.fromOf(cl, o.Caller), id, req)
 	}
@@ -442,7 +441,7 @@ func (b satoriBackend) ServeFile(w http.ResponseWriter, r *http.Request, path st
 }
 
 // MayReadRecord: whoever sees a session reads its record, an agent too (docs/channels.md
-// "读记录"): read only, its secrets masked as everywhere. Not a person or app a guest: an
+// "读记录"): read only, its secrets masked as everywhere. Not a guest: an
 // agent's record is its work in every channel it is in (guest.go).
 func (b satoriBackend) MayReadRecord(c satori.Caller, id string) bool {
 	cl := callerAs(c)
@@ -470,6 +469,22 @@ func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool)
 	return b.s.relayOf(session, blk)
 }
 
+// Aside (satori.Asider): nobody has spoken in session id's own channel, and it was started for a
+// channel and is still in it, or what its own channel has is only what its agent said in other
+// channels (docs/relay.md: marked so) with no word of its own.
+func (b satoriBackend) Aside(id string) bool {
+	if b.s.ch.Spoken(id) {
+		return false
+	}
+	if sp := b.s.spawnedOf(id); sp != nil && sp.Channel != "" && sp.Channel != id && b.s.ch.Speaks(sp.Channel, id) {
+		return true
+	}
+	if _, bare := b.s.ch.Own(id); bare {
+		return false
+	}
+	return b.s.ch.Copies(id)
+}
+
 // Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.
 func (b satoriBackend) Fault(err error) (int, string) {
 	switch {
@@ -491,7 +506,7 @@ func (b satoriBackend) Fault(err error) (int, string) {
 		return http.StatusUnprocessableEntity, "no_such_ask"
 	case errors.Is(err, files.ErrNoRef), errors.Is(err, files.ErrNoUpload), errors.Is(err, os.ErrNotExist), errors.Is(err, files.ErrChanged):
 		return http.StatusUnprocessableEntity, "no_such_file"
-	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrSubagent):
+	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
 		return http.StatusConflict, "not_live"
 	case errors.Is(err, store.ErrUserNamed):
 		return http.StatusConflict, "named" // an agent's name over one a person gave
@@ -551,7 +566,7 @@ func (b satoriBackend) EditQueued(c satori.Caller, id, input string, text *strin
 // Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
 // does not count): its message events are of those channels alone (satori.MemberSeer).
 func (b satoriBackend) Member(c satori.Caller, id string) bool {
-	return b.s.enters(callerAs(c), id, func() (int64, bool) { return 0, false })
+	return b.s.named(callerAs(c), id)
 }
 
 // Named are the names words may call in session id (satori.Namer): its agents by their nicks

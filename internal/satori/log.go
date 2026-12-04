@@ -22,7 +22,8 @@ import (
 // added to it. An agent's record (thinking, tool calls) is not here: internal/block.list.
 
 // agentOf is the agent of session as a user: its id the member it is ("agent:<session>"), its
-// name what it runs as now (the harness, the model, the effort), its nick what it is called by.
+// name and nick what it is called by (the one it gave itself, else Claude-1b31 and the like),
+// what it runs as now in _data.runs (kumo, 2026-12-04: a name is a name, not the model).
 func (s *Service) agentOf(session string) *User {
 	u := User{ID: store.AgentMember(session), IsBot: true}
 	st, err := s.b.Session(session)
@@ -36,8 +37,12 @@ func (s *Service) agentOf(session string) *User {
 		n.Models = k.KnownModels(st.Agent, st.Machine)
 		st = &n
 	}
-	u.Name = SessionName(*st)
 	u.Nick = s.log.Nick(session)
+	if u.Nick == "" {
+		u.Nick = channel.DefaultNick(string(st.Agent), session, func(string) bool { return false })
+	}
+	u.Name = u.Nick
+	u.XData = &UserData{Runs: SessionName(*st)}
 	// Its face, where it was given one (the backend's to say).
 	if a, ok := s.b.(interface{ AgentAvatar(session string) string }); ok {
 		u.Avatar = a.AgentAvatar(session)
@@ -292,19 +297,33 @@ type LogData struct {
 	Ask json.RawMessage `json:"ask,omitempty"`
 	// Answer: an ask's message once a person answered it: who and what (channel.Answer).
 	Answer *channel.Answer `json:"answer,omitempty"`
+	// For: an ask of an agent of another Iridium (Far): the user here it is for, if any.
+	For string `json:"for,omitempty"`
 	// Asked: an ask's message, what it asked (channel.Asked), kept once it is over.
 	Asked *channel.Asked `json:"asked,omitempty"`
 	// Edited: when its sender last changed its words (ms; channel.Data.Edited): a page marks it.
 	Edited int64 `json:"edited,omitempty"`
+	// Far: an agent's words of another Iridium, written here live by an app's login (applive.go).
+	Far bool `json:"far,omitempty"`
+	// SaidIn: of a message of a session's own channel, the channel its agent's words were said in
+	// too, where it was called (docs/relay.md): read only with _data.all, no part of its own
+	// channel otherwise.
+	SaidIn string `json:"said_in,omitempty"`
 }
 
 func logData(m channel.Message) LogData {
-	d := LogData{Writing: m.D.Writing, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited}
+	d := LogData{Writing: m.D.Writing, Far: m.D.Far, Kind: m.Kind, Session: m.D.Session, Block: m.D.Block, From: m.D.From, To: m.D.To, Card: m.D.Card, Event: m.D.Event, Quote: m.D.Quote, Device: m.D.Device, Script: m.D.Script, Answer: m.D.Answer, Asked: m.D.Asked, Edited: m.D.Edited, SaidIn: m.SaidIn}
 	switch m.Kind {
 	case channel.KindUser:
 		if !strings.HasPrefix(m.Ref, "b:") {
 			d.Input = m.Ref
 		}
+		// An ask of an agent of another Iridium, open (applive.go): the ask with it, as an
+		// agent's own has.
+		if len(m.D.FarAsk) > 0 {
+			d.Ask = farAsk(m)
+		}
+		d.For = m.D.FarFor
 	case channel.KindSaid:
 		d.Kind = "progress"
 		if m.D.Final {
@@ -428,6 +447,10 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 	var req struct {
 		ChannelID string `json:"channel_id"`
 		MessageID string `json:"message_id"`
+		Data      struct {
+			// All: one of a session's own channel said in another too (LogData.SaidIn) is had.
+			All bool `json:"all"`
+		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
@@ -452,7 +475,7 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 	s.Settled(settleWait)
 	s.log.Touch(st.ID)
 	m, ok := s.logged(st.ID, req.MessageID)
-	if !ok {
+	if !ok || (m.SaidIn != "" && !req.Data.All) {
 		return nil, errNoMessage(req.MessageID)
 	}
 	out := []Message{s.logMessage(c, m, s.channelMasked(st.Session), s.guildOf(st.Session), nil)}
@@ -482,6 +505,10 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 		Order     string `json:"order"`
 		Data      struct {
 			Q string `json:"q"`
+			// All: of a session that is no channel of its own (Asider), its agent's words as its
+			// own channel keeps them; of any session's own, the words its agent said in another
+			// channel too (LogData.SaidIn) among its own.
+			All bool `json:"all"`
 		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
@@ -491,10 +518,13 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	if err != nil {
 		return nil, err
 	}
+	if !req.Data.All && s.aside(c, st.ID) {
+		return BidiList[Message]{Data: []Message{}, XData: &PageData{}}, nil
+	}
 	s.Settled(settleWait)
 	if q := strings.TrimSpace(req.Data.Q); q != "" {
 		// Iridium's own: the messages that have these words, the latest of them; not paged.
-		found, err := s.log.Search(st.ID, q, min(max(int(req.Limit), 0), ListMax))
+		found, err := s.log.Search(st.ID, q, min(max(int(req.Limit), 0), ListMax), req.Data.All)
 		if err != nil {
 			return nil, err
 		}
@@ -534,9 +564,13 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	limit = min(limit, ListMax)
 	var before, after []channel.Message
 	moreBefore, moreAfter := false, false
+	list := s.log.Shown
+	if req.Data.All {
+		list = s.log.List
+	}
 	if dir == "before" || dir == "around" {
 		// One more than asked: whether there are earlier ones.
-		before, err = s.log.List(st.ID, max(at, 0), -1, limit+1)
+		before, err = list(st.ID, max(at, 0), -1, limit+1)
 		if err != nil {
 			return nil, err
 		}
@@ -549,7 +583,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 		if dir == "around" {
 			from = at - 1 // the message itself is on the page
 		}
-		after, err = s.log.List(st.ID, 0, max(from, 0), limit+1)
+		after, err = list(st.ID, 0, max(from, 0), limit+1)
 		if err != nil {
 			return nil, err
 		}
@@ -621,4 +655,17 @@ func (s *Service) askData(a api.Ask) json.RawMessage {
 		return nil
 	}
 	return json.RawMessage(masked)
+}
+
+// farAsk is the ask of m, an open one of an agent of another Iridium (applive.go askBegin), as a
+// page has it: its card's ID the one its answer goes to here (internal/button "far:<channel>:
+// <message>"), not the other Iridium's.
+func farAsk(m channel.Message) json.RawMessage {
+	var a map[string]json.RawMessage
+	if json.Unmarshal(m.D.FarAsk, &a) != nil {
+		return nil
+	}
+	a["card"], _ = json.Marshal(map[string]string{"id": "far:" + m.Channel + ":" + strconv.FormatInt(m.Seq, 10)})
+	b, _ := json.Marshal(a)
+	return b
 }

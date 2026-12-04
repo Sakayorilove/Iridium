@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +47,9 @@ type pairReq struct {
 	source string
 	at     time.Time
 	token  string // once allowed, till the app takes it
+	login  string // once allowed, the ID of the login it was given
 	taken  bool
+	direct bool // paired by a join code (joincode.go): no need was asked, allowed from the first
 }
 
 func newPairs() *pairs { return &pairs{reqs: map[string]*pairReq{}} }
@@ -77,6 +80,7 @@ func openPath(r *http.Request) bool {
 func (s *Server) pairRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/internal/pair", s.pairAsk)
 	mux.HandleFunc("GET /v1/internal/pair/{request}", s.pairState)
+	mux.HandleFunc("POST /v1/internal/computers/code", s.joinCodeMake)
 	for _, p := range joinscript.Paths {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { joinscript.Serve(w, r, requestOrigin(r)) })
 	}
@@ -105,12 +109,19 @@ func (s *Server) pairAsk(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
 		return
 	}
+	if len(m.Logins) > loginsPending || slices.ContainsFunc(m.Logins, func(l api.PairLogin) bool { return !validLogin(l.ID) }) {
+		refuse(w, http.StatusUnprocessableEntity, "bad_login", "logins: at most 20, each ID 1 to 64 characters, no / and no control characters")
+		return
+	}
 	m = cleanPair(m)
 	if s.Remote != nil && s.Remote.Self != "" && m.MachineID == s.Remote.Self {
-		m.Agents = nil // an app on the host: its agents are the host's (decision 22)
 		m.OnHost = true
 		home, err := os.UserHomeDir()
 		m.HostHome = err == nil && m.Home != "" && filepath.Clean(m.Home) == filepath.Clean(home)
+	}
+	if m.JoinCode != "" {
+		s.pairByCode(w, m, s.gate().ClientKey(r), now)
+		return
 	}
 	kind := api.NeedAppJoin
 	var old *api.App
@@ -164,6 +175,12 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_request", "no such pairing request")
 		return
 	}
+	if q.direct {
+		out := api.PairState{Status: "allowed", Token: q.token, Login: q.login}
+		q.token, q.taken = "", true
+		reply(w, http.StatusOK, out)
+		return
+	}
 	st, ok := s.asks.wait(r.Context(), q.need, 0)
 	out := api.PairState{Status: "pending"}
 	switch {
@@ -172,7 +189,7 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 	case st.State == "denied":
 		out.Status = "denied"
 	case st.State == "allowed" && q.token != "":
-		out.Status, out.Token = "allowed", q.token
+		out.Status, out.Token, out.Login = "allowed", q.token, q.login
 		q.token, q.taken = "", true
 	case st.State == "allowed":
 		out.Status = "expired"
@@ -189,14 +206,14 @@ func (s *Server) prunePairsLocked(now time.Time) {
 	}
 }
 
-// pairToken keeps tok for the request of pairing need nd.
-func (s *Server) pairToken(nd, tok string) {
+// pairToken keeps tok and the login's ID for the request of pairing need nd.
+func (s *Server) pairToken(nd, tok, login string) {
 	ps := s.pairs
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	for _, q := range ps.reqs {
 		if q.need == nd {
-			q.token = tok
+			q.token, q.login = tok, login
 		}
 	}
 }
@@ -218,15 +235,10 @@ func (s *Server) checkPairAnswer(w http.ResponseWriter, nd api.Need, a api.NeedA
 	return true
 }
 
-// newAppGuest: whether an app one allows to pair starts in 访客模式: not (kumo, 2026-11-30: as one
-// was given all by default before; the pairing card says nothing of it yet).
-const newAppGuest = false
-
 // pairAllowed makes what an allowed pairing need nd gives: a new app by its name (or the one
 // the answer gave), or for app_update the app there with a new TOKEN, its old one void, its
-// usage and 访客模式 as they were. pairer: the login of ir_web that allowed it ("" the host's ir), a
-// computer's owner from now. A new app is a guest as newAppGuest says; a computer is left as
-// the store makes it (its TOKEN is its executor's alone, computerOnly).
+// usage as it was. pairer: the login of ir_web that allowed it ("" the host's ir), a computer's
+// owner from now.
 func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api.Token, error) {
 	computer := nd.Pair != nil && nd.Pair.OS != ""
 	if nd.Kind == api.NeedAppUpdate && a.Name == "" {
@@ -242,11 +254,15 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 		if s.Remote != nil {
 			s.Remote.Drop(info.ID)
 		}
-		if err := s.pairLogin(info.ID, nd); err != nil {
+		login, err := s.pairLogin(info.ID, nd)
+		if err == nil {
+			err = s.pairLogins(info.ID, nd)
+		}
+		if err != nil {
 			return nil, err
 		}
 		s.terminalsChanged()
-		return &api.Token{App: s.appOf(info), Token: tok}, nil
+		return &api.Token{App: s.appOf(info), Token: tok, Login: login}, nil
 	}
 	typ := ""
 	if nd.Pair != nil {
@@ -261,37 +277,75 @@ func (s *Server) pairAllowed(nd api.Need, a api.NeedAnswer, pairer string) (*api
 			return nil, err
 		}
 	}
-	if !newAppGuest && !computer {
-		if _, err := s.st.SetAppGuest(info.ID, false); err != nil {
-			return nil, err
-		}
-		s.guestChanged(info.ID)
+	login, err := s.pairLogin(info.ID, nd)
+	if err == nil {
+		err = s.pairLogins(info.ID, nd)
 	}
-	if off := cleanAgents(a.AgentsOff); len(off) > 0 {
-		if _, err := s.st.SetAgentsOff(info.ID, off); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.pairLogin(info.ID, nd); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	s.terminalsChanged()
-	return &api.Token{App: s.appOf(info), Token: tok}, nil
+	return &api.Token{App: s.appOf(info), Token: tok, Login: login}, nil
 }
 
-// pairLogin approves the login pairing need nd asked for, as the person allowed the app with it:
-// a new one approved; one the app had already stays as it is (waiting, it waits for its own need).
-func (s *Server) pairLogin(app string, nd api.Need) error {
+// pairLogin approves the login pairing need nd asked for, as the person allowed the app with it,
+// and says its ID. Its ID is Iridium's, never what the app asked for (kumo, 2026-12-04: the bots
+// of two Iridiums were all "bot", and Koishi took them for one): what it asked is its name. One
+// the app had already by that ID or name (paired again) stays as it is (waiting, it waits for its
+// own need).
+func (s *Server) pairLogin(app string, nd api.Need) (string, error) {
 	if nd.Pair == nil || nd.Pair.Login == nil {
-		return nil
+		return "", nil
 	}
 	l := nd.Pair.Login
-	added, err := s.st.AddApprovedLogin(app, l.ID, l.Name, time.Now())
-	if err == nil && added {
-		s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: l.ID, Name: l.Name})
+	name := cmp.Or(l.Name, l.ID)
+	ls, err := s.st.Logins()
+	if err != nil {
+		return "", err
 	}
-	return err
+	for _, x := range ls {
+		if x.App == app && (x.ID == l.ID || x.Name == l.ID || x.Name == name) {
+			return x.ID, nil
+		}
+	}
+	id := newLoginID()
+	if _, err := s.st.AddApprovedLogin(app, id, name, time.Now()); err != nil {
+		return "", err
+	}
+	s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: id, Name: name})
+	return id, nil
 }
+
+// pairLogins approves the logins pairing need nd offered (another Iridium's, PairRequest.Logins),
+// each by the ID it said: one waiting from before is approved, one approved stays as it is.
+func (s *Server) pairLogins(app string, nd api.Need) error {
+	if nd.Pair == nil {
+		return nil
+	}
+	now := time.Now()
+	for _, l := range nd.Pair.Logins {
+		x, there, err := s.st.Login(app, l.ID)
+		if err != nil {
+			return err
+		}
+		switch {
+		case there && !x.ApprovedAt.IsZero():
+			continue
+		case there:
+			_, err = s.st.ApproveLogin(app, l.ID, now)
+		default:
+			_, err = s.st.AddApprovedLogin(app, l.ID, cmp.Or(l.Name, l.ID), now)
+		}
+		if err != nil {
+			return err
+		}
+		s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: l.ID, Name: cmp.Or(l.Name, l.ID)})
+	}
+	return nil
+}
+
+// newLoginID is the ID of a login Iridium makes for an app: random, as ir_web's are.
+func newLoginID() string { return gate.NewID(10) }
 
 // cleanPair keeps what a pairing request says within bounds: its name as given (the gate judges
 // it), a known system, short strings, a few agents; what it wants (from before) dropped.
@@ -316,20 +370,25 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 		on := m.AgentShell && !m.NoShell // an older executor's two
 		m.Shell = &on
 	}
+	m.JoinCode = truncRunes(strings.TrimSpace(m.JoinCode), 64)
 	m.NoShell, m.AgentShell = false, false
 	m.OnHost, m.HostHome = false, false // Iridium's to say (pairAsk)
-	if len(m.Agents) > 8 {
-		m.Agents = m.Agents[:8]
-	}
-	for i := range m.Agents {
-		m.Agents[i].Agent, m.Agents[i].Version = truncRunes(m.Agents[i].Agent, 32), truncRunes(m.Agents[i].Version, 32)
-	}
+	// What agents an older one says it has: not taken, a computer is its files and command lines
+	// (kumo, 2026-12-04).
+	m.Agents = nil
 	m.Wants = nil
 	if m.Login != nil {
 		l := api.PairLogin{ID: m.Login.ID, Name: truncRunes(strings.TrimSpace(m.Login.Name), loginMaxLen)}
 		l.Name = cmp.Or(l.Name, l.ID)
 		m.Login = &l
 	}
+	var ls []api.PairLogin
+	for _, l := range m.Logins {
+		if m.OS == "" && !slices.ContainsFunc(ls, func(x api.PairLogin) bool { return x.ID == l.ID }) {
+			ls = append(ls, api.PairLogin{ID: l.ID, Name: cmp.Or(truncRunes(strings.TrimSpace(l.Name), loginMaxLen), l.ID)})
+		}
+	}
+	m.Logins = ls
 	return m
 }
 

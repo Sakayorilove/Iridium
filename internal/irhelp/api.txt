@@ -1,18 +1,18 @@
 # METHOD internal/x is /v1/internal/x; a bare name (channel.list) is POST /v1/<name>. Errors: {code, message}.
-# {id}, channel_id: an id, or its unique start; no self or here: your session's id and your channel's are in your context. person only: not an agent.
-# message.create: _data.text (plain words, escaped by the server) for content; _data.text=@- takes them from the standard input (a quoted here-document: <<'IR' … IR); _data.paths: local files (socket only). In a channel of several agents: said there, given to whom it names (@nick); what you had not seen of it is printed; 409 behind: read what it prints, then send again.
+# {id}, channel_id: an id, or its unique start; your session's id and your channel's are in your context. person only: not an agent.
+# message.create: _data.text (plain words, escaped by the server) for content; _data.text=@- takes them from the standard input (a quoted here-document: <<'IR' … IR); _data.paths: local files (socket only). Only in a channel your session is in (403: join it first). In a channel of several agents: said there, given to whom it names (@nick; a name without @ calls no one); what you had not seen of it is printed; 409 behind: read what it prints, then send again.
 # A path or folder: ~/x, app:path at an app's computer, host:path; a relative one goes from your session's folder.
 
 # common
-channel.create {_data.agent?, _data.cwd, _data.text?, _data.model?, _data.mode?, _data.effort?, _data.preset?, _data.attach?, _data.role?, _data.nick?, _data.persona?, _data.avatar?, data.name?, data.parent_id?, guild_id?} -> Channel  start a session, a child of yours; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)
+channel.create {_data.agent?, _data.cwd, _data.text?, _data.model?, _data.mode?, _data.effort?, _data.preset?, _data.attach?, _data.role?, _data.nick?, _data.persona?, _data.avatar?, data.name?, data.parent_id?, guild_id?} -> Channel  make a channel (a row in the list), with _data.agent that agent started in it as its first member; its id is the channel's, not the agent's session's; you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)
   data.parent_id: the session it hangs under on the page (its launcher). Not given: the session your ir runs in, so one you start is your child: listed under you, archived with you. To start one of its own: channel.update data.parent_id:=null after.
   _data.cwd: . is your own folder and a relative path goes from it; ~ and ~/x the home; host:path here; app:path at that app's computer (GET internal/apps), where it then runs; an absolute path as it is.
   guild_id: a folder group's id (guild.list); not given: the deepest group holding its folder, else a new one of its folder.
   _data.agent: not given: a channel with no agent of its own, listed in _data.cwd; agents join it (POST internal/channels/{id}/members) and people speak in it. Given: claude, codex, pi, dsh or agy (GET internal/agents: those that can start here, their modes); _data.mode: one of them; model, effort, preset: the agent's own (SessionState.models, efforts; GET internal/sessions/{id}/presets). _data.attach: a key it starts with pressed, one button's id of choices' attached (claude.ultracode; dsh: OMD's Ultra); until its first message pressing that key (SessionState.attached) changes it.
   _data.role: start it as a kept role (GET internal/roles): its agent, model (dsh: preset) and card; effort and mode are this start's (_data.effort, _data.mode) or the agent's own. _data.nick, _data.persona, _data.avatar: its card from the start (ir api help profile).
-  _data.text: its first message, from you: it reads [ir:<your session>] before it. ir prints the id, with text once the agent took it. Started from a session, it joins that session's channel: the text is then said to it there, its answer said there.
-  --wait: holds your turn till its first turn ends, then prints its reply: for a session that does a job apart from your channel and reports to you. Not for an agent in your channel (one you invited or started there): its words are said in the channel and its answer to you calls you, so waiting only holds your turn and gets you words everyone has already seen.
-channel.list {guild_id?, next?, _data.all?} -> List<Channel>  the folders (type 2), then the sessions; _data.all adds archived  view=id,name,_data.status,_data.agent,_data.cwd,_data.title
+  _data.text: its first message, from you. ir prints the id, with text once the agent took it. Started from a session: said by you in its channel, calling it (@its nick), and its answer is said there, not in the channel you work for; what you want of that, you carry back.
+  --wait: holds your turn till its first turn ends, then prints its reply: for a session that does a job apart from your channel and reports to you. Not for an agent in your channel (one you invited): its words are said in the channel and its answer to you calls you, so waiting only holds your turn and gets you words everyone has already seen.
+channel.list {guild_id?, next?, _data.all?} -> List<Channel>  the folders (type 2), then the sessions; a session started for a channel (an invited agent's), in whose own nobody spoke, is not one of them, nor one whose own has only words it said in other channels: it is reached from the channel it is in (GET internal/channels/{id}/members); _data.all adds those, and archived  view=id,name,_data.status,_data.agent,_data.cwd,_data.title
   parent_id: what it is under: the session it hangs under (its launcher, a subagent's session), else its folder (folder:<path>); --pick id,name,parent_id shows who is under whom.
   _data: a session's Session (_data.own: a person opened it or took it out); a folder's path, color, pinned, order. guild_id: a folder group's (guild.list).
 channel.get {channel_id} -> Channel  one session, or a folder (folder:<path>); _data is its Session  view=id,name,_data.status,_data.cwd,_data.title,_data.last.text
@@ -25,9 +25,9 @@ channel.delete {channel_id} -> {}  archive: its agent stops, the transcript stay
 guild.list {next?} -> List<Guild>  folder groups, then loose  view=id,name,_data.path
 guild.member.list {guild_id?, next?, _data.channel_id?} -> List<GuildMember>  a guild's members: the agents of its sessions (user agent:<session>, nick, joined_at) and your app's logins; _data.channel_id: of that channel alone, its agents with when each joined  view=user.id,user.name,nick,joined_at
 guild.member.get {guild_id?, user_id, _data.channel_id?} -> GuildMember  one of them
-message.list {channel_id, next?, direction?, limit?, order?, _data.q?} -> BidiList<Message>  what was said in the channel, each message under its number (its id); direction before|after|around, next a number  view=id,user.name,content
+message.list {channel_id, next?, direction?, limit?, order?, _data.q?, _data.all?} -> BidiList<Message>  what was said in the channel, each message under its number (its id); direction before|after|around, next a number. Not what a session's agent said in another channel, which its own keeps too; of an invited agent's own session, nothing: its words are in the channel it is in (_data.all: as its own keeps them, each said elsewhere with _data.said_in)  view=id,user.name,content
   _data.q="words": only the messages that have all these words (their text, the files their agent changed, the programs it ran), the latest limit of them.
-message.get {channel_id, message_id} -> Message  one message, whole
+message.get {channel_id, message_id, _data.all?} -> Message  one message, whole; one said in another channel only with _data.all
 GET internal/channels/{id}/members - -> ChannelMembers  who is in the channel (id: a session's own channel, or one that is no session's): its agents (nick, on: what wakes each beside @, name, status, where they run), the people; multi: more than one agent  view=members.member,members.nick,members.on,members.name
 POST internal/channels/{id}/members {session | agent | role | remoteRole, cwd?, machine?, model?, mode?, effort?, preset?, attach?, nick?, persona?, avatar?, on?, text?} -> ChannelMembers  put an agent in the channel: a session there is, or a new one (in the channel's folder unless cwd); it is a session as any, sees there only what is said, is woken by what names it (@nick) and by what its on names (ir api help wake; none: @ only); what it writes in a turn the channel called is said there
   The way to bring another agent in to work with you and the people here: invite it with a nick and text: what you want of it, said by you in the channel as "@nick text" once it is in. Its answers are said in the channel; one that answers you calls you. Later, @ its nick in what you say there.
@@ -45,7 +45,7 @@ GET internal/ats - -> ChannelAts  per channel, the first message that names you 
 GET internal/unread - -> ChannelUnreads  per channel you have read part of: {read, end, n}, n the words after your place not yours; the same on each of your devices; person only
 POST internal/reads - -> ReadsDone  全部已读: every channel you see read to its end, its marks of you gone; the channels that moved; person only
 POST internal/dm {user} -> {channel}  the channel of you and one person (a login's user id; "local" the host): the same two, the same one; no agent, the two its people
-DELETE internal/channels/{id}/members/{member} {archive?} -> ChannelMembers  take a member out; its session stays as it is, or archive=1: archived in the same step (those hung under it too); person only
+DELETE internal/channels/{id}/members/{member} {archive?} -> ChannelMembers  take a member out; its session stays as it is, or archive=1: archived in the same step (those hung under it too). An agent of the channel takes an agent out too, itself as well (done with its work there); it archives only a session it started
 POST internal/channels/{id}/archived/{member} - -> ChannelMembers  bring back an agent the channel took out and archived (ChannelMembers.archived): out of the archive, in the channel again under its nick; person only
 GET internal/sessions/{id}/injections - -> Injection[]  what the agent was given by the channel, newest first: where each part came from  view=id,seq,at
 POST internal/block.list {channel_id, next?, direction?, limit?, order?, _data.blocks?} -> BidiList<Message>  a session's own record, a message a block (thinking, tool calls too)  view=id,content
@@ -60,9 +60,9 @@ reaction.delete {channel_id, message_id, emoji, user_id?} -> {}  take an emoji o
 reaction.list {channel_id, message_id, emoji} -> List<User>  who put that emoji on the message; message.list and message.get give each message's in _data.reactions  view=id,name
 reaction.clear {channel_id, message_id, emoji?} -> {}  take every reaction (of that emoji) off a message
 message.create {channel_id, content?, _data.text?, _data.paths?, _data.attachments?} -> Message[]  send; joins a running turn (only a command waits: _data.queued)  view=id,_data.queued
-  _data.text: plain words (the server escapes them); content: Satori elements as they are. The session reads [ir:<your session>] before it.
+  _data.text: plain words (the server escapes them); content: Satori elements as they are.
   _data.paths: files here to attach (relative: from your folder; socket only); _data.attachments: refs upload.create gave.
-  Returns once the agent took it; --wait: holds your turn till that turn ended, then prints its reply (exit 2: it waits for a person). For a session apart from your channel. Not for an agent in your channel (one you invited or started there): its words are said in the channel and its answer to you calls you, so waiting only holds your turn and gets you words everyone has already seen. In a channel of several, message.create is said there and never waits.
+  You speak only where your session is: your own channel, or one you are in. In another: 403, with how to join it (POST internal/channels/{id}/members session=<your session>); done there, take yourself out (DELETE …/members/agent:<your session>). In a channel of several, message.create is said there and never waits: @nick calls an agent, a name without @ calls no one, and its answer to you calls you. --wait is a person's (a shell, a script): it holds till that turn ended, then prints its reply (exit 2: it waits for a person).
 POST internal/links {path} -> FileLink  a file's ir: link and the Markdown to put it in your reply; socket only  view=markdown
 PUT internal/secrets/{name} {note?, value?, scope?, workspaces?, always?} -> SecretInfo  set; an agent gets 202 {need}: --wait for the user to type it in
 GET internal/sessions/{id} - -> SessionState  live state; --wait: wait for the turn to end, print its reply  view=id,status,model,mode,error,asks,queue,end
@@ -72,14 +72,14 @@ POST internal/sessions/{id}/tasks/{task}/stop - -> {ok}  stop one background tas
 POST internal/sessions/{id}/stop - -> {ok}  stop the agent process; the next message restarts it
 POST internal/button {id, option?, choices?, words?, message?} -> {}  answer an ask: id its card (asks[].card.id); or press a button (<card>#<option>; one attached: att:<session>:<from>:<id>, SessionState.attached)
 POST internal/files/copy {from, to} -> ndjson  copy a file: from, to are paths here or app:path at an app's computer; prints path, size, sha256; run again to resume; socket only
-POST internal/computers/{id}/shell {line, cwd?} -> output  a command line at an app's computer (id or name), or at the host itself (host); --wait for its output and exit code; host or agents  [more]
+POST internal/terms/run {computer, line, cwd?, wait?} -> TermScreen  ir sh <computer>[:dir] -- <line>: a command line in a terminal of its own at a computer (id or name; host: Iridium's own), told as a person would see it: text, and exit; still running when it goes quiet (it waits to be typed to, or takes long): running, with term, read and typed to from then on (ir api help shell); who manages, and a computer's owner (an agent: of its owner's turn)  [more]
   Command lines off there (403 no_shell), or a path outside the folders it serves (403 denied, "not under the folders"): a card in your session asks the user to allow it, and the person at that computer confirms it there. Tell the user so, wait, try again; do not work around it. A computer not connected: someone starts it there with the line in 应用管理 → 电脑 → +: curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <iridium url> (with ir there already: ir join <iridium url>); you cannot start it from here.
 PATCH internal/guilds/{id} {name?, position?} -> {ok}  rename a folder group, move it (0 first); host or web
 GET internal/guilds/{id}/voice - -> ws  the folder group's voice: a member's connection (docs/voice.md); a login only
 GET internal/guilds/{id}/voice/members - -> Member[]  who is in the group's voice  view=id,name,app,muted
 GET internal/apps - -> Apps  apps (a computer is an app: type computer), their computers (the host's too; computer.under: one more connection of that app's computer), logins; online: usable now (a computer connected, a bot with a connection, a login in a browser), false written out; owner: whose computer, a login of ir_web  view=apps.name,apps.type,apps.owner.name,apps.online,logins.name,logins.online
 GET internal/files?path&machine - -> DirListing  list a directory; socket only  view=entries.name,entries.size,entries.type
-GET internal/usage?days&app&by - -> Usage  tokens, cost; app=id|name|me, by=hour|weekhour  view=rows.day,rows.agent,rows.model,rows.output,rows.costUsd
+GET internal/usage?days&app&by&machine&channel - -> Usage  tokens, cost; app=id|name|me, by=hour|weekhour|channel (rows.day the channel, named in channels), machine=a computer's id|name (rows.machine: where the turns ran), channel=<id> only the turns for it  view=rows.day,rows.agent,rows.model,rows.output,rows.costUsd
 
 # satori
 meta - -> Meta  this app's approved logins; ir speaks as the first
@@ -89,7 +89,7 @@ guild.get {guild_id} -> Guild  one folder group
 upload.create {channel_id} -> {field: url}  multipart: files for a session, each an internal: url for <img>/<file>
 
 # sessions
-GET internal/agents/{agent}/choices?machine&channel - -> AgentChoices  the models and efforts a new agent of that kind may start with (at a machine, or where a channel runs), as its latest session there said them; none known: empty. The model it runs given none: the one marked default, else ran (the one its kind last ran there); effort: the level it ran at; attached: the keys it may start with pressed, all off (as SessionState.attached; presets: a key for those presets alone), a button's id of one its attach
+GET internal/agents/{agent}/choices?channel - -> AgentChoices  the models and efforts a new agent of that kind may start with (channel: as that channel's agents), as its latest session there said them; none known: empty. The model it runs given none: the one marked default, else ran (the one its kind last ran there); effort: the level it ran at; attached: the keys it may start with pressed, all off (as SessionState.attached; presets: a key for those presets alone), a button's id of one its attach
 GET internal/agents - -> AgentInfo[]  agents that can start here, their modes  view=agent,modes,defaultMode,missing
 GET internal/sessions/{id}/first?record&since - -> {session, page?, members?, reads?, log?, sessions?, work?}  a session's first screen in one answer, each part as its own API gives it: state, the record's newest page, members; with another agent in the channel also reads, the log, the others' states and the work under their words
 GET internal/sessions/{id}/image?at&n - -> image  the n-th image a tool result gave the model
@@ -117,14 +117,13 @@ DELETE internal/memory/{id} - -> {ok}  forget one
 GET internal/favorites - -> Favorites  the channels you favoured (a session's is its id), in your order: the page lists them first; your own alone
 PUT internal/favorites {channels} -> Favorites  your favorites made this whole list (at most 200), in its order; [] none
 PATCH internal/favorites {color?, name?} -> Favorites  your favorites' colour tag (red, orange, yellow, green, blue, purple; "" none) or name (one line, at most 40 characters; "" the page's own)
-POST internal/roles {session | name, agent, machine?, model?, preset?, persona?, avatar?} -> Role  keep a role: from a session as it is now (its card, agent, model, preset; the session is the role's from then on), or as given; no effort or mode: those are each start's; no intro: each of its sessions writes its own; person only
+POST internal/roles {session | name, agent, model?, preset?, persona?, avatar?} -> Role  keep a role: from a session as it is now (its card, agent, model, preset; the session is the role's from then on), or as given; no effort or mode: those are each start's; no intro: each of its sessions writes its own; person only
 PATCH internal/roles/{id} {name?, model?, preset?, persona?, avatar?, sort?, session?} -> Role  change a role (its agent stays); session: take its card (persona, face) from that session again, not its model; person only
 DELETE internal/roles/{id} - -> {ok}  take a role away, its memory with it; its sessions stay; person only
 DELETE internal/sessions/{id}/role - -> {ok}  the session is no role's from now on: its card stays, what it remembered stays the role's; person only
 GET internal/roles/{id}/avatar - -> image  a role's face; 404 none
 GET internal/roles - -> Role[]  the roles kept to start sessions as (channel.create _data.role=<name>; POST internal/channels/{id}/members role=<name>): name, agent, model  view=name,agent,model
 GET internal/personas - -> HostPersona[]  the personas the agents' hosts give where they run (dsh's persona plugin), each whole: one to take as a persona (persona=<its text>); none: empty  view=name,from,machineName,description
-GET internal/computers/{id}/roles - -> Role[]  the roles of the Iridium that computer runs of its own (faces as data: URLs): one is started there with remoteRole=<its id> and machine=<the computer>; none: empty  view=name,agent,model
 
 # session settings
 PUT internal/sessions/{id}/model {model} -> {ok}  model ("" the agent's own, the one SessionState.models marks default; values in SessionState.models)
@@ -143,6 +142,14 @@ POST internal/sessions/{id}/queue/{input}/steer - -> {ok}  send a queued input n
 POST internal/sessions/{id}/continue - -> {ok}  resume a paused queue
 
 # shell
+GET internal/terms - -> [Term]  the terminals at the computers you may run command lines at: people's shells and each ir sh, an ended one for ten minutes  view=id,computer,by,line,ended,exit
+GET internal/terms/{id} - -> Term  one terminal
+GET internal/terms/{id}/screen?wait&full&now - -> TermScreen  ir sh <terminal>: its screen as text, once it has ended or gone quiet (now: as it is); full: all it wrote, not the last screen
+POST internal/terms/{id}/input {text?, raw?, keys?, wait?} -> TermScreen  ir sh <terminal> -- <text>: text typed, then Enter (raw: no Enter), then keys (enter tab esc space backspace delete up down left right home end pageup pagedown ctrl-<letter>); done only if you have read the terminal as it is now: changed since (its program wrote, somebody typed), nothing is typed and the answer is refused, with its screen now: read it, then type again if that is still right
+DELETE internal/terms/{id} - -> TermScreen  ir sh <terminal> --stop: its program ended (a hangup, then for good)
+POST internal/terms {computer?, cwd?, cols?, rows?} -> Term  a shell opened at a computer (none: Iridium's own), for a page to draw; person only
+GET internal/terms/{id}/ws?from - -> WebSocket  a terminal's bytes for a page that draws it, and what is typed; person only
+POST internal/computers/{id}/shell {line, cwd?} -> output  the older way to run a command line at a computer, not in a terminal; host or agents
 POST internal/sessions/{id}/shell {line, cwd?} -> {run?, cwd}  run a command line in the session's folder; host or web
 GET internal/shell/{run}?from - -> {data, next, done, code?, signal?, err?}  output from byte offset from (64KB max)
 DELETE internal/shell/{run} - -> {ok}  stop a command line
@@ -150,11 +157,9 @@ DELETE internal/shell/{run} - -> {ok}  stop a command line
 # groups and folders
 GET internal/folders?path&machine - -> Folders  subfolders (home by default)  view=path,parent,folders
 POST internal/folders {path, name, machine?} -> {path}  make a folder
-GET internal/computers/{id}/{agent}/workspaces - -> DshWorkspace[]  agent workspaces at that computer  view=title,path,sessions
-POST internal/computers/{id}/{agent}/sync - -> {ok}  re-read the agent at that computer
-PUT internal/computers/{id}/{agent}/config {sync?, path?} -> ComputerAgentState  set per-computer agent settings (sync new sessions, host manual path)
+PUT internal/computers/local/{agent}/config {sync?, path?} -> ComputerAgentState  an agent's settings on Iridium's own computer (sync new sessions, manual path)
 GET internal/external/sessions?q&limit - -> ExternalSession[]  search unsynced sessions in external host apps on demand
-POST internal/external/adopt {id, agent, machine?, cwd?, title?, updatedAt?, archived?} -> {id, ok}  adopt an unsynced external session into Iridium
+POST internal/external/adopt {id, agent, cwd?, title?, updatedAt?, archived?} -> {id, ok}  adopt an unsynced external session into Iridium
 
 # files
 GET internal/web/files?path&machine - -> DirListing  list a directory (a computer's first shared root or home by default); a person not a guest only  view=entries.name,entries.size,entries.type
@@ -172,6 +177,9 @@ POST internal/sessions/{id}/attach {path} -> FileRef  attach a local file to the
 POST internal/cli {args, cwd} -> ndjson  ir of a session at another computer, by its TOKEN; not on the socket
 
 # usage
+POST internal/quota/refresh {agent} -> Quota  read that agent's quota now: through a running process of it, else one started with no turn and stopped (claude, codex; once a minute at most); waits up to 20s
+POST internal/usage/reassign {from: [ids], to, opener?} -> {moved}  count the usage of from (ids as the rows have them: local, "" no source, Iridium, one removed) to app or login to (id|name|me); opener: a row whose session a login opened goes to that login; a person who manages only, not undone
+POST internal/rehearsal/own - -> {moved, failed, ms, copy, text}  rehearse the move of the sessions that are their own channel (started before 2026-12-05) to channels: on a copy of the database, which alone is written; text is the report (how many were moved, the rows by table, the checks that did not hold). One who manages
 GET internal/quota - -> Quota  each agent's account as last read: quota windows (percent used, resetsAt) or balance; at: when read; live: a process of it runs  view=agents.agent,agents.account,agents.machine,agents.windows,agents.balance,agents.at  [more]
   What is read: claude (5-hour and weekly windows, and a model's own such as Fable's; account, plan), codex (its windows, by model), agy (a window per group of models), dsh (the DeepSeek balance, by currency); pi none. Read each minute through a running process of that agent, account and computer; none running, the last read stays and at says how old.
 
@@ -198,12 +206,14 @@ PUT internal/me/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  own nam
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
 PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; not a guest (a computer's: its owner too)
 PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); not a guest
-PUT internal/apps/{id}/agents {off} -> {off}  agents turned off at an app's computer; person only
 PUT internal/apps/{id}/owner {login?, clear?} -> {ok}  whose computer it is: login (a login of ir_web, id or name), else the caller's own; clear: nobody's; person only (a guest: its own computer, to nobody)
+GET internal/joined - -> Joined[]  this computer as a computer of other Iridiums: each one's address, whether connected, else what its join last said (配对码 ABC-DEF: a person there checks it and allows); not a guest  view=host,connected,status
+POST internal/joined {address} -> Joined  join this computer to the Iridium at address, as a computer there (files and command lines for its owner there): it pairs by a card with a code, which a person there allows; an agent gets 202 {need}: --wait for a person here to allow it, then GET internal/joined for the code and the state. A person joins without a card by the line that Iridium's page gives (管理 › 添加电脑)
+DELETE internal/joined/{host} - -> {ok}  take this computer out of that Iridium (its host, as GET internal/joined says it); an agent gets 202 {need}: --wait
+POST internal/computers/code - -> JoinCode  a join code (one use, 10 minutes): a computer that pairs with it (POST internal/pair joinCode) is its maker's own at once, nobody asked; the line 管理 › 添加电脑 gives carries one; a person in person only (a guest too), never an agent or an app
 POST internal/computers/{id}/grant {shell?, roots?} -> Computer  command lines on (or off: shell false), more folders served (whole paths there); anything more is confirmed at that computer's terminal (403 declined); person only (a guest: its own computer)
-PUT internal/apps/{id}/guest {guest} -> {guest}  an app (and its logins) in 访客模式: only the channels whose people name it; else every channel; person only
 PUT internal/apps/ir_web/logins/{login}/guest {guest, guilds?, channels?} -> {guest, guilds, channels, warn?: [{channel, name, agent, nick, mode}]}  a login in 访客模式, entering only the channels of these folder groups (and those kept), or not; person only
-POST internal/apps {name, secret?} -> {app, token}  make an app (a Bot connecting by Satori; its login bot comes with it); a person: its TOKEN shown this once; an agent: 202 {need}, a person allows it, then (--wait) {app, secret, endpoint}: the TOKEN stored as the credential secret (default NAME_TOKEN), never shown to you
+POST internal/apps {name, secret?} -> {app, token}  make an app (a Bot connecting by Satori; its login bot comes with it); a person: its TOKEN shown this once; an agent: 202 {need}, a person allows it, then (--wait) {app, secret, endpoint}: the TOKEN stored as the credential secret (default NAME_TOKEN), never shown to you. An app sees and speaks only in the channels whose people name it (PUT internal/channels/{id}/people), and makes none
 POST internal/apps/{id}/token {secret?} -> {token}  a new TOKEN for an app (not a computer): the old one void, its connections closed; a person: shown once; an agent: as above, the credential replaced
 DELETE internal/apps/{id} - -> {ok}  remove an app, an ir_web login or an invite; person only (a guest: its own computer)
 DELETE internal/apps/{id}/logins/{login} - -> {ok}  remove a login; person only
@@ -235,6 +245,10 @@ POST internal/public/flow/retry - -> PublicState  go on from the step that stopp
 DELETE internal/public - -> PublicState  turn it off: origin cleared; the Cloudflare tunnel and its DNS record deleted; a person only
 POST internal/public/local - -> LocalWindow  this machine's window with the public address on: a one-time local link (2 minutes, once) and the cookie; the host's own ir, person only
 POST internal/public/tunnel - -> {ok}  start or stop the tunnel to match what ir public set up; the host's own ir
+GET internal/serverlinks - -> ServerLink[]  the Links out: this Iridium dialed out to another (B), an app there, its agents offered as logins of that app (docs/link.md); each one's state (connected, its pairing and code), never its TOKEN; a person only  view=id,name,url,connected,pairing,code
+POST internal/serverlinks {url, offered, name?, as?, token?} -> ServerLink  link to B: url its address; offered [{login, role | agent, cwd?}]: each a login of the app at B, answered here by a session of the role or agent in a channel kept for each of B's channels it is named in. No token: it pairs at B as `as` (default this Iridium's name): the code in the list is the one a person at B sees and allows, once, the logins with it. token: the TOKEN of an app made at B by hand (each login approved there once); a person only
+POST internal/serverlinks/{id}/pair - -> {ok}  ask B to pair again, one whose pairing ended (denied, expired, refused): a new code; a person only
+DELETE internal/serverlinks/{id} - -> {ok}  stop and forget one, its TOKEN with it; the channels it made here stay; a person only
 GET internal/update - -> UpdateState  versions and update progress  view=current,latest,available,phase,error
 POST internal/update/check - -> UpdateState  check for a release now (downloads nothing); person only
 POST internal/update {force?} -> UpdateState  install the update and restart; person only

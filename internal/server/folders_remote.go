@@ -21,8 +21,13 @@ import (
 // Folders at another machine's executor (docs/exec.md), for the folder picker: the page sees its
 // paths '/'-separated (C:/Users/kumo), the executor gets its own separator. "" and "~" are its home.
 
-// machineAt is executor mid, connected; it has answered when nil.
-func (s *Server) machineAt(w http.ResponseWriter, mid string) (*remote.Machine, *wire.Hello) {
+// machineAt is executor mid, connected, for the request's caller to use (usesComputer); it has
+// answered when nil.
+func (s *Server) machineAt(w http.ResponseWriter, r *http.Request, mid string) (*remote.Machine, *wire.Hello) {
+	if err := s.usesComputer(callerOf(r), mid); err != nil {
+		s.error(w, err)
+		return nil, nil
+	}
 	if s.Remote == nil {
 		refuse(w, http.StatusUnprocessableEntity, "not_here", "no executors here")
 		return nil, nil
@@ -82,8 +87,8 @@ func parentPath(hi *wire.Hello, p string) string {
 
 // pageMachinePath is executor mid, connected, and page path as that machine writes it (~ for its
 // home, absolute); it has answered when nil.
-func (s *Server) pageMachinePath(w http.ResponseWriter, mid, path string) (*remote.Machine, *wire.Hello, string) {
-	mc, hi := s.machineAt(w, mid)
+func (s *Server) pageMachinePath(w http.ResponseWriter, r *http.Request, mid, path string) (*remote.Machine, *wire.Hello, string) {
+	mc, hi := s.machineAt(w, r, mid)
 	if mc == nil {
 		return nil, nil, ""
 	}
@@ -96,7 +101,7 @@ func (s *Server) pageMachinePath(w http.ResponseWriter, mid, path string) (*remo
 }
 
 func (s *Server) remoteFolders(w http.ResponseWriter, r *http.Request, mid, path string) {
-	mc, hi, dir := s.pageMachinePath(w, mid, path)
+	mc, hi, dir := s.pageMachinePath(w, r, mid, path)
 	if mc == nil {
 		return
 	}
@@ -126,7 +131,7 @@ func (s *Server) remoteFolders(w http.ResponseWriter, r *http.Request, mid, path
 }
 
 func (s *Server) remoteMkdir(w http.ResponseWriter, r *http.Request, req api.NewFolder) {
-	mc, hi := s.machineAt(w, req.Machine)
+	mc, hi := s.machineAt(w, r, req.Machine)
 	if mc == nil {
 		return
 	}
@@ -172,66 +177,10 @@ func refusedThere(err error) bool {
 	return strings.Contains(msg, "permission denied") || strings.Contains(msg, "access is denied") || strings.Contains(msg, "operation not permitted")
 }
 
-// agentWorkspaces is GET /v1/internal/computers/{id}/{agent}/workspaces: the folders a new session
-// of agent there may open in, the host's own workspaces first.
-func (s *Server) agentWorkspaces(w http.ResponseWriter, r *http.Request) {
-	mc, hi := s.machineAt(w, r.PathValue("id"))
-	if mc == nil {
-		return
-	}
-	if s.Discover == nil {
-		reply(w, http.StatusOK, []api.DshWorkspace{})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
-	ws, err := s.Discover.DshWorkspaces(ctx, mc.ID())
-	if err != nil {
-		s.remoteError(w, err)
-		return
-	}
-	for i := range ws {
-		ws[i].Path = pagePath(hi, ws[i].Path)
-	}
-	reply(w, http.StatusOK, ws)
-}
-
-// agentSync is POST /v1/internal/computers/{id}/{agent}/sync: refreshes workspaces, models, and
-// presets for agent at the remote computer.
-func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) {
-	mc, _ := s.machineAt(w, r.PathValue("id"))
-	if mc == nil {
-		return
-	}
-	ag := api.Agent(r.PathValue("agent"))
-	if _, ok := mc.Agent(string(ag)); !ok {
-		refuse(w, http.StatusUnprocessableEntity, "no_such_agent", "no "+string(ag)+" at "+mc.ID())
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
-	if err := s.m.Sync(ctx, ag, mc.ID()); err != nil {
-		s.remoteError(w, err)
-		return
-	}
-	reply(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-// putAgentConfig is PUT /v1/internal/computers/{id}/{agent}/config: updates per-computer agent
-// configuration (e.g. "sync new sessions" toggle or host manual app path fallback).
+// putAgentConfig is PUT /v1/internal/computers/local/{agent}/config: updates an agent's
+// configuration on Iridium's own computer (the "sync new sessions" toggle, the manual app path
+// fallback). No other computer has agents of Iridium's.
 func (s *Server) putAgentConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	machine := id
-	if id == api.HostID {
-		machine = ""
-	} else {
-		if info, ok := s.gate().Find(id); !ok || s.computerOf(info.ID) == nil {
-			refuse(w, http.StatusUnprocessableEntity, "no_such_computer", "no such computer")
-			return
-		} else {
-			machine = info.ID
-		}
-	}
 	ag := api.Agent(r.PathValue("agent"))
 	if _, ok := agents.Get(ag); !ok {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_agent", "no agent "+string(ag))
@@ -243,7 +192,7 @@ func (s *Server) putAgentConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	st, err := s.m.SetAgentComputerConfig(ctx, ag, machine, harness.ComputerConfig{Sync: req.Sync, Path: req.Path})
+	st, err := s.m.SetAgentComputerConfig(ctx, ag, harness.ComputerConfig{Sync: req.Sync, Path: req.Path})
 	if err != nil {
 		if errors.Is(err, harness.ErrBadRequest) {
 			fail(w, http.StatusBadRequest, err.Error())

@@ -78,12 +78,13 @@ console.log(JSON.stringify({ status: r.status, out: r.stdout, err: r.stderr, url
 
 func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
 
-// A session at a machine whose executor has ir: its TOKEN, given at each start, names it and
-// that machine; a TOKEN given before does not, nor one with another prefix.
+// A session run in a host process on this computer: its TOKEN, given at each start, names it; a
+// TOKEN given before does not, nor one with another prefix, nor that of a session that ran at
+// another computer.
 func TestSessionToken(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, nil)
-	h := r.m.newHosted(meta{ID: "s1", Agent: api.AgentDsh, Cwd: "/w", Machine: "m1"})
+	h := r.m.newHosted(meta{ID: "s1", Agent: api.AgentDsh, Cwd: "/w"})
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +93,19 @@ func TestSessionToken(t *testing.T) {
 	r.m.mu.Unlock()
 	tok := IRTokenPrefix + "this-start"
 	os.WriteFile(filepath.Join(h.dir, fileIRToken), []byte(tokenHash(tok)), 0o600)
-	if m, s, ok := r.m.SessionToken(tok); !ok || m != "m1" || s != "s1" {
+	if m, s, ok := r.m.SessionToken(tok); !ok || m != "local" || s != "s1" {
 		t.Errorf("its TOKEN: %q %q %v", m, s, ok)
+	}
+	far := r.m.newHosted(meta{ID: "s2", Agent: api.AgentDsh, Cwd: "/w", Machine: "m1"})
+	if err := os.MkdirAll(far.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.m.mu.Lock()
+	r.m.hosted["s2"] = far
+	r.m.mu.Unlock()
+	os.WriteFile(filepath.Join(far.dir, fileIRToken), []byte(tokenHash(tok+"far")), 0o600)
+	if _, _, ok := r.m.SessionToken(tok + "far"); ok {
+		t.Error("the TOKEN of a session that ran at another computer taken")
 	}
 	os.WriteFile(filepath.Join(h.dir, fileIRToken), []byte(tokenHash(tok+"2")), 0o600) // started again
 	if _, _, ok := r.m.SessionToken(tok); ok {
@@ -104,10 +116,12 @@ func TestSessionToken(t *testing.T) {
 	}
 }
 
-// desktopFinder stands in for discovery: one dsh session at m1, open in DSH Desktop there.
+// desktopFinder stands in for discovery: one dsh session open in DSH Desktop, at m1, or (here)
+// on this computer.
 type desktopFinder struct {
-	id  string
-	cwd string
+	id   string
+	cwd  string
+	here bool
 }
 
 func (f desktopFinder) Sessions(context.Context) ([]api.Session, error) { return nil, nil }
@@ -120,10 +134,15 @@ func (f desktopFinder) Found(id string) (api.Session, *transcript.File, bool) {
 	if cwd == "" {
 		cwd = `C:\w`
 	}
-	return api.Session{ID: id, Agent: api.AgentDsh, Machine: "m1", Status: api.StatusElsewhere, Live: true, Cwd: cwd}, nil, true
+	machine := "m1"
+	if f.here {
+		machine = ""
+	}
+	return api.Session{ID: id, Agent: api.AgentDsh, Machine: machine, Status: api.StatusElsewhere, Live: true, Cwd: cwd}, nil, true
 }
 
-// A dsh session on a remote Desktop speaking dsh.inproc runs through an @dsh-desktop hold (no
+// A dsh session of this computer's DSH Desktop, whose plugin is connected by this computer's own
+// door (ServeLocal) speaking dsh.inproc, runs through an @dsh-desktop hold (no
 // held.send forwarding, no --profile sdk or --patch files): the fake inproc handler receives the
 // @dsh-desktop argv directly.
 func TestToDesktop(t *testing.T) {
@@ -134,8 +153,8 @@ func TestToDesktop(t *testing.T) {
 	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	there := t.TempDir()
 	hub := &remote.Hub{Logf: t.Logf}
-	r := newRig(t, func(_ *config.Config, o *Options) { o.Remote = hub; o.Discovery = desktopFinder{id: id, cwd: there} })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.Serve(w, req, "m1", "pc") }))
+	r := newRig(t, func(_ *config.Config, o *Options) { o.Remote = hub; o.Discovery = desktopFinder{id: id, cwd: there, here: true} })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { hub.ServeLocal(w, req, "m1", "pc") }))
 	t.Cleanup(srv.Close)
 	desktop := filepath.Join(there, "desktop")
 	os.MkdirAll(desktop, 0o700)

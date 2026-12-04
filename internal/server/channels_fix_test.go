@@ -30,8 +30,9 @@ func TestChannelWakeOrigin(t *testing.T) {
 	if o, ok := l.s.originOf(second); !ok || !o.Host() {
 		t.Fatalf("the second agent's turn before anyone woke it: %+v %v", o, ok)
 	}
-	bot := l.newApp("bot").Token
-	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
+	tok := l.newApp("bot")
+	bot := tok.Token
+	l.nameIn(ch, tok.App.ID)
 	code, r := l.send(bot, ch, api.Send{Text: "@claude2 from the bot"})
 	if code != 200 {
 		t.Fatalf("the bot names the second agent: %d %+v", code, r)
@@ -405,11 +406,9 @@ func TestChannelRecvAfterRefusal(t *testing.T) {
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
 	every := onFrom("*")
 	l.want(200, "agent-in:"+second, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{On: &every}, nil)
-	// A Bot a guest, which the channel's people do not name, names it: refused.
-	bot := l.newApp("bot").Token
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	if code, _ := l.send(bot, ch, api.Send{Text: "@claude for you"}); code == 200 {
-		t.Fatalf("a Bot that does not enter the channel names it: %d", code)
+	// A guest the channel was not given to names it: refused.
+	if code := l.satAs(l.addGuest("pad"), "message.create", map[string]any{"channel_id": ch, "_data": map[string]any{"text": "@claude for you"}}, nil); code == 200 {
+		t.Fatalf("a guest that does not enter the channel names it: %d", code)
 	}
 	code, r := l.send("web", ch, api.Send{Text: "the next one said"})
 	if code != 200 {
@@ -577,19 +576,23 @@ func TestChannelSlashWords(t *testing.T) {
 	}
 }
 
-// Two people's channel is seen by exactly the two, whatever folders anyone may see; the same
-// two asking at once get the same one.
+// Two people's channel is seen by exactly the two, whatever folders anyone may see, an app's
+// login one of them (the other opened it: an app opens none); the same two asking at once get the
+// same one.
 func TestDirectSeenByItsTwo(t *testing.T) {
 	t.Parallel()
 	l := start(t)
 	bot := l.newApp("bot")
+	if ok, err := l.s.st.AddApprovedLogin(bot.App.ID, "main", "main", time.Now()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
 	ids := make(chan string, 8)
 	for range 8 {
 		go func() {
 			var out struct {
 				Channel string `json:"channel"`
 			}
-			l.asLogin(bot.Token, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, &out)
+			l.do("socket", "POST", "/v1/internal/dm", map[string]string{"user": bot.App.ID + "/main"}, &out)
 			ids <- out.Channel
 		}()
 	}
@@ -598,12 +601,6 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 		if id := <-ids; id != dm || id == "" {
 			t.Fatalf("the same two at once: %q and %q", dm, id)
 		}
-	}
-	// Then a guest: no channel names it, it starts no two people's channel; the one it is in
-	// stays its.
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
-	if code := l.asLogin(bot.Token, "", "POST", "/v1/internal/dm", map[string]string{"user": "local"}, nil); code != 403 {
-		t.Errorf("a guest starts a two people's channel: %d", code)
 	}
 	listed := func(as string) bool {
 		var page satori.List[satori.Channel]
@@ -615,10 +612,10 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 		}
 		return false
 	}
-	// Its two: the Bot, out of whose scope its folder is, and the host.
+	// Its two: the Bot's login, which no other channel names, and the host.
 	var ms api.ChannelMembers
-	if code := l.asLogin(bot.Token, "", "GET", "/v1/internal/channels/"+dm+"/members", nil, &ms); code != 200 || !ms.Joined || len(ms.Members) != 2 {
-		t.Errorf("one of the two, out of its scope: %d %+v", code, ms)
+	if code := l.asLogin(bot.Token, "main", "GET", "/v1/internal/channels/"+dm+"/members", nil, &ms); code != 200 || !ms.Joined || len(ms.Members) != 2 {
+		t.Errorf("one of the two, named nowhere else: %d %+v", code, ms)
 	}
 	if code := l.sat(bot.Token, "message.create", map[string]any{"channel_id": dm, "content": "hello"}, nil); code != 200 {
 		t.Errorf("one of the two speaks: %d", code)
@@ -626,7 +623,7 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 	if !listed(bot.Token) || !listed("socket") {
 		t.Errorf("listed to its two: the Bot %v, the host %v", listed(bot.Token), listed("socket"))
 	}
-	// Anyone else, though it sees every folder: not there.
+	// Anyone else: not there (the host sees every other channel, TestDirect).
 	other := l.newApp("other").Token
 	if code := l.asLogin(other, "", "GET", "/v1/internal/channels/"+dm+"/members", nil, nil); code != 422 {
 		t.Errorf("one who is not of the two reads its members: %d", code)
@@ -742,27 +739,28 @@ func TestChannelAgentWordsAreSaid(t *testing.T) {
 	}
 }
 
-// Who may change a channel's members: a person among its people, never an agent, however its
-// request names itself. A nick, which is the session's everywhere, by whoever may use that
+// Who may change a channel's members: a person among its people; an agent of it takes an agent
+// out, never changes the people, however its request names itself. A nick, which is the session's everywhere, by whoever may use that
 // session; a person is not taken out one by one.
 func TestChannelMemberRights(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
 	l.want(200, "web", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
-	// An agent, with or without the agent flag: neither the people, nor a member out. A nick it
+	// An agent, with or without the agent flag: not the people. A nick it
 	// may change: a card is any member's to change (docs/channels.md "资料").
 	nick := "renamed"
 	for _, as := range []string{"agent-in:" + second, "ir-in:" + second} {
 		l.want(403, as, "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: []string{"*"}}, nil)
-		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
 		l.want(200, as, "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &nick}, nil)
+		// The channel's own agent is no one's to take out; another's session is not an agent's to
+		// archive.
+		l.want(422, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+ch, nil, nil)
+		l.want(403, as, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second+"?archive=1", nil, nil)
 	}
-	// A Bot a guest, whose people everyone names (not it by name), sees neither the channel nor
-	// the session: it renames neither.
-	bot := l.newApp("bot").Token
-	l.want(200, "socket", "PUT", "/v1/internal/apps/bot/guest", api.AppGuest{Guest: true}, nil)
+	// A guest the channel was not given to sees neither the channel nor the session: it renames
+	// neither.
 	other := "bots"
-	if code := l.asLogin(bot, "", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code == 200 {
+	if code := l.asLogin(l.s.webToken, l.addGuest("pad"), "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+second, api.MemberPatch{Nick: &other}, nil); code == 200 {
 		t.Errorf("a nick set by one that does not enter the channel: %d", code)
 	}
 	if got := l.s.ch.Nick(second); got != "renamed" {
@@ -774,6 +772,16 @@ func TestChannelMemberRights(t *testing.T) {
 	if !l.s.ch.Has(ch, "anyone", "at all") {
 		t.Errorf("everyone was taken out")
 	}
+	// An agent of the channel takes an agent out, itself too (kumo, 2026-12-04); once out of it,
+	// it is not one of the channel's any more.
+	var ms api.ChannelMembers
+	l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, &ms)
+	for _, m := range ms.Members {
+		if m.Session == second {
+			t.Fatalf("still a member: %+v", ms)
+		}
+	}
+	l.want(403, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
 }
 
 // A session that is its agent's alone: what wakes it is as among several (its subscriptions);
@@ -851,4 +859,49 @@ func TestChannelTurnFailedTold(t *testing.T) {
 	l.s.sat.Notice(session.Notice{Session: second, Kind: session.NoticeTurnEnd, Failed: "401 Unauthorized: invalid api key"})
 	l.waitSaid("web", ch, "iridium", "@claude2 出错：认证失败")
 	l.waitSaid("web", second, "401 Unauthorized: invalid api key")
+}
+
+// People spelled another way are not news: one login gathered into everyone (or its app's all)
+// is still in, not removed (kumo, 2026-12-04: "全体成员，已移出：Ir-Web（kumo）").
+func TestPeopleGatheredNotRemoved(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "socket", api.NewSession{Cwd: l.work})
+	people := func(p ...string) *channel.Event {
+		t.Helper()
+		l.want(200, "socket", "PUT", "/v1/internal/channels/"+ch+"/people", api.People{People: p}, nil)
+		last, _ := l.s.ch.Get(ch, l.s.ch.End(ch))
+		if last.Kind != channel.KindNote || last.D.Event == nil || last.D.Event.Type != "people" {
+			t.Fatalf("after %v, the channel's line: %+v", p, last.ChannelMessage)
+		}
+		return last.D.Event
+	}
+	people("ir_web/kumo", "bot/main")
+	if ev := people("*"); !ev.Everyone || len(ev.Removed) > 0 || len(ev.Added) > 0 {
+		t.Errorf("everyone: %+v", ev)
+	}
+	if ev := people("bot/*", "ir_web/kumo"); ev.Everyone || len(ev.Removed) > 0 || len(ev.Added) > 0 {
+		t.Errorf("from everyone to some: %+v", ev)
+	}
+	if ev := people("ir_web/kumo"); !slices.Equal(ev.Removed, []string{"bot/*"}) || len(ev.Added) > 0 {
+		t.Errorf("an app's all gone: %+v", ev)
+	}
+}
+
+// An agent as a Satori user: its name is what it is called by (its nick, Claude-1b31 till it
+// gives itself one), what it runs as in _data.runs, never in its name (kumo, 2026-12-04).
+func TestAgentUserName(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
+	l.waitReply("web", ch, "ok: first")
+	var u satori.User
+	l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u)
+	if u.Name == "" || u.Name != u.Nick || u.XData == nil || u.XData.Runs == "" || u.XData.Runs == u.Name {
+		t.Fatalf("the agent as a user: %+v %+v", u, u.XData)
+	}
+	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+ch, api.MemberPatch{Nick: ptr("tester")}, nil)
+	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + ch}, &u); u.Name != "tester" || u.Nick != "tester" {
+		t.Fatalf("named: %+v", u)
+	}
 }

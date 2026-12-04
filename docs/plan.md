@@ -10,7 +10,7 @@ Rhodium 的轻量 Go 版本：一个网页，管理主机和别的电脑上 agen
 
 - 接入方都是**应用**，凭 TOKEN 访问；应用下面是**登录**（谁在说话）。主机不算应用，不可被管理；网页（`ir_web`）是内置应用，每个浏览器一个登录。见 `GLOSSARY.md`。
 - 应用经**配对**进来：配对一直开着（kumo，2026-12-02，去掉开关），申请方显示配对码，主机或非访客的网页登录核对后允许；Bot 也可以在 管理 › 应用 › 新建 手建，TOKEN 手填进它的 Satori 适配器（kumo，2026-12-02）。
-- **访客模式**（kumo，2026-11-30 起分两种，2026-12-02 改叫访客模式，权限不变）：非访客什么都能做；访客只进给它的群组里的频道，也能用自己的电脑。应用开访客模式的只看见写了它的频道。见 `docs/api.md`“身份”。
+- **访客模式**（kumo，2026-11-30 起分两种，2026-12-02 改叫访客模式，权限不变）：非访客什么都能做；访客只进给它的群组里的频道，也能用自己的电脑。应用一律受限（kumo，2026-12-04，固定规则）：只进人里写了它的频道，在那里说话、叫起已在的 agent。见 `docs/api.md`“身份”。
 - **Claude** 是普通 agent，和 Codex、pi 等一样（2026-11-27）。Iridium 不管 Claude 的订阅，用户用 API 额度跑。
 - 批申请的只有人：主机上的人，或非访客的网页登录；agent 的 `ir` 一律不能批。
 - 名字是来源标记，也是用量统计的单位；同一范围里不重名，保留 `host`、`主机`、`本机`、`ir_web`，单个字母不能用。
@@ -91,7 +91,7 @@ ir run [--secret 名,…] -- 命令 …
 | `ir apps`、`profile`、`invite`、`needs`、`allow`、`deny` | `ir api internal/apps`、`PUT internal/apps/<id>/profile`、`POST internal/invites`、`internal/needs`、`POST internal/needs/<id> allow:=true` |
 
 - 透传：`ir` 只补头（`X-Iridium-Session`，Satori 的登录头），不改请求。有 `/` 的是 `/v1/<路径>`（不带正文 GET，带了 POST，写了方法照写的）；没有的是 Satori 方法，`POST /v1/<方法>`。`k=v` 字符串，`k:=JSON` 任意 JSON，`k==v` 查询串，带点的键写进对象。
-- 原来 `ir` 替人做的搬进服务端，谁调都一样：会话 ID 的开头（`/v1/internal/sessions/{id}/…` 和 `channel_id`；`self` 2026-11-27 去掉），`message.create` 的 `_data.text`（纯文字，服务端转义）和 `_data.paths`（主机上的文件，只认 socket），来源从 `X-Iridium-Session` 取（不用 `_data.caller`）。
+- 原来 `ir` 替人做的搬进服务端，谁调都一样：会话 ID 的开头（`/v1/internal/sessions/{id}/…` 和 `channel_id`），`message.create` 的 `_data.text`（纯文字，服务端转义）和 `_data.paths`（主机上的文件，只认 socket），来源从 `X-Iridium-Session` 取（不用 `_data.caller`）。
 - 输出只在回答这一侧加工：列表一项一行，`view=` 指定的字段排成表（`--pick` 换别的），对象一字段一行、它里面的对象数组各成一张表；空值不打，每个值一行、截到 200 字（`--clip`）；Satori 消息的 `content` 转成文字（人说的前面 `> [来源]`，工具、思考、系统行标出来）。`--grep` 筛项，`--all` 跟着 `next` 取完，`--json` 原样。
 - 接口说明 `internal/irhelp/api.txt`：一个接口一行（方法 路径 正文 -> 回答 说明 view=），按话题分段，测试核对它和服务端注册的路由一条不差。接口下面缩进的行是它的说明（字段的意思、默认值），列表里只在行尾标 `[more]`，`ir api help <方法 路径>`（或 `satori.方法`、实际发的路径）才打出来；按词找时连带含这个词的说明行。系统提示只有几行（`ir api`、`ir run`、分层查法、凭据、交文件、起标题、语言），不放接口表，也不叫每个会话先跑一遍 `ir api help`：知道接口就直接查它，不知道再查话题或词；最常用的几个（起会话、发消息、等、列会话）直接写出接口名（用户，2026-11-11：提示词大量砍，用什么就 help 什么，要什么读什么）。
 - 回答是 ndjson 的（远端命令行的输出、拷贝的进度）边收边打：命令行的输出原样，退出码照它；拷贝在终端上画进度，最后一行 `路径 大小 sha256`。`--wait` 在 `GET internal/sessions/{id}` 上等回合结束。
@@ -102,7 +102,7 @@ ir run [--secret 名,…] -- 命令 …
 - 组不能手建、删除、挪会话（2026-11-08），只能改名。
 - 新会话进调用者的组（组的文件夹包含它的目录时），否则按目录归组；列表里挂在调用者下面（见“派出的会话”）。没有汇报、agent 间权限。
 - 不设上限：不限同时运行数、拉起数量、深度、调用频率；提示词里只写“在需要时”。
-- 托管会话的系统提示（英文，每次 agent 进程启动时现写，`assemble.System`）：包在 `<iridium>` 里，按节写短的祈使句，少变的在前（kumo，2026-11-26）：一句 Iridium 和 `ir` 是干什么的；`## CLI`（`ir api`、`ir run`、分层查帮助、凭据、唤醒、远端的 `ir`、Claude 的手动审批）；`## Links`（交文件、会话和文件夹链接）；`## Title`（每个会话都给，频道里的也一样，没有“频道会话”的另一份说明）；`## Collaboration & Memory`（有 `ir` 时：帮手、查记录、记忆、资料）；`## Runtime`（在哪、用户的语言、称呼、设定、记忆和所在频道等记录）。管理命令只说“见 `ir --help`”。原来只写“见 ir --help”，查本机托管会话：用 `ir` 的一大半先跑一次 `ir --help`，压缩后还会再跑，还被 auto 模式拦过，所以直接写进去（用户，2026-11-08）。`ir --help` 英文，不超过 20 行。
+- 托管会话的系统提示（英文，每次 agent 进程启动时现写，`assemble.System`）：包在 `<iridium>` 里，按节写短的祈使句，少变的在前（kumo，2026-11-26）：一句 Iridium 和 `ir` 是干什么的；`## CLI`（`ir api`、`ir run`、分层查帮助、凭据、唤醒、远端的 `ir`、Claude 的手动审批）；`## Links`（交文件、会话和文件夹链接）；`## Title`（每个会话都给，频道里的也一样，没有“频道会话”的另一份说明）；`## Memory & Profile`（有 `ir` 时：查记录、记忆、资料；帮手一行 2026-12-05 删）；`## Runtime`（在哪、用户的语言、称呼、设定、记忆和所在频道等记录）。管理命令只说“见 `ir --help`”。原来只写“见 ir --help”，查本机托管会话：用 `ir` 的一大半先跑一次 `ir --help`，压缩后还会再跑，还被 auto 模式拦过，所以直接写进去（用户，2026-11-08）。`ir --help` 英文，不超过 20 行。
 
 管理应用（0.2）：
 
@@ -110,7 +110,7 @@ ir run [--secret 名,…] -- 命令 …
 ir apps [logins [应用]] | rename <应用> <新名> | rm <应用>   应用和登录；登录写 应用/登录
 ir needs | allow <id> | deny <id>   等人决定的事：应用接入、更新配对、应用变更、登录加入…
 ir invite [名字]             网页的一次性邀请链接
-ir join <地址> [--shell]     把这台电脑接入另一个 Iridium（执行端），对方核对配对码后允许
+ir login <地址> | logout <地址>   终端里的 ir（聊天）登录另一个 Iridium：那边已登录的设备核对代码后允许
 ir pair [地址] --name 名字 --into 文件|--env 文件:变量 [--login ID]   替程序申请接入（连同登录，默认 bot），允许后 TOKEN 写进文件，不打印；不给地址是本机
 ir profile <名字> [--name 新名] [--avatar 图片] [--device computer|laptop|phone|none]
 ```
@@ -224,15 +224,15 @@ ir run [--secret 名,…] -- 命令 …   {{名}}、{{file:名}} 换进参数，
 
 - Web Push 整个删掉（kumo，2026-11-26）：没有总开关、默认事件、工作区/文件夹/会话的通知菜单，service worker 不再收推送；库里的 `push_subscriptions`、`push_rules` 两张表留着不读。网页自己也不弹通知；未读点、标题数字、图标角标照旧。
 - 应用的接口是 **Satori with ir**（`docs/satori.md`）：会话是 channel，文件夹组是 guild，登录是 login。Iridium 自己的接口在 `/v1/internal/*`（`docs/api.md`）。
-- 官方应用（`ir join`、dsh 插件）的安装命令在各自的文档里（`docs/exec.md`）；Iridium 不下载、不运行。
+- 官方应用（电脑接入、dsh 插件）的安装命令在各自的文档里（`docs/exec.md`）；Iridium 不下载、不运行。
 
 ## 别的机器
 
-- 不做节点（用户，2026-11-08）：不做两个 Iridium 之间对等互用。别的机器一律以执行端接入一个 Iridium，会话都由它托管，网页、`ir`、Bot 只连它；用哪台机器的 Claude、Codex 都在这一个 Iridium 上开。协议和做法见 `docs/exec.md`；实现有 dsh 插件和 `ir join`。
-- 接入单向：那台机器跑 `ir join <地址>` 申请，这边核对配对码后允许。主机上的应用不带 Agent（主机的 agent 只归主机）。
+- 别的机器的 agent 由那台机器自己的 Iridium 驱动，经服务端连接进这边的频道；执行端以后只管文件和终端（kumo，2026-12-04，取代 2026-11-08 的“不做节点、不做两个 Iridium 之间对等互用”）。服务端连接见 `docs/link.md`，执行端见 `docs/exec.md`（dsh 插件、接入码）。
+- 接入单向，电脑归个人（kumo，2026-12-04）：人在这边的网页拿带接入码的一行，在那台机器上跑，电脑直接归他；桌面应用登录即接入；agent 申请的走两边的请求卡。主机上的应用不带 Agent（主机的 agent 只归主机）。见 `docs/exec.md`“接入码”。
 - 第三方插件不进核心（用户，2026-11-09）：OMD（oh-my-dsh）这类 DSH Desktop 插件，Iridium 只收 dsh 插件经 `held.*` 给的通用数据（附加功能：开关、可用与否、名字、选项），不写认识它们的代码；翻译放在 dsh 插件的可选子插件里（`adapters/omd.js`），有那个插件才启用。见 `docs/exec.md`“附加功能”。
 - `ir` 认位置 `应用名:路径`：`ir new <agent> <位置>`、`ir sh`、`ir cp`；列目录 `ir api internal/files path==… machine==<机器>`。`ir sh` 经执行端的 `run`，老执行端退回 hold 方式。
-- 平台（用户，2026-11-08）：Linux、Mac 发布完整的 Iridium，也能 `ir join`；Windows 版不再发布，Windows 用 dsh 插件接入（`ir join` 的 Windows 代码留着，要的人自己构建）。不做代码签名和公证：命令行下载、`iridium push`、自更新都不经浏览器，不会被 Gatekeeper 拦；Mac arm64 要的 ad-hoc 签名 Go 链接时自带。Mac 上服务用 launchd，holder 各有一个监管进程（见 `deploy.md` “macOS”）。
+- 平台（用户，2026-11-08）：Linux、Mac 发布完整的 Iridium，也能当电脑接入；Windows 版不再发布，Windows 用 dsh 插件接入（接入的 Windows 代码留着，要的人自己构建）。不做代码签名和公证：命令行下载、`iridium push`、自更新都不经浏览器，不会被 Gatekeeper 拦；Mac arm64 要的 ad-hoc 签名 Go 链接时自带。Mac 上服务用 launchd，holder 各有一个监管进程（见 `deploy.md` “macOS”）。
 - 用户要用的都在这一个二进制里（2026-11-06）：`iridium install`、`ir update`、`ir public`，以及 `iridium push <用户@主机>`（经 ssh 把自己装到另一个账号或机器、或换成新版）和 `iridium node new <账号>`（在本机建账号、装一个 Iridium，sudo 一次）。脚本只给从源码构建的开发者用。
 
 ## 文件传输（网页、Bot、`ir` 共用）

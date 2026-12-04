@@ -38,7 +38,7 @@ import { ShellRuns } from "../shell";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
 import { ChannelSplash } from "../../splash/splash";
-import { WorkLine } from "../work";
+import { FarWork, WorkLine } from "../work";
 import { askQueue, quoteAt, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
 import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows";
@@ -52,12 +52,11 @@ import { around, goTo, seqEl } from "./jump";
 import { LazyRows } from "./lazyrows";
 import { PickPlates } from "./pickplates";
 import { Forwards, quoteText } from "../forwardcard";
-import { fwdMsgOf, msgWords, withForwards } from "../forward";
+import { fwdFileRefs, fwdMsgOf, msgWords, withForwards } from "../forward";
 import { clipOf, writeClip } from "../fwdclip";
 import { PickBar } from "./pickbar";
 import { pickable, stepPick, type Ends } from "./pickrange";
-import { dragPick } from "./dragpick";
-import { paneOf } from "../joystick";
+import { pressPick } from "./pickblank";
 import { mayAct, useMembers } from "./gate";
 import { NotJoined } from "./key";
 import { Face as ChannelFace, MemberFace } from "./face";
@@ -86,7 +85,7 @@ export function useStates(ids: string[]): (LiveSession | undefined)[] {
 }
 
 /** bar: the chat's top bar (chat.tsx Bar). record: opens a session's read-only TranscriptView. */
-export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?: number; bar: (s: Session | undefined) => ReactNode; record: (session: string) => void }) {
+export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?: number; bar: (s: Session | undefined) => ReactNode; record: (session: string, name?: string) => void }) {
   useLang();
   const [whole, setWhole] = useState(() => isWhole(id));
   useState(() => void (isWhole(id) || firstScreen(id)));
@@ -401,22 +400,16 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const foot = seqEl(scroller.current, e.end)?.getBoundingClientRect();
     return { ...(top?.height ? { start: top.top } : {}), ...(foot?.height ? { end: foot.bottom } : {}) };
   };
-  // A mouse's drag from blank in the conversation picks messages (dragpick.ts; kumo, 2026-12-03).
+  // While picking, a press on blank by a message picks it or puts it back (pickblank.ts).
   const mayNow = useRef(may);
   mayNow.current = may;
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    return dragPick(el, {
+    return pressPick(el, {
       may: () => mayNow.current,
       order: () => log.msgs.filter(pickable).map((m) => m.n),
       picked: () => pickNow.current.picked,
-      set: (p, e) => {
-        pickNow.current = { ...pickNow.current, picked: p, ends: e };
-        setPicked(p);
-        setEnds(e);
-      },
-      pane: () => paneOf(el, stack.current),
       toggle: (n) => pickValueRef.current?.toggle(n),
     });
     // Its scroller as it is drawn: none while the channel loads, so looked at again each time.
@@ -822,6 +815,8 @@ function saidOf(m: Msg, channel: string): Said[] {
   return [{ words: fromSatori(msgWords(m).words), files: m.files, session, person: false }];
 }
 
+const NO_AGENTS: AgentRow[] = [];
+
 function blockFor(m: Msg, agents: AgentRow[]): Block {
   const nicks = agents.map((a) => a.nick);
   const sig = nicks.join(" ");
@@ -841,7 +836,7 @@ function blockFor(m: Msg, agents: AgentRow[]): Block {
  *  agents). wrote: the messages this page saw written, drawn so to their end and never folded of
  *  themselves. hidden: those whose count of what was done before them is the line of the one
  *  before (rows.ts doneBefore). */
-type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; bars: (session: string) => ReactNode; barsSig?: string; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; pending?: (x: Sent, bare: boolean) => ReactNode };
+type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string, name?: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; bars: (session: string) => ReactNode; barsSig?: string; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; pending?: (x: Sent, bare: boolean) => ReactNode };
 
 /** Whether a group draws the same: its rows the same messages (the log keeps a message not changed
  *  the same object), the sets it reads saying the same of its messages, the rest the same values.
@@ -966,8 +961,19 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
 function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
   const by = who(a);
   const w = msgWords(m);
-  const body = [...m.files.map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} right={by.mine} />] : [])];
+  // Its files; those its forwards' messages carry are drawn in the forward, not under it.
+  const inside = w.forwards.length ? fwdFileRefs(w.forwards) : undefined;
+  const body = [...m.files.filter((f) => !inside?.has(f.ref)).map((f) => <Attached key={f.ref} session={channel} f={f} />), ...(w.forwards.length ? [<Forwards key="forwards" fs={w.forwards} right={by.mine} at={{ session: channel, files: m.files }} />] : [])];
   const over = m.quote !== undefined ? <Quoted n={m.quote} q={quoted(m.quote)} channel={channel} jump={jump} /> : undefined;
+  // An agent's words of another Iridium (docs/link.md): drawn as an agent's, written as they come.
+  const far = !!m.far && !by.mine;
+  const wrote = useRef(false);
+  if (m.writing) wrote.current = true;
+  const said = !!w.words.trim();
+  // Its ask, carried here: its card while open, a line once over, as an agent's own here.
+  const asks = far && !!(m.ask || m.asked);
+  const flow = asks ? <AskLine session={channel} m={m} cwd="" off={!may} far={{ mine: !!m.askFor && who({ kind: "person", id: m.askFor, name: "" }).mine }} /> : far ? (said ? <Assistant b={blockFor(m, NO_AGENTS)} session={channel} draft={wrote.current ? { live: !!m.writing } : undefined} /> : null) : undefined;
+  const foot = far && (m.work || m.writing) ? <FarWork work={m.work} writing={m.writing} channel={channel} n={m.n} may={may} /> : undefined;
   return (
     <div data-seq={m.n}>
       <Foldable scope={channel} id={`m${m.n}`} auto={old?.(m) ?? false} lines={linesOf(w.words)}>
@@ -987,6 +993,8 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
                     {m.edited && <EditedMark />}
                   </>,
                 )}
+                flow={flow === undefined || flow === null ? flow : wrap(flow)}
+                foot={foot}
                 quote={over}
                 menu={by.who.channel ? (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} /> : undefined}
                 card={by.who.channel ? <PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={false} call={may ? call : undefined} /> : undefined}
@@ -1007,6 +1015,8 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
                     {m.edited && <EditedMark />}
                   </>,
                 )}
+                flow={flow === undefined || flow === null ? flow : wrap(flow)}
+                foot={foot}
                 quote={over}
                 menu={by.mine ? undefined : (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} />}
                 card={<PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={!by.mine} call={may && !by.mine ? call : undefined} />}

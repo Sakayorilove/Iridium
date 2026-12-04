@@ -382,12 +382,6 @@ export interface Quota {
 export interface AgentQuota {
   agent: Agent;
   account?: string; // the login the agent reports (Claude: e-mail)
-  /**
-   * Machine: the executor whose login they are (its terminal ID; docs/exec.md), empty for this
-   * machine's. A session at another machine runs under that machine's login, which may be another
-   * account, and Codex reports none: its windows are that machine's, not shared with this one's.
-   */
-  machine?: string;
   plan?: string; // Claude: subscriptionType
   windows: QuotaWindow[];
   balance?: Balance[]; // dsh: the DeepSeek account's money, by currency
@@ -586,8 +580,9 @@ export interface NewSession {
    */
   caller?: string;
   /**
-   * Machine: the executor to run it at (a terminal ID or name; docs/exec.md); empty: here. Cwd
-   * is then a path there.
+   * Machine: the computer the folder of a channel with no agent is at (a terminal ID or name;
+   * docs/exec.md); empty, or "host": here. Cwd is then a path there. With an agent: refused,
+   * agents run on Iridium's own computer.
    */
   machine?: string;
   /**
@@ -604,12 +599,6 @@ export interface NewSession {
   nick?: string;
   persona?: string;
   avatar?: string;
-  /**
-   * RemoteRole: start it as this role of the Iridium of its own that the computer Machine runs
-   * (its id there; GET internal/computers/{id}/roles): asked of that computer as it starts, its
-   * agent, model, preset, name, persona and face taken as Role's are. Not with Role.
-   */
-  remoteRole?: string;
 }
 /**
  * Send gives the session a message: a new turn when idle; while a turn runs it joins that turn
@@ -802,7 +791,9 @@ export interface Approval {
   need?: Need;
 }
 /**
- * Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first.
+ * Approvals is GET /v1/internal/approvals: what waits on the caller, a person, the oldest first:
+ * of the turns the caller began alone (another's is its own asker's, though the caller may
+ * answer it by its card in the session).
  */
 export interface Approvals {
   pending: Approval[];
@@ -846,11 +837,6 @@ export interface App {
   connections?: number /* int */; // its live connections (a Bot's)
   createdAt?: number /* int64 */;
   lastSeenAt?: number /* int64 */;
-  /**
-   * Guest: 访客模式, the app and its logins see only the channels whose people name it or its
-   * logins (docs/api.md "身份"); else every channel. Not the host's, ir_web's or a computer's.
-   */
-  guest?: boolean;
   usedToday: number /* int64 */; // tokens of the turns it started today
   /**
    * Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
@@ -904,8 +890,8 @@ export interface Computer {
   home: string;
   sep: string;
   /**
-   * Agents: those Iridium runs there, as it reported them; Off, turned off in its app's page
-   * (PUT /v1/internal/apps/{id}/agents): not started there, not offered for new sessions.
+   * Agents: those Iridium runs there: the host's own. Another computer's are its own
+   * Iridium's, none here (kumo, 2026-12-04).
    */
   agents: ExecAgent[];
   seenAt: number /* int64 */; // when it last connected (ms)
@@ -924,11 +910,6 @@ export interface Computer {
    * here, confirmed at its terminal.
    */
   grant?: boolean;
-  /**
-   * Roles: an Iridium of its own runs there, whose roles may be started there as they are
-   * (GET /v1/internal/computers/{id}/roles; docs/exec.md iridium.roles).
-   */
-  roles?: boolean;
   /**
    * Latency: the connection's last round trip (ms), by its heartbeat; 0 not known.
    */
@@ -953,13 +934,6 @@ export interface Computer {
  */
 export const TypeComputer = "computer";
 /**
- * AppAgents is PUT /v1/internal/apps/{id}/agents: the agents an app carries that are turned off there.
- * Any it reports later is on till turned off.
- */
-export interface AppAgents {
-  off: string[];
-}
-/**
  * Login is a login of an app as listed: ir_web's, a browser with a passkey; another app's, as it
  * spoke (Satori-User-ID), waiting till approved (ApprovedAt 0). No secrets.
  */
@@ -981,9 +955,9 @@ export interface Login {
   usedToday: number /* int64 */;
   device?: Device;
   /**
-   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); another app's are what their app
-   * is. Guilds: a guest's folder groups, each channel in which it enters; Channels: those it was
-   * given one by one (to who manages only).
+   * Guest: a login of ir_web in 访客模式 (docs/api.md "身份"); not said of another app's, limited
+   * as every app is (Me.Guest). Guilds: a guest's folder groups, each channel in which it
+   * enters; Channels: those it was given one by one (to who manages only).
    */
   guest?: boolean;
   guilds?: number /* int64 */[];
@@ -1092,13 +1066,14 @@ export interface BindPasskey {
 }
 /**
  * DeviceVia is how a device's login came: 签发 (issue), 添加设备 (device), 通行密钥 (passkey),
- * 续期 (renew); "" from before.
+ * 续期 (renew), 命令行 (cli); "" from before.
  */
 export type DeviceVia = string;
 export const ViaIssue: DeviceVia = "issue";
 export const ViaDevice: DeviceVia = "device";
 export const ViaPasskey: DeviceVia = "passkey";
 export const ViaRenew: DeviceVia = "renew";
+export const ViaCLI: DeviceVia = "cli"; // 命令行: ir at a terminal (ir login); only what the chat uses
 /**
  * DeviceLogin is a device's login (设备登录) of a login of ir_web, as listed: 180 days from when it
  * was made (Bound: its device holds a key of its own; not: 未绑定, the browser's session only;
@@ -1178,6 +1153,14 @@ export interface Apps {
   logins: Login[];
   invites: PendingInvite[];
   full?: boolean;
+  /**
+   * Links: the Links out to other Iridiums (docs/link.md), to one that may make them.
+   */
+  links?: ServerLink[];
+  /**
+   * Joined: the Iridiums this computer is a computer of (GET /v1/internal/joined), to the same.
+   */
+  joined?: Joined[];
 }
 /**
  * Me is GET /v1/internal/me: who calls. App: the app (HostID for the host, WebApp for a browser); Login:
@@ -1197,8 +1180,8 @@ export interface Me {
   named?: boolean;
   web?: boolean; // a login of ir_web
   /**
-   * Guest: 访客模式, it sees only the channels it is given and manages nothing (docs/api.md
-   * "身份"); the host never.
+   * Guest: it sees only the channels it is given (an app, every one: those whose people name it)
+   * and manages nothing (docs/api.md "身份"); the host never.
    */
   guest?: boolean;
   usedToday: number /* int64 */;
@@ -1221,12 +1204,6 @@ export interface NewInvite {
    * of it; Name, Guest, Guilds and Channels are not read then.
    */
   login?: string;
-}
-/**
- * AppGuest is PUT /v1/internal/apps/{id}/guest: the app (and its logins) in 访客模式 or not.
- */
-export interface AppGuest {
-  guest: boolean;
 }
 /**
  * Invite is a new invite of ir_web. URL holds the secret: only a login of ir_web (or a person's
@@ -1271,6 +1248,10 @@ export interface AppToken {
 export interface Token {
   app: App;
   token?: string;
+  /**
+   * Login: the ID of the login it was given (Iridium's), the one it speaks as.
+   */
+  login?: string;
 }
 /**
  * NeedKind is what a Need waits for a person to decide.
@@ -1293,6 +1274,12 @@ export const NeedAppToken: NeedKind = "app_token";
  * path outside its folders): allowed, the computer asks the person at its terminal.
  */
 export const NeedMachineGrant: NeedKind = "machine_grant";
+/**
+ * NeedComputerJoin, NeedComputerLeave: an agent asks that this computer join another Iridium
+ * as a computer there (Name: its address), or leave it (POST, DELETE /v1/internal/joined).
+ */
+export const NeedComputerJoin: NeedKind = "computer_join";
+export const NeedComputerLeave: NeedKind = "computer_leave";
 /**
  * NeedAsk: a session's question, approval or plan (Card), for whoever may use the session;
  * answered through the card (POST /v1/internal/button), not POST /v1/internal/needs/{id}.
@@ -1396,10 +1383,6 @@ export interface NeedAnswer {
    */
   name?: string;
   /**
-   * AgentsOff: app_join, the agents it carries (Need.Pair's) turned off there from the start.
-   */
-  agentsOff?: string[];
-  /**
    * Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
    */
   guest?: boolean;
@@ -1419,7 +1402,7 @@ export interface PairRequest {
   os?: string; // windows | darwin | linux
   arch?: string;
   program?: string;
-  agents?: ExecAgent[];
+  agents?: ExecAgent[]; // said by one from before 2026-12-04: not taken
   shell?: boolean;
   noShell?: boolean;
   agentShell?: boolean;
@@ -1429,6 +1412,16 @@ export interface PairRequest {
    * Login: the login it speaks as (Satori-User-ID), approved with it; nil: none (ir join).
    */
   login?: PairLogin;
+  /**
+   * JoinCode: a computer's join code (POST /v1/internal/computers/code, in the line the page
+   * gave): it is that code's maker's computer at once, nobody asked; never kept or shown.
+   */
+  joinCode?: string;
+  /**
+   * Logins: the logins another Iridium offers (docs/link.md), approved with it, each by the
+   * ID it says (as a login an app first speaks as later is); not a computer's.
+   */
+  logins?: PairLogin[];
   /**
    * OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
    * Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
@@ -1453,7 +1446,6 @@ export interface PairLogin {
 export interface ExecAgent {
   agent: string;
   version?: string;
-  off?: boolean;
   sync?: boolean;
   pathNeeded?: boolean;
   path?: string;
@@ -1480,23 +1472,10 @@ export interface ComputerAgentState {
 export interface ExternalSession {
   id: string;
   agent: Agent;
-  machine?: string; // "" = host
   cwd?: string;
   title?: string;
   updatedAt?: number /* int64 */;
   archived?: boolean;
-}
-/**
- * DshWorkspace is a folder a new dsh session at a machine may open in (GET
- * /v1/internal/machines/{id}/dsh/workspaces): one of dsh's workspaces there, as DSH Desktop's sidebar
- * has them, else a folder its sessions were in. Path is '/'-separated, as GET /v1/internal/folders gives.
- * Sessions: how many of its sessions Iridium lists (not archived, not kept from it), subagents aside.
- */
-export interface DshWorkspace {
-  title: string;
-  path: string;
-  updatedAt?: number /* int64 */; // ms
-  sessions: number /* int */;
 }
 /**
  * Pairing answers a pairing request: the code to show, and the request to ask after.
@@ -1506,12 +1485,41 @@ export interface Pairing {
   request: string;
 }
 /**
+ * Joined is this computer as a computer of another Iridium (GET /v1/internal/joined): that
+ * Iridium's address, and the join as it is: connected, else what it last said (配对码 ABC-DEF,
+ * 已断开, …).
+ */
+export interface Joined {
+  url: string;
+  host: string;
+  connected: boolean;
+  status?: string;
+}
+/**
+ * NewJoined is POST /v1/internal/joined: the Iridium to join (its address).
+ */
+export interface NewJoined {
+  address: string;
+}
+/**
+ * JoinCode is POST /v1/internal/computers/code: a code for one computer to join as the caller's
+ * own (PairRequest.JoinCode), once, till ExpiresAt.
+ */
+export interface JoinCode {
+  code: string;
+  expiresAt: number /* int64 */;
+}
+/**
  * PairState is how a pairing request stands (GET /v1/internal/pair/{request}): pending, allowed (with the
  * TOKEN, given once), denied or expired.
  */
 export interface PairState {
   status: string;
   token?: string;
+  /**
+   * Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
+   */
+  login?: string;
 }
 /**
  * NeedState is how a Need went, as the asker sees it: never a secret.
@@ -1703,10 +1711,12 @@ export interface ChannelMembers {
 }
 /**
  * NewMember adds an agent to a channel: Session, a session there is; else a new session of
- * Agent (Model, Mode, Effort, Preset as NewSession's) started in Cwd at Machine (none: the
- * channel's folder; Machine "host": here), listed there as any session. Machine another computer
- * than the channel's and no Cwd: that computer's scratch folder (~/Iridium, made if not there). Nick: what it is called by ("": the one it
- * has, else one made); On: what wakes it beside what names it (none: nothing).
+ * Agent (Model, Mode, Effort, Preset as NewSession's) started in Cwd (none: the channel's
+ * folder), listed there as any session. Machine "host": here, in Iridium's scratch folder
+ * (~/Iridium, made if not there) when no Cwd is said, which a channel whose folder is at another
+ * computer needs; another computer: refused (an agent runs on Iridium's own computer; kumo,
+ * 2026-12-04). Nick: what it is called by ("": the one it has, else one made); On: what wakes it
+ * beside what names it (none: nothing).
  */
 export interface NewMember {
   session?: string;
@@ -1728,11 +1738,6 @@ export interface NewMember {
   role?: string;
   persona?: string;
   avatar?: string;
-  /**
-   * RemoteRole: as NewSession's, a role of the Iridium of its own that the computer it runs at
-   * (Machine, none: the channel's) runs.
-   */
-  remoteRole?: string;
   /**
    * Text: its first words, said in the channel by the one inviting it as "@nick text" once it
    * is in (one call: no @ before it has joined). Given, it does not greet.
@@ -2453,6 +2458,69 @@ export interface GitHubPull {
 }
 
 //////////
+// source: links.go
+
+/**
+ * ServerLink is a Link from this Iridium out to another one, B (docs/link.md), as listed (GET
+ * /v1/internal/serverlinks, and Apps.Links): never its TOKEN.
+ */
+export interface ServerLink {
+  id: string;
+  name: string;
+  url: string;
+  offered: ServerLinkOffer[];
+  /**
+   * App: B as an app here (its logins: who spoke there); "" none yet.
+   */
+  app?: string;
+  /**
+   * Connected: its event stream to B is up now; Error: why the last try failed.
+   */
+  connected: boolean;
+  error?: string;
+  /**
+   * Pairing: it has no TOKEN yet: "asking" (B not asked yet), "pending" (a person at B is to
+   * allow it: Code is what both sides show), "denied", "expired", "refused" (Error says why).
+   */
+  pairing?: string;
+  code?: string;
+  mirrors?: ServerLinkMirror[];
+}
+/**
+ * ServerLinkOffer is an agent offered to B: a login of this Iridium's app there (Login: its ID
+ * there), answered here by a kept role (Role: its ID or name) or else a kind of agent, working
+ * in Cwd ("" the channel's own folder). State, how the login stands at B: "ok" approved,
+ * "pending" waiting for a person there, "" not asked yet, else why it failed.
+ */
+export interface ServerLinkOffer {
+  login: string;
+  role?: string;
+  agent?: Agent;
+  cwd?: string;
+  state?: string;
+}
+/**
+ * ServerLinkMirror is B's channel Channel as login Login hears it, kept here as channel Here.
+ */
+export interface ServerLinkMirror {
+  channel: string;
+  login: string;
+  here: string;
+}
+/**
+ * NewServerLink is POST /v1/internal/serverlinks: B's address (URL) and what is offered there.
+ * Token, the TOKEN of an app made at B by hand; none, it pairs at B: a person there allows it by
+ * the code both sides show, named As there ("" this Iridium's own name).
+ */
+export interface NewServerLink {
+  name?: string;
+  url: string;
+  token?: string;
+  as?: string;
+  offered: ServerLinkOffer[];
+}
+
+//////////
 // source: profile.go
 
 export const CardKindAgent = "agent";
@@ -2620,7 +2688,7 @@ export interface MemberCard extends Profile {
 }
 /**
  * Role is an agent kept to start sessions as: its name (the nick its sessions take), what it
- * runs (Agent, its default Model and dsh's Preset, at Machine), its card (Persona, Avatar as
+ * runs (Agent, its default Model and dsh's Preset), its card (Persona, Avatar as
  * Profile's; no intro: what it does each of its sessions writes, otae, 2026-11-23). ModelName: the model as shown. No effort and no mode: they are the
  * task's, chosen as a session starts (otae, 2026-11-21).
  */
@@ -2631,7 +2699,6 @@ export interface Role {
   model?: string;
   modelName?: string;
   preset?: string;
-  machine?: string;
   persona?: string;
   avatar?: string;
   memories?: number /* int */;
@@ -2946,6 +3013,86 @@ export interface ShellEvent {
 }
 
 //////////
+// source: term.go
+
+/**
+ * Term is a terminal at a computer (docs/term.md): a program in a pseudo-terminal there, a
+ * person's shell or the command line of an ir sh.
+ */
+export interface Term {
+  id: string;
+  computer: string; // the computer's ID; HostID for Iridium's own
+  at?: string; // in the list: the computer's name as ir sh takes it; "host" for Iridium's own
+  line?: string; // the command line it runs; "": a shell
+  cwd?: string; // the folder it was opened in; "": the home there
+  by?: string; // who opened it
+  session?: string; // the agent's session that opened it; "": a person did
+  channel?: string; // the channel it was opened from (a person's, from its menu) or its agent was working for
+  cols: number /* int */;
+  rows: number /* int */;
+  started: number /* int64 */; // ms
+  ended?: number /* int64 */; // ms; 0 while it runs
+  exit?: number /* int */;
+  signal?: string; // the signal that ended it, without "SIG"
+}
+/**
+ * NewTerm is POST /v1/internal/terms: a person's terminal opened at Computer ("" or HostID:
+ * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). Channel: the
+ * channel it is opened from (one the caller sees), whose agents are told of it while it runs.
+ */
+export interface NewTerm {
+  computer?: string;
+  cwd?: string;
+  channel?: string;
+  cols?: number /* int */;
+  rows?: number /* int */;
+}
+/**
+ * TermRun is POST /v1/internal/terms/run, ir sh <computer> -- <line>: Line run in a terminal of
+ * its own at Computer (its ID or name; "host": Iridium's own), in Cwd ("" the home there). The
+ * answer (TermScreen) comes when it has ended, or when it has gone quiet (a prompt: 5 s; nothing
+ * written: 30 s), or after Wait seconds (0: 100): it runs on then, read and typed to by its ID.
+ * Shell, with no Line: a shell there (ir sh <computer>), left running as it waits to be typed to.
+ */
+export interface TermRun {
+  computer: string;
+  line?: string;
+  shell?: boolean;
+  cwd?: string;
+  wait?: number /* int */;
+}
+/**
+ * TermType is POST /v1/internal/terms/{id}/input, ir sh <terminal> -- <text>: Text typed into the
+ * terminal, then Enter (not with Raw), then Keys (enter, tab, esc, up, ctrl-c…). It is done only
+ * if the caller has read the terminal as it is now (TermScreen.Refused if not). Wait as TermRun's.
+ */
+export interface TermType {
+  text?: string;
+  raw?: boolean;
+  keys?: string[];
+  wait?: number /* int */;
+}
+/**
+ * TermScreen is a terminal as an agent reads it: Text, what a person would see on it (what
+ * scrolled off too; after the first reading, the last screen of it unless all is asked for);
+ * Running, with the Term to read and type to; or how it ended (Exit, Signal, Error). Refused:
+ * what was to be typed was not, the terminal having changed since the caller read it (somebody
+ * typed, or its program wrote): Text is how it is now, to be read before typing again. Open: how
+ * many terminals the agent's session that reads it opened and still run (this one counted while
+ * Running).
+ */
+export interface TermScreen {
+  term?: string;
+  text: string;
+  running?: boolean;
+  open?: number /* int */;
+  exit?: number /* int */;
+  signal?: string;
+  error?: string;
+  refused?: boolean;
+}
+
+//////////
 // source: update.go
 
 /**
@@ -2989,7 +3136,9 @@ export interface ApplyUpdate {
 export interface Usage {
   days: string[]; // "2006-01-02", oldest first, today last; by hour "2006-01-02T15"
   /**
-   * Rows: by day (Days' keys); by=weekhour, by weekday and hour, "1T14" (Monday 14:00; 7 Sunday).
+   * Rows: by day (Days' keys); by=weekhour, by weekday and hour, "1T14" (Monday 14:00; 7 Sunday);
+   * by=channel, by the channel the turns were for (its ID; "" not known, the turns before
+   * 2026-12-04), named in Channels.
    */
   rows: UsageRow[];
   /**
@@ -2997,6 +3146,10 @@ export interface Usage {
    * removed one is not). Until S2 adds the login to usage, a row is by one ID.
    */
   terminals: { [key: string]: UsageWho};
+  /**
+   * Channels: by=channel, the rows' channels' names (title, else nick), by ID; one deleted is not there.
+   */
+  channels?: { [key: string]: string};
 }
 /**
  * UsageRow is one day's use by one terminal of one agent's model. Turns counts each turn once per
@@ -3011,6 +3164,11 @@ export interface UsageRow {
    * "<app>/<login>"); "" for ir_web's logins and the host. Named in Terminals too.
    */
   via?: string;
+  /**
+   * Machine: the computer the turns ran at, an executor's ID (kumo, 2026-12-04); "" this one.
+   * Named in Terminals too.
+   */
+  machine?: string;
   agent: Agent;
   model: string;
   turns: number /* int */;
@@ -3034,4 +3192,29 @@ export interface UsageWho {
   avatar?: string;
   host?: boolean;
   named?: boolean; // the host with a name and face of its own (Me.Named)
+}
+/**
+ * QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota now, for one looking
+ * at it; the answer is Quota.
+ */
+export interface QuotaRefresh {
+  agent: Agent;
+}
+/**
+ * UsageMove is POST /v1/internal/usage/reassign: the usage counted to one of From (an app's or a
+ * login's ID as the rows have it: "local" the host, "" no source known, "Iridium" what Iridium
+ * itself wrote before 2026-11-26, one since removed) is counted to To from now on (an ID or a
+ * name, as GET internal/usage's app). Opener: a row whose session a login opened goes to that
+ * login rather than to To. A person who manages, never an agent's ir: it is not undone.
+ */
+export interface UsageMove {
+  from: string[];
+  to: string;
+  opener?: boolean;
+}
+/**
+ * UsageMoved is its answer: how many rows were moved.
+ */
+export interface UsageMoved {
+  moved: number /* int64 */;
 }
