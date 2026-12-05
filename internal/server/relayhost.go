@@ -7,6 +7,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/relay"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
 // relayHost is the server as the relay asks it (relay.Host): what the middle layer needs of the
@@ -15,7 +16,6 @@ type relayHost struct{ s *Server }
 
 var _ relay.Host = relayHost{}
 
-func (h relayHost) HasIR(id string) bool                           { return h.s.m.HasIR(id) }
 func (h relayHost) TakeHints(id string) (assemble.Injection, bool) { return h.s.m.TakeHints(id) }
 func (h relayHost) TitleDue(id string) bool                        { return h.s.m.TitleDue(id) }
 func (h relayHost) TitleGiven(id string)                           { h.s.m.TitleGiven(id) }
@@ -30,6 +30,16 @@ func (h relayHost) Spawned(id string) *api.Spawned                 { return h.s.
 func (h relayHost) TellIn(id, ch string) bool                      { return h.s.tellIn(id, ch) }
 func (h relayHost) ReadsChanged(ch string)                         { h.s.readsChanged(ch) }
 func (h relayHost) TermsEnded(told, now []string) []string         { return h.s.termsEnded(told, now) }
+
+// HasIR: session id's agent has an ir that reaches this Iridium: one hosted here, or one another
+// Iridium runs that sends its ir on here in the turns this one calls (sessions.TakesIr).
+func (h relayHost) HasIR(id string) bool {
+	if h.s.m.HasIR(id) {
+		return true
+	}
+	app := h.s.far.Far(id)
+	return app != "" && h.s.far.Remote(app).Gives(sessions.TakesIr)
+}
 
 func (h relayHost) EndpointName(id string) string {
 	info, _ := h.s.gate().Endpoint(id)

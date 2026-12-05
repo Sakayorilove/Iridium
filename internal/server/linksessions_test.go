@@ -282,6 +282,16 @@ func TestFarAgentIr(t *testing.T) {
 	}) {
 		t.Fatalf("read at A: %+v", page.Data)
 	}
+	// What it asks of itself is B's too: its channels there.
+	var self api.Self
+	a.want(200, "agent-in:"+far, "GET", "/v1/internal/self", nil, &self)
+	if !slices.ContainsFunc(self.Channels, func(m api.MeChannel) bool { return m.Channel == ch }) {
+		t.Fatalf("its self at A: %+v", self.Channels)
+	}
+	// B tells it it has ir: A sends it on (Hello.Gives).
+	if !(relayHost{b.s}).HasIR(far) {
+		t.Error("B takes the agent A runs for it as one with no ir")
+	}
 	// A's TOKEN at B names no session but one B keeps as A's.
 	hdr := http.Header{HeaderSession: {own}}
 	var tok string

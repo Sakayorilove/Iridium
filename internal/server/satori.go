@@ -39,6 +39,11 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/first") {
 			r = r.WithContext(context.WithValue(r.Context(), firstKey{}, self))
 		}
+		// An agent's ir about itself in a turn another Iridium called (its card, its nick, its
+		// turn's end): answered there, where its channels are, its ids that Iridium's (agentir.go).
+		if callerSelf(r) && s.toCaller(w, r) {
+			return
+		}
 		// A session by its id's start or self (resolve.go).
 		r, err := s.withSessionArg(r)
 		if err != nil {

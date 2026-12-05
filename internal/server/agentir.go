@@ -50,7 +50,8 @@ func (p linkPeer) Greeted(h sessions.Hello) {
 }
 
 // toCaller serves r where its agent's turn was called (irAt), when that is another Iridium:
-// a Satori call of an agent's ir, in a turn of a call from there. False: served here.
+// a Satori call of an agent's ir (or one about itself: callerSelf), in a turn of a call from
+// there. False: served here.
 func (s *Server) toCaller(w http.ResponseWriter, r *http.Request) bool {
 	c, ok := r.Context().Value(callerKey{}).(caller)
 	if !ok || c.session == "" || !c.byAgent() || s.ir == nil {
@@ -61,6 +62,23 @@ func (s *Server) toCaller(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return s.ir.Serve(w, r, call.Ir, c.session)
+}
+
+// callerSelf: r is one of Iridium's own routes an agent's ir asks of itself in the channels it is
+// in, sent on with its Satori calls (toCaller): GET and PATCH internal/self, POST
+// internal/sessions/<id>/interrupt (the ids, the nicks, the channel's prompt gave it are that
+// Iridium's).
+func callerSelf(r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/internal/")
+	if !ok {
+		return false
+	}
+	if rest == "self" {
+		return r.Method == http.MethodGet || r.Method == http.MethodPatch
+	}
+	id, ok := strings.CutPrefix(rest, "sessions/")
+	id, ok2 := strings.CutSuffix(id, "/interrupt")
+	return ok && ok2 && id != "" && !strings.Contains(id, "/") && r.Method == http.MethodPost
 }
 
 // linkAgent is the caller of a request another Iridium (A) sent on for the agent of session id,

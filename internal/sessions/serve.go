@@ -127,7 +127,7 @@ func (f *Feed) tap(t func(session.Notice)) (stop func()) {
 func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, p Peer, version string, logf func(string, ...any)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := c.Write(ctx, Msg{Hello: &Hello{Methods: Methods(), Version: version}}); err != nil {
+	if err := c.Write(ctx, Msg{Hello: &Hello{Methods: Methods(), Version: version, Gives: []string{TakesIr}}}); err != nil {
 		return err
 	}
 	p.Greeted(Hello{}) // till it says what it takes

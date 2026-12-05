@@ -52,6 +52,13 @@ type Remote struct {
 	turnFrom map[string]string
 }
 
+// Gives: that Iridium said it sends what (Hello.Gives), as it last connected.
+func (r *Remote) Gives(what string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.hello.Gives, what)
+}
+
 // NewRemote is the sessions app's Iridium runs for this one.
 func NewRemote(app string) *Remote {
 	return &Remote{App: app, waiting: map[int64]chan Msg{}, last: map[string]*api.SessionState{}, from: map[string]string{}, turnFrom: map[string]string{}}

@@ -54,6 +54,9 @@ type Hello struct {
 	Version string   `json:"version,omitempty"`
 	// Takes (B's): what B takes of A beyond the calls: TakesIr.
 	Takes []string `json:"takes,omitempty"`
+	// Gives (A's): what A sends B beyond the calls, where B takes it: TakesIr (an agent's ir in a
+	// turn B called goes to B). One before 0.2.110 says none.
+	Gives []string `json:"gives,omitempty"`
 }
 
 // TakesIr: B takes the ir of an agent A runs for it in a turn B called (route.Call.Ir), sent
