@@ -227,9 +227,9 @@ func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p 
 	// An agent's name never covers one a person gave (as ir rename did).
 	if p.Name != nil && (cl.agent || cl.session != "") {
 		p.ByAgent = true
-		// A channel of several agents is named by people: an agent's title for it is let be.
-		// One that is no session's and has no name yet takes it (the agent that made it names it).
-		if c, own := b.s.ch.Own(id); b.s.multi(id) && !(own && c.Name == "") {
+		// A channel is named by people: an agent's title for it is let be. One with no name yet
+		// takes it (the agent that made it names it).
+		if c, is := b.s.ch.Own(id); is && c.Name != "" {
 			p.Name = nil
 		}
 	}
@@ -528,7 +528,7 @@ func (b satoriBackend) Fault(err error) (int, string) {
 }
 
 func (b satoriBackend) Create(ctx context.Context, c satori.Caller, req api.NewSession) (string, error) {
-	return b.s.createAs(ctx, callerAs(c), req)
+	return b.s.create(ctx, callerAs(c), req)
 }
 
 func (b satoriBackend) Marks() []api.FolderMark {
@@ -566,6 +566,11 @@ func (b satoriBackend) EditQueued(c satori.Caller, id, input string, text *strin
 // Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
 // does not count): its message events are of those channels alone (satori.MemberSeer).
 func (b satoriBackend) Member(c satori.Caller, id string) bool {
+	// Another Iridium, linked back, does not hear the mirror of its own channel here (docs/link.md
+	// "双向"): it would mirror the mirror.
+	if b.s.links != nil && c.App != "" && b.s.links.PeerOf(id) == c.App {
+		return false
+	}
 	return b.s.named(callerAs(c), id)
 }
 

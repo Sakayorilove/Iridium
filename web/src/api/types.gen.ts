@@ -1383,6 +1383,11 @@ export interface NeedAnswer {
    */
   name?: string;
   /**
+   * Offered: app_join, app_update of another Iridium that said where it is (PairRequest.Back):
+   * what this Iridium offers there in turn (docs/link.md "双向"); none: nothing, one way.
+   */
+  offered?: ServerLinkOffer[];
+  /**
    * Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
    */
   guest?: boolean;
@@ -1422,6 +1427,11 @@ export interface PairRequest {
    * ID it says (as a login an app first speaks as later is); not a computer's.
    */
   logins?: PairLogin[];
+  /**
+   * Back: another Iridium's own address, where the one that allows it may link back to it
+   * (docs/link.md "双向"); "" it has none others reach.
+   */
+  back?: string;
   /**
    * OnHost, HostHome: what Iridium makes of what it says (never what it sends): its MachineID is
    * Iridium's own machine's; and its Home Iridium's home folder there too, so it runs as
@@ -1520,6 +1530,11 @@ export interface PairState {
    * Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
    */
   login?: string;
+  /**
+   * Back: allowed, the logins the Iridium that allowed it offers in turn: it links back with
+   * the TOKEN it is handed for them (POST /v1/internal/pair/back).
+   */
+  back?: PairLogin[];
 }
 /**
  * NeedState is how a Need went, as the asker sees it: never a secret.
@@ -1686,12 +1701,10 @@ export interface ChannelMember {
   role?: string;
 }
 /**
- * ChannelMembers are a channel's members: Channel, its id; Multi, it has more than one agent or
- * is no session's (people call its agents by @nick; an agent then gets only what it is given).
+ * ChannelMembers are a channel's members: Channel, its id.
  */
 export interface ChannelMembers {
   channel: string;
-  multi: boolean;
   members: ChannelMember[];
   /**
    * Joined: the caller is one of its people (may speak, answer, change the members); not

@@ -14,10 +14,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink, ServerLinkOffer } from "./api/types.gen";
+import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink } from "./api/types.gen";
 import { AddComputer, joinCodeAhead, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
+import { useOffers } from "./offers";
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
 import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
@@ -46,7 +47,7 @@ import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
 import { errText, toast } from "./toast";
-import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, IconKey, Logo, ServerFace, SureKey, Switch, Tip } from "./ui";
+import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
 import { Row as ListRow } from "./sidebar";
@@ -232,20 +233,14 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
     <div ref={root} className="relative flex min-h-0 flex-1 flex-col">
       {/* No title at its top left (kumo, 2026-11-27). Wide: no band of its own over the halves
           (kumo, 2026-11-27: the top needless), the close key at the right of the right half's
-          head (Head leaves it room). */}
+          head (Head leaves it room). Narrow: one row at its top and no more (kumo, 2026-12-05: a
+          row for the close key, a second for the way back, the top of a phone's settings mostly
+          empty): the close key at its right, still over both pages, and on the same row, at its
+          left, a detail's way back, sliding in with its page. */}
       <Dialog.Title className="sr-only">{t("manage.title")}</Dialog.Title>
-      {wide ? (
-        <Dialog.Close render={<IconKey label={t("nav.close")} className="absolute top-[22px] right-3 z-10" />}>
-          <X size={17} />
-        </Dialog.Close>
-      ) : (
-        <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
-          <span className="flex-1" />
-          <Dialog.Close render={<IconKey label={t("nav.close")} className="-mr-1" />}>
-            <X size={17} />
-          </Dialog.Close>
-        </header>
-      )}
+      <Dialog.Close render={<IconKey label={t("nav.close")} className={cn("absolute z-10", wide ? "top-[22px] right-3" : "top-2 right-2 pointer-coarse:top-1.5")} />}>
+        <X size={17} />
+      </Dialog.Close>
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-2">
           <div className="no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail px-2 pt-3 pb-4">{list}</div>
@@ -253,21 +248,29 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
         </div>
       ) : at ? (
         <div key={at} className="g-slide flex min-h-0 flex-1 flex-col" data-dir={back ? "back" : undefined}>
-          <div className="flex h-9 shrink-0 items-center px-1.5">
-            <IconKey label={t("nav.back")} onClick={() => (up ? (setBack(true), setSel(up)) : (setSel(""), setAsked(false)))} className="size-8">
+          <div className={cn(TOP_ROW, "flex items-center px-3")}>
+            <IconKey label={t("nav.back")} onClick={() => (up ? (setBack(true), setSel(up)) : (setSel(""), setAsked(false)))} className="-ml-1">
               <ChevronLeft size={17} />
             </IconKey>
           </div>
           <div className="no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6">{detail}</div>
         </div>
       ) : (
-        <div className="no-bar min-h-0 flex-1 overflow-y-auto px-3 pb-6" data-dir="back">
-          {list}
-        </div>
+        <>
+          <div className={TOP_ROW} />
+          {/* Its first group right under that row: not its 12px over it too. */}
+          <div className="no-bar min-h-0 flex-1 overflow-y-auto px-3 pb-6 *:first:pt-0" data-dir="back">
+            {list}
+          </div>
+        </>
       )}
     </div>
   );
 }
+
+/** A narrow window's one row at its top, as tall as the other windows' heads (usage.tsx,
+ *  chat/forwardpage.tsx): the close key's, a detail's way back on it. */
+const TOP_ROW = "h-12 shrink-0 pointer-coarse:h-13";
 
 /** A group of the list, its name small and faint over it (成列的对象 get a title; hide: named
  *  for a reader alone, Iridium's one row). Its rows a tree's, as the sidebar's are. */
@@ -647,7 +650,7 @@ export function NewInvite({ done }: { done: (id?: string) => void }) {
       <Head face={<Pending />} name={t("manage.newInvite")} />
       <Block>
         <Field label={t("term.name")}>
-          <input autoFocus value={name} maxLength={12} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />
+          <input autoFocus={fine()} value={name} maxLength={12} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3" />
         </Field>
         <GuestField on={guest} onChange={setGuest} />
         <Unfold open={guest} bleed>
@@ -823,16 +826,9 @@ function NewApp({ done }: { done: (row?: string) => void }) {
   const [kind, setKind] = useState<"bot" | "iridium">("bot");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [offered, setOffered] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const roles = useRoles();
-  const kinds = (useAgents().data ?? []).filter((x) => !x.missing).map((x) => x.agent);
-  // What may be offered: each kept role, then each kind of agent here; by its key ("r:", "a:").
-  const offers: { key: string; face: ReactNode; name: string; offer: ServerLinkOffer }[] = [
-    ...roles.map((r) => ({ key: `r:${r.id}`, face: <RoleFace role={r} size={20} />, name: r.name, offer: { login: loginName(r.name), role: r.id } })),
-    ...kinds.map((a) => ({ key: `a:${a}`, face: <Logo agent={a} size={15} />, name: agentName(a), offer: { login: a, agent: a } })),
-  ];
-  const chosen = offers.filter((o) => offered.includes(o.key));
+  // What is offered there: the kinds of agent here (offers.tsx).
+  const { chosen, rows: offerRows } = useOffers();
   // Its face, picked (and cropped) before it is made: given to it as it is made.
   const [face, setFace] = useState<{ blob: Blob; url: string } | null>(null);
   const pick = useFacePick(async (b) => setFace((old) => (old && URL.revokeObjectURL(old.url), { blob: b, url: URL.createObjectURL(b) })));
@@ -842,7 +838,7 @@ function NewApp({ done }: { done: (row?: string) => void }) {
     setBusy(true);
     try {
       if (kind === "iridium") {
-        const l = await api.newLink({ url: address(url), offered: chosen.map((o) => o.offer) });
+        const l = await api.newLink({ url: address(url), offered: chosen });
         await qc.invalidateQueries({ queryKey: ["apps"] });
         return done(`k:${l.id}`);
       }
@@ -858,7 +854,6 @@ function NewApp({ done }: { done: (row?: string) => void }) {
       setBusy(false);
     }
   };
-  const flip = (key: string) => setOffered((v) => (v.includes(key) ? v.filter((x) => x !== key) : [...v, key]));
   return (
     <form
       className="flex flex-col"
@@ -887,7 +882,7 @@ function NewApp({ done }: { done: (row?: string) => void }) {
       <Block>
         <Unfold open={kind === "bot"}>
           <Field label={t("term.name")}>
-            <input autoFocus value={name} maxLength={32} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
+            <input autoFocus={fine()} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
           </Field>
         </Unfold>
         <Unfold open={kind === "iridium"}>
@@ -895,18 +890,7 @@ function NewApp({ done }: { done: (row?: string) => void }) {
             <input value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
           </Field>
           <span className="block px-2 pt-2 text-[11px] leading-4 text-ink-4">{t("manage.agents")}</span>
-          <div className="flex flex-col px-2 text-sm">
-            {offers.map((o) => {
-              const on = offered.includes(o.key);
-              return (
-                <span key={o.key} className="flex h-9 items-center gap-2 pointer-coarse:h-11">
-                  <span className={cn("grid w-5 shrink-0 place-items-center transition-[opacity,filter] duration-(--dur-2)", !on && "opacity-35 grayscale")}>{o.face}</span>
-                  <span className={cn("min-w-0 flex-1 truncate transition-colors duration-(--dur-2)", on ? "text-ink" : "text-ink-3")}>{o.name}</span>
-                  <Switch label={o.name} on={on} onChange={() => flip(o.key)} />
-                </span>
-              );
-            })}
-          </div>
+          <div className="px-2">{offerRows}</div>
         </Unfold>
       </Block>
       <div className="flex justify-end gap-2 pt-3">
@@ -929,9 +913,6 @@ const hostOf = (v: string) => {
     return "";
   }
 };
-/** A role's name as a login's ID at the other Iridium: no "/", at most 64 characters. */
-const loginName = (name: string) => name.replaceAll("/", " ").trim().slice(0, 64);
-
 /** The other Iridium of a Link as an app here, once there is one. */
 const peerOf = (l: ServerLink, apps?: App[]) => (l.app ? apps?.find((a) => a.id === l.app) : undefined);
 
@@ -1001,20 +982,29 @@ function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
           <p className="m-0 px-2 text-xs break-words text-ink-3">{l.error}</p>
         </Unfold>
       </Block>
-      <Block title={t("manage.agents")}>
-        {l.offered.map((o) => {
-          const role = o.role ? roles.find((r) => r.id === o.role || r.name === o.role) : undefined;
-          return (
-            <ItemRow
-              key={o.login}
-              id={`${l.id}/${o.login}`}
-              face={role ? <RoleFace role={role} size={FACE} /> : <AgentFace a={(o.agent || "claude") as Agent} size={FACE} />}
-              name={<span className="truncate">{o.login}</span>}
-              line={o.state === "ok" ? t("link.offered") : o.state === "pending" ? t("apps.pending") : (o.state ?? "")}
-            />
-          );
-        })}
-      </Block>
+      {/* What it offers there: a role (a link made before 2026-12-05, or by ir) under 角色, a
+          kind of agent under Agent. */}
+      {[
+        { title: t("manage.roles"), list: l.offered.filter((o) => !!o.role) },
+        { title: t("manage.agents"), list: l.offered.filter((o) => !o.role) },
+      ]
+        .filter((g) => g.list.length > 0)
+        .map((g) => (
+          <Block key={g.title} title={g.title}>
+            {g.list.map((o) => {
+              const role = o.role ? roles.find((r) => r.id === o.role || r.name === o.role) : undefined;
+              return (
+                <ItemRow
+                  key={o.login}
+                  id={`${l.id}/${o.login}`}
+                  face={role ? <RoleFace role={role} size={FACE} /> : <AgentFace a={(o.agent || "claude") as Agent} size={FACE} />}
+                  name={<span className="truncate">{o.login}</span>}
+                  line={o.state === "ok" ? t("link.offered") : o.state === "pending" ? t("apps.pending") : (o.state ?? "")}
+                />
+              );
+            })}
+          </Block>
+        ))}
       <SureFoot label={t("apps.delete")} sure={t("term.revokeSure")} run={remove} />
     </div>
   );
