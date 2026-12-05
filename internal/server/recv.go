@@ -62,7 +62,7 @@ func (s *Server) onWords(on []api.Trigger) string {
 		case len(t.Event) > 0:
 			var evs []string
 			for _, e := range t.Event {
-				evs = append(evs, cmpOr(events[channel.EventKind(e)], e))
+				evs = append(evs, cmpOr(events[e], e))
 			}
 			w = strings.Join(evs, "或") + "时"
 		case t.Message != nil:
@@ -102,7 +102,7 @@ func (s *Server) ruleWords(t api.Trigger) string {
 	case len(t.Event) > 0:
 		var evs []string
 		for _, e := range t.Event {
-			evs = append(evs, cmpOr(eventWords[channel.EventKind(e)], e))
+			evs = append(evs, cmpOr(eventWords[e], e))
 		}
 		return strings.Join(evs, " or ")
 	case t.Message != nil:

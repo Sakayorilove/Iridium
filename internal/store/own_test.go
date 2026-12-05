@@ -25,7 +25,7 @@ func TestMoveOwnWhich(t *testing.T) {
 		exec(`INSERT INTO channel_messages (channel, seq, author, kind, text, at, said_in) VALUES (?, ?, ?, ?, ?, ?, ?)`, ch, n, author, kind, text, n, saidIn)
 	}
 	member := func(ch, m string) {
-		exec(`INSERT INTO channel_members (channel, member, triggers, send, joined_at) VALUES (?, ?, '[]', '', 1)`, ch, m)
+		exec(`INSERT INTO channel_members (channel, member, triggers, joined_at) VALUES (?, ?, '[]', 1)`, ch, m)
 	}
 	own := func(id string) { member(id, AgentMember(id)) }
 	spawned := func(id, by, ch string) {
@@ -179,7 +179,7 @@ func TestDropGreeted(t *testing.T) {
 	for ch, name := range map[string]string{"gone": hello, "first": "Join Channel And Greet", "spoken": hello, "since": hello, "other": "notes"} {
 		exec(`INSERT INTO channels (id, name, cwd, machine, creator, created_at) VALUES (?, ?, '', '', '', 1)`, ch, name)
 		exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, "own:s-"+ch, ch)
-		exec(`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at) VALUES (?, ?, '[]', '', 0, 1)`, ch, "agent:s-"+ch)
+		exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES (?, ?, '[]', 0, 1)`, ch, "agent:s-"+ch)
 		say(ch, "terminal", "[Iridium] #1: "+hello, 10)
 		say(ch, "agent:s-"+ch, "hi", 11)
 	}

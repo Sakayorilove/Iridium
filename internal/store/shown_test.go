@@ -1,8 +1,6 @@
 package store
 
 import (
-	"database/sql"
-	"fmt"
 	"path/filepath"
 	"testing"
 )
@@ -37,33 +35,27 @@ func TestShown(t *testing.T) {
 	}
 }
 
-// What the old archive flag hid stays hidden, under no agent until it is seen again.
+// What the old archive flag hid (4) and no look found since goes (62); a channel's marker, of
+// no agent too, stays.
 func TestShownFromArchive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "iridium.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
+	db := openAt(t, path, 61)
+	// 'old' as 4 made it of the archive flag.
+	if _, err := db.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES
+		('', 'old', 0, -1, 0, 1), ('', 'chan', 1, 0, 0, 1), ('', 'chan-gone', 0, 0, 0, 1)`); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
-		if _, err := db.Exec(schema[i]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, 3))
-	db.Exec(`INSERT INTO archive (session, at) VALUES ('old', 1)`)
 	db.Close()
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	r, ok, _ := s.ShownRow("pi", "old")
-	if !ok || r.Shown || !r.Legacy {
-		t.Fatalf("old archived: %+v %v", r, ok)
-	}
-	must(t, s.Hide("pi", "old", 10, 0))
 	v, _ := s.Visibility()
-	if r, ok := v.Row("pi", "old"); !ok || r.Legacy || r.Size != 10 || len(v) != 1 {
-		t.Fatalf("made exact: %+v", v)
+	if _, ok := v.Row("", "old"); ok || len(v) != 2 || !v.Shown("", "chan") || v.Shown("", "chan-gone") {
+		t.Fatalf("markers: %+v", v)
+	}
+	if _, ok, _ := s.ShownRow("pi", "old"); ok {
+		t.Fatal("the old one under an agent")
 	}
 }

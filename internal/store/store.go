@@ -2,9 +2,7 @@
 // IMMEDIATE transactions. It holds only what lies over the sessions found on disk (plan "数据"):
 // workspaces and who belongs where, pins, colour tags, which sessions are shown, names, the queue
 // of messages to send, apps, their logins and their permissions, usage, the event outbox, and the
-// credentials, sealed (secrets.go). Never the conversations themselves, nor asks. Web Push's
-// tables (push_subscriptions, push_rules) and public_links are left from before, read by
-// nothing (kumo, 2026-11-26: Web Push and public links are gone).
+// credentials, sealed (secrets.go). Never the conversations themselves, nor asks.
 package store
 
 import (
@@ -464,13 +462,30 @@ var schema = []string{
 	CREATE INDEX channel_messages_said_in ON channel_messages (channel, seq) WHERE said_in != '';`,
 	// 61: no 访客模式 of an app (kumo, 2026-12-04: never asked for; the people's alone).
 	`ALTER TABLE apps DROP COLUMN guest;`,
+	// 62: the hidden markers of no known agent the old archive flag left (4: size -1), of
+	// sessions no look has found since (one found was given its agent then): none is read any
+	// more. A channel's row (no agent, its size 0 or more) stays.
+	`DELETE FROM shown WHERE agent = '' AND size < 0;`,
+	// 63: what nothing reads: Web Push's tables and the public links (kumo, 2026-11-26: both
+	// gone), and how an agent spoke in a channel, kept for builds before 0.2.34.
+	`DROP TABLE IF EXISTS push_subscriptions;
+	DROP TABLE IF EXISTS push_rules;
+	DROP TABLE IF EXISTS public_links;
+	ALTER TABLE channel_members DROP COLUMN send;`,
+	// 64: every agent's subscriptions a list of them (api.Trigger), as 47 left most: a receive
+	// set or none from before it is too; the step below gives their events the names of now.
+	`UPDATE channel_members SET triggers = CASE
+		WHEN json_valid(triggers) = 0 OR json_type(triggers) != 'array' THEN '[]'
+		WHEN json_type(triggers, '$[0]') = 'text' THEN json_array(json_object('message', json_object('from', json(triggers))))
+		ELSE triggers
+	END WHERE member LIKE 'agent:%';`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
 const idleConns = 16
 
 // steps run in Go after the migration of their version, in the same transaction.
-var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere}
+var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow}
 
 type Store struct {
 	db *sql.DB
@@ -923,8 +938,8 @@ type Usage struct {
 	// app's login): its ID; "" else.
 	Via        string // the interactive terminal's ID
 	Session    string
-	// Machine: the computer the turn ran at, an executor's ID; "" this one, and the rows before
-	// 58 (UsageBy reads those as where their session is now).
+	// Machine: the computer the turn ran at, an executor's ID; "" this one. The rows before 58
+	// had none (NULL) till the server's upgrade placed them where their session is.
 	Machine    string
 	// Channel: the channel the turn was for (where its agent was called; its session's own, the
 	// session's ID); "" not known (the rows before 59).
@@ -1000,15 +1015,24 @@ type UsageDay struct {
 	CostUSD    float64 // of the rows that have one, and those priced (UsageBy's price)
 }
 
-// UsageOf narrows and groups UsageBy's rows. MachineOf: where a row that has no computer of its
-// own (before 58) ran, by its session (nil: this one). Keep: only the rows of the computers it
-// keeps. Channel: only the turns for that channel. ByChannel: the rows' keys (UsageDay.Day) are
-// the channels the turns were for ("" not known), not bucket's.
+// UsageOf narrows and groups UsageBy's rows. Keep: only the rows of the computers it keeps.
+// Channel: only the turns for that channel. ByChannel: the rows' keys (UsageDay.Day) are the
+// channels the turns were for ("" not known), not bucket's.
 type UsageOf struct {
-	MachineOf func(session string) string
 	Keep      func(machine string) bool
 	Channel   string
 	ByChannel bool
+}
+
+// UsageSessionsUnplaced are the sessions of the usage rows that say no computer (from before 58).
+func (s *Store) UsageSessionsUnplaced() ([]string, error) {
+	return strs(s.db, `SELECT DISTINCT session FROM usage WHERE machine IS NULL`)
+}
+
+// PlaceUsage says machine is where session's usage rows that say no computer ran.
+func (s *Store) PlaceUsage(session, machine string) error {
+	_, err := s.db.Exec(`UPDATE usage SET machine = ? WHERE session = ? AND machine IS NULL`, machine, session)
+	return err
 }
 
 // Price prices a row the agent gave no cost (or a cost of 0): false when it cannot.
@@ -1060,8 +1084,8 @@ func (s *Store) UsageByDay(at int64, terminals ...string) ([]UsageDay, error) {
 // each row without a cost of its own priced by price (nil: none), row by row, before they are
 // summed; of narrows and groups them (UsageOf).
 func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of UsageOf, terminals ...string) ([]UsageDay, error) {
-	machineOf, keep := of.MachineOf, of.Keep
-	q := `SELECT at, terminal, via, session, machine, channel, agent, model, input, output, cache_read, cache_write, cost_usd FROM usage WHERE at >= ?`
+	keep := of.Keep
+	q := `SELECT at, terminal, via, IFNULL(machine, ''), channel, agent, model, input, output, cache_read, cache_write, cost_usd FROM usage WHERE at >= ?`
 	args := []any{at}
 	if len(terminals) > 0 {
 		in := `(?` + strings.Repeat(`, ?`, len(terminals)-1) + `)`
@@ -1082,28 +1106,16 @@ func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of
 	}
 	defer rows.Close()
 	type key struct{ day, terminal, via, machine, agent, model string }
-	old := map[string]string{}
 	index := map[key]int{}
 	var out []UsageDay
 	for rows.Next() {
 		var ms int64
 		var k key
-		var sess string
 		var in, o, cr, cw int64
 		var cost sql.NullFloat64
-		var machine sql.NullString
 		var channel string
-		if err := rows.Scan(&ms, &k.terminal, &k.via, &sess, &machine, &channel, &k.agent, &k.model, &in, &o, &cr, &cw, &cost); err != nil {
+		if err := rows.Scan(&ms, &k.terminal, &k.via, &k.machine, &channel, &k.agent, &k.model, &in, &o, &cr, &cw, &cost); err != nil {
 			return nil, err
-		}
-		k.machine = machine.String
-		if !machine.Valid && machineOf != nil {
-			m, seen := old[sess]
-			if !seen {
-				m = machineOf(sess)
-				old[sess] = m
-			}
-			k.machine = m
 		}
 		if keep != nil && !keep(k.machine) {
 			continue

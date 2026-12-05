@@ -178,9 +178,6 @@ func (m *memState) apply(c Change) {
 		m.invites[i.ID] = i
 	}
 	for _, s := range c.Sessions {
-		if s.ID == "" { // one from before IDs: named by its hash, the same at each load
-			s.ID = "h" + s.Hash[:min(len(s.Hash), 9)]
-		}
 		if old, ok := m.sessions[s.ID]; ok {
 			delete(m.byHash, old.Hash)
 		}

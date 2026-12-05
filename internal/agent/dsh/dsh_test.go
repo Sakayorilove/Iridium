@@ -62,7 +62,7 @@ var testCatalog = agent.Catalog{Default: "deepseek-official/deepseek-flash", Mod
 }}
 
 func newSetup(session string) setup {
-	return setup{launch: launch{session: session, cwd: "/tmp/dsh-drv/w1", model: DefaultModel, provider: LegacyProvider, modelID: "deepseek-flash", catalog: testCatalog, version: "0.2.2-rc.1"}, mode: DefaultMode}
+	return setup{launch: launch{session: session, cwd: "/tmp/dsh-drv/w1", model: DefaultModel, provider: DefaultProvider, modelID: "deepseek-flash", catalog: testCatalog, version: "0.2.2-rc.1"}, mode: DefaultMode}
 }
 
 func replay(t *testing.T, name string, s setup) *harness {
@@ -547,8 +547,11 @@ func TestResume(t *testing.T) {
 		t.Errorf("events %v", h.kinds())
 	}
 	ctx := context.Background()
-	if err := h.d.SetModel(ctx, "deepseek-v4-pro"); err != nil {
+	if err := h.d.SetModel(ctx, "deepseek-official/deepseek-v4-pro"); err != nil {
 		t.Errorf("the same model: %v", err)
+	}
+	if err := h.d.SetModel(ctx, "deepseek-v4-pro"); err == nil || errors.Is(err, agent.ErrRestart) {
+		t.Errorf("a model of no provider: %v", err)
 	}
 	if err := h.d.SetModel(ctx, "default"); !errors.Is(err, agent.ErrRestart) {
 		t.Errorf("another model: %v", err)
@@ -643,7 +646,7 @@ func TestSpawn(t *testing.T) {
 	os.WriteFile(pf, []byte("Use ir {{name}}.\n"), 0o600)
 	env := []string{"PATH=" + bin, "ANTHROPIC_API_KEY=a", "CLAUDE_CODE_OAUTH_TOKEN=c", "CLAUDECODE=1", "IRIDIUM_SESSION=parent", "DEEPSEEK_API_KEY=d", "DEEPSEEK_BASE_URL=u", "DSH_HOME=/h"}
 	d := New(Options{})
-	spec, err := d.Spawn(agent.SpawnOptions{Session: "s1", Resume: true, Cwd: "/w", Env: env, Program: "dsh", SystemPromptFile: pf, Model: "deepseek-v4-pro", Effort: "max", Mode: "plan", Preset: "minimal"})
+	spec, err := d.Spawn(agent.SpawnOptions{Session: "s1", Resume: true, Cwd: "/w", Env: env, Program: "dsh", SystemPromptFile: pf, Model: "deepseek-official/deepseek-v4-pro", Effort: "max", Mode: "plan", Preset: "minimal"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +662,7 @@ func TestSpawn(t *testing.T) {
 	if !bytes.Contains(b, []byte(`"minimal" Agent preset`)) || !bytes.Contains(b, []byte("    personaSuffix: |-\n      Use ir { {name}}.\n")) {
 		t.Errorf("patch %s", b)
 	}
-	if n := d.next; n.session != "s1" || n.cwd != "/w" || n.model != "deepseek-official/deepseek-v4-pro" || n.provider != LegacyProvider || n.modelID != "deepseek-v4-pro" || n.effort != "max" || n.version != "0.2.2-rc.1" || !n.resume || d.mode != "plan" {
+	if n := d.next; n.session != "s1" || n.cwd != "/w" || n.model != "deepseek-official/deepseek-v4-pro" || n.provider != DefaultProvider || n.modelID != "deepseek-v4-pro" || n.effort != "max" || n.version != "0.2.2-rc.1" || !n.resume || d.mode != "plan" {
 		t.Errorf("launch %+v, mode %s", d.next, d.mode)
 	}
 	// The defaults: the standard preset, Iridium's default mode, dsh's default model.

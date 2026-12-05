@@ -13,8 +13,8 @@ import (
 // anything in the agents' own files.
 
 // shownSchema is migration 4: the markers and a small key-value table (when watching began).
-// The old archive flag becomes a hidden marker of no known agent, made exact when the session is
-// next seen.
+// The old archive flag became a hidden marker of no known agent, size -1 (62 dropped those). A
+// channel that is no session's has its marker under no agent too.
 const shownSchema = `CREATE TABLE shown (
 		agent TEXT NOT NULL,
 		session TEXT NOT NULL,
@@ -30,24 +30,20 @@ const shownSchema = `CREATE TABLE shown (
 
 // Shown is a session's marker. Hidden ones keep Size, the transcript's size when hidden, and
 // QuietUntil (ms): growth before then is its agent ending, not activity. At (ms): when it was
-// set or taken off. Legacy: hidden by the old archive flag, its agent and size not known yet.
+// set or taken off.
 type Shown struct {
 	Shown      bool
 	Size       int64
 	QuietUntil int64
 	At         int64
-	Legacy     bool
 }
 
 // Visibility is every marker, by agent and session.
 type Visibility map[[2]string]Shown
 
-// Row is the marker of agent's session, ok false if none (a legacy one counts).
+// Row is the marker of agent's session, ok false if none.
 func (v Visibility) Row(agent, session string) (Shown, bool) {
-	if r, ok := v[[2]string{agent, session}]; ok {
-		return r, true
-	}
-	r, ok := v[[2]string{"", session}]
+	r, ok := v[[2]string{agent, session}]
 	return r, ok
 }
 
@@ -71,7 +67,6 @@ func (s *Store) Visibility() (Visibility, error) {
 		if err := rows.Scan(&a, &id, &r.Shown, &r.Size, &r.QuietUntil, &r.At); err != nil {
 			return nil, err
 		}
-		r.Legacy = a == ""
 		out[[2]string{a, id}] = r
 	}
 	return out, rows.Err()
@@ -80,13 +75,11 @@ func (s *Store) Visibility() (Visibility, error) {
 // ShownRow is the marker of agent's session; ok false if it has none.
 func (s *Store) ShownRow(agent, session string) (Shown, bool, error) {
 	var r Shown
-	var a string
-	err := s.db.QueryRow(`SELECT agent, shown, size, quiet_until, at FROM shown WHERE session = ? AND agent IN (?, '') ORDER BY agent DESC LIMIT 1`, session, agent).
-		Scan(&a, &r.Shown, &r.Size, &r.QuietUntil, &r.At)
+	err := s.db.QueryRow(`SELECT shown, size, quiet_until, at FROM shown WHERE session = ? AND agent = ?`, session, agent).
+		Scan(&r.Shown, &r.Size, &r.QuietUntil, &r.At)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
-	r.Legacy = a == ""
 	return r, err == nil, err
 }
 
@@ -99,9 +92,6 @@ func (s *Store) Show(agent, session string) (changed bool, err error) {
 			return e
 		}
 		changed = !on
-		if _, e := tx.Exec(`DELETE FROM shown WHERE agent = '' AND session = ?`, session); e != nil {
-			return e
-		}
 		_, e = tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 1, 0, 0, ?)
 			ON CONFLICT (agent, session) DO UPDATE SET shown = 1, quiet_until = 0, at = excluded.at`, agent, session, now())
 		return e
@@ -113,9 +103,6 @@ func (s *Store) Show(agent, session string) (changed bool, err error) {
 // before quietUntil (ms, 0 for none) does not show it again.
 func (s *Store) Hide(agent, session string, size, quietUntil int64) error {
 	return s.Tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM shown WHERE agent = '' AND session = ?`, session); err != nil {
-			return err
-		}
 		_, err := tx.Exec(`INSERT INTO shown (agent, session, shown, size, quiet_until, at) VALUES (?, ?, 0, ?, ?, ?)
 			ON CONFLICT (agent, session) DO UPDATE SET shown = 0, size = excluded.size, quiet_until = excluded.quiet_until, at = excluded.at`, agent, session, size, quietUntil, now())
 		return err

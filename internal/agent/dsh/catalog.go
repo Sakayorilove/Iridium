@@ -149,43 +149,18 @@ func (e *effort) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// Route is the provider and model a model value names: "<provider>/<model>" of a provider in
-// the catalog (any "<provider>/<model>" when there is none); one without (set before models were
-// dsh's) is the first provider's of that id, else the default's provider's, else LegacyProvider's.
-func Route(value string, c agent.Catalog) (provider, model string) {
-	for _, m := range c.Models {
-		if p, id, ok := strings.Cut(m.Value, "/"); ok && m.Value == value {
-			return p, id
-		}
-	}
-	if p, id, ok := strings.Cut(value, "/"); ok {
-		for _, m := range c.Models {
-			if strings.HasPrefix(m.Value, p+"/") {
-				return p, id
-			}
-		}
-	}
-	for _, m := range c.Models {
-		if p, id, _ := strings.Cut(m.Value, "/"); id == value {
-			return p, id
-		}
-	}
-	// No catalog to tell: a value with a provider is one.
-	if p, id, ok := strings.Cut(value, "/"); ok && (len(c.Models) == 0 || p == LegacyProvider) {
-		return p, id
-	}
-	provider = LegacyProvider
-	if p, _, ok := strings.Cut(c.Default, "/"); ok {
-		provider = p
-	}
-	return provider, value
+// Route is the provider and model a model value "<provider>/<model>" names: the provider's is
+// what is before the first "/" (a model's own id may have one: "b/x/y" is b's "x/y"). ok false:
+// it names no provider (a value from before models were dsh's: none is kept since 0.2.109).
+func Route(value string) (provider, model string, ok bool) {
+	provider, model, ok = strings.Cut(value, "/")
+	return provider, model, ok && provider != "" && model != ""
 }
 
-// modelIn is the catalog's model of value (a Route's), nil if it has none.
+// modelIn is the catalog's model of value, nil if it has none.
 func modelIn(value string, c agent.Catalog) *agent.Model {
-	p, id := Route(value, c)
 	for i, m := range c.Models {
-		if m.Value == p+"/"+id {
+		if m.Value == value {
 			return &c.Models[i]
 		}
 	}

@@ -303,7 +303,7 @@ func TestNicksOfSessions(t *testing.T) {
 		t.Fatalf("nicks: %v %v", nicks, err)
 	}
 	ms, err := s.ChannelMembers("a")
-	if err != nil || len(ms) != 3 || ms[0].Send != "" || ms[1].Send != SendDirect || ms[2].Send != SendIR {
+	if err != nil || len(ms) != 3 {
 		t.Fatalf("members: %+v %v", ms, err)
 	}
 	if err := s.SetNick("z", "HELPER"); !errors.Is(err, ErrNickTaken) {

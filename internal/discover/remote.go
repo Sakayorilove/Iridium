@@ -825,9 +825,6 @@ func (x *Index) remoteShown(d *dshAt, id string, s *remoteSession, wasArchived, 
 	}
 	changed := false
 	switch {
-	case ok && r.Legacy:
-		err = st.Hide(agent, id, s.Size, 0)
-		changed = r.Shown
 	case archived && !adopt:
 		if ok && r.Shown && !wasArchived {
 			err = st.Hide(agent, id, s.Size, 0)

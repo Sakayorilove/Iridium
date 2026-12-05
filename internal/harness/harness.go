@@ -141,6 +141,13 @@ type Models interface {
 	Warm()
 }
 
+// ModelNamer names a model value as an older Iridium kept it for a session or a role of the
+// agent as it is kept now (the value itself, if it is so already): what the upgrade after an
+// update rewrites once (session.Manager.UpgradeModels).
+type ModelNamer interface {
+	ModelNow(kept string) string
+}
+
 // Presets are the agent presets an agent has, and the default.
 type Presets interface {
 	Presets(ctx context.Context) ([]agent.Preset, string, error)

@@ -5,7 +5,7 @@ package store
 // absolute path) or a session (its id) says over them: off, or on with its own events (NULL: the
 // ones from above). No row: as above. push_settings' rows become workspace rules: none of its
 // events is off, the defaults' are dropped. Web Push is gone (kumo, 2026-11-26): the table, like
-// push_subscriptions, is left as it is and read by nothing.
+// push_subscriptions, is dropped by 63.
 const pushRulesSchema = `CREATE TABLE push_rules (
 		scope TEXT NOT NULL,
 		target TEXT NOT NULL,

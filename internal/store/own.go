@@ -149,7 +149,7 @@ var ownTables = []struct{ table, column string }{
 	{"channel_messages", "said_in"},
 	// What the list keeps of a row: the row is the channel's.
 	{"names", "session"}, {"pins", "session"}, {"assignments", "session"}, {"session_colors", "session"},
-	{"session_order", "session"}, {"session_at", "session"}, {"public_links", "session"},
+	{"session_order", "session"}, {"session_at", "session"},
 	// A plugin's chat bound to it: bound to where it is spoken to.
 	{"chat_pointers", "session"}, {"chat_seen", "session"},
 }
@@ -310,17 +310,17 @@ func moveOne(tx *sql.Tx, session, ch string, info OwnInfo, d OwnDefaults) (OwnMo
 		return m, 0, err
 	}
 	// Its members: the people as they are in the session's own (a copy: its own keeps its rows,
-	// as a member's own has them), the other agents moved, and the session itself, which says
-	// what it writes there (SendIR) and wakes on what it woke on.
+	// as a member's own has them), the other agents moved, and the session itself, which wakes
+	// on what it woke on.
 	if members == 0 {
-		if _, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at) VALUES (?, ?, ?, '', 0, ?)`,
+		if _, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES (?, ?, ?, 0, ?)`,
 			ch, d.Everyone, d.PersonRow, created.Int64); err != nil {
 			return m, 0, err
 		}
 	}
 	for _, q := range []string{
-		`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at)
-			SELECT ?2, member, triggers, send, seen, joined_at FROM channel_members WHERE channel = ?1 AND member NOT LIKE 'agent:%' ORDER BY joined_at, rowid`,
+		`INSERT INTO channel_members (channel, member, triggers, seen, joined_at)
+			SELECT ?2, member, triggers, seen, joined_at FROM channel_members WHERE channel = ?1 AND member NOT LIKE 'agent:%' ORDER BY joined_at, rowid`,
 		`UPDATE channel_members SET channel = ?2 WHERE channel = ?1 AND member LIKE 'agent:%' AND member != ?3`,
 	} {
 		if _, err := tx.Exec(q, session, ch, agent); err != nil {
@@ -333,8 +333,8 @@ func moveOne(tx *sql.Tx, session, ch string, info OwnInfo, d OwnDefaults) (OwnMo
 	if !joined.Valid {
 		joined.Int64 = created.Int64
 	}
-	if _, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		ch, agent, triggers.String, SendIR, last.Int64, joined.Int64); err != nil {
+	if _, err := tx.Exec(`INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES (?, ?, ?, ?, ?)`,
+		ch, agent, triggers.String, last.Int64, joined.Int64); err != nil {
 		return m, 0, err
 	}
 
@@ -576,10 +576,6 @@ func moveRest(tx *sql.Tx) error {
 		}
 	}
 	// The name is the channel's own column; the row of names stays the list's (whose it is: auto).
-	if _, err := tx.Exec(`UPDATE push_rules SET target = (SELECT channel FROM own_map WHERE session = push_rules.target)
-		WHERE scope = 'session' AND target IN (SELECT session FROM own_map)`); err != nil {
-		return err
-	}
 	// The channel's card and its pictures ("g:<id>", "b:g:<id>"); the agent's ("c:<id>") stay.
 	for _, t := range []string{"profiles", "avatars"} {
 		for _, p := range []string{"g:", "b:g:"} {
@@ -724,7 +720,9 @@ func tableRows(tx *sql.Tx) (map[string]int, error) {
 }
 
 // strs is q's one column of text.
-func strs(tx *sql.Tx, q string, args ...any) ([]string, error) {
+func strs(tx interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, q string, args ...any) ([]string, error) {
 	rows, err := tx.Query(q, args...)
 	if err != nil {
 		return nil, err

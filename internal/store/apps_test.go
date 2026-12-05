@@ -246,19 +246,6 @@ func TestMigrateToApps(t *testing.T) {
 	if d, _ := s.Devices(); len(d) != 3 || d[f.Mac] != "phone" || d[f.Box] != "laptop" || d[gate.HostID] != "none" {
 		t.Errorf("devices: %v", d)
 	}
-	// Push: the host's and mac's stay; the app's and the gone one's go.
-	var who []string
-	if rows, err := s.db.Query(`SELECT terminal FROM push_subscriptions ORDER BY id`); err == nil {
-		for rows.Next() {
-			var w string
-			rows.Scan(&w)
-			who = append(who, w)
-		}
-		rows.Close()
-	}
-	if len(who) != 2 || who[0] != gate.HostID || who[1] != f.Mac {
-		t.Errorf("push subscriptions: %v", who)
-	}
 	var n int
 	if s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('terminals', 'devices_old')`).Scan(&n); n != 0 {
 		t.Error("terminals table left")

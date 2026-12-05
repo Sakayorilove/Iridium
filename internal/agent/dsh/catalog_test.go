@@ -38,27 +38,19 @@ func TestParseProbe(t *testing.T) {
 	}
 }
 
-// A model value's route: the catalog's, a value set before models were dsh's (no provider) as the
-// provider that has it, a provider's model id with a '/' of its own.
+// A model value's route: its provider, and the model's id, which may have a '/' of its own; a
+// value of no provider is none.
 func TestRoute(t *testing.T) {
-	c := agent.Catalog{Default: "b/x/y", Models: []agent.Model{{Value: "a/m"}, {Value: "b/x/y"}}}
 	for _, k := range []struct{ value, p, id string }{
 		{"a/m", "a", "m"},
 		{"b/x/y", "b", "x/y"},
-		{"m", "a", "m"},
-		{"x/y", "b", "x/y"},
-		{"other", "b", "other"},
-		{"a/new", "a", "new"},
+		{"deepseek-flash", "", ""},
+		{"/m", "", ""},
+		{"a/", "", ""},
 	} {
-		if p, id := Route(k.value, c); p != k.p || id != k.id {
-			t.Errorf("%s: %s %s", k.value, p, id)
+		if p, id, ok := Route(k.value); ok != (k.p != "") || ok && (p != k.p || id != k.id) {
+			t.Errorf("%s: %s %s %v", k.value, p, id, ok)
 		}
-	}
-	if p, id := Route("deepseek-flash", agent.Catalog{}); p != LegacyProvider || id != "deepseek-flash" {
-		t.Errorf("legacy: %s %s", p, id)
-	}
-	if p, id := Route("p/m", agent.Catalog{}); p != "p" || id != "m" {
-		t.Errorf("no catalog: %s %s", p, id)
 	}
 }
 
