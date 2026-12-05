@@ -93,7 +93,7 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	if err := c.Write(ctx, Msg{Sub: &watched}); err != nil {
 		return err
 	}
-	// After the Sub: an Iridium before 0.2.110 passes it by.
+	// After the Sub: an Iridium before 0.2.111 passes it by.
 	if len(r.Takes) > 0 {
 		if err := c.Write(ctx, Msg{Hello: &Hello{Takes: r.Takes}}); err != nil {
 			return err
@@ -424,7 +424,7 @@ func (r *Remote) File(ctx context.Context, id, ref string) (f api.FileRef, b []b
 	return
 }
 func (r *Remote) SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (input string, queued bool, err error) {
-	// The Iridium it runs at names this one itself (Peer.Ir); an Iridium before 0.2.110 takes
+	// The Iridium it runs at names this one itself (Peer.Ir); an Iridium before 0.2.111 takes
 	// the call's place as its from, which it sets anew anyway.
 	call.Ir = ""
 	err = r.call(ctx, "SendAs", []any{&input, &queued}, id, want, text, call, steer, images)

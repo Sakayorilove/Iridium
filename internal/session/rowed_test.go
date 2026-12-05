@@ -13,7 +13,7 @@ type fixedFound []api.Session
 func (f fixedFound) Sessions(context.Context) ([]api.Session, error) { return f, nil }
 
 // Rowed: a session found on disk has a row of its own, not a subagent, not one at another
-// computer nobody opened, not one gone from disk (the upgrade of 0.2.110 archives the channels
+// computer nobody opened, not one gone from disk (the upgrade of 0.2.111 archives the channels
 // the move of 0.2.109 made for those).
 func TestRowed(t *testing.T) {
 	t.Parallel()

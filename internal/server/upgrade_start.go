@@ -32,7 +32,7 @@ func BeforeLoad(cfg config.Config, st *store.Store, l platform.Launcher, logf fu
 func AfterLoad(cfg config.Config, m *session.Manager, logf func(string, ...any)) {
 	upgrade.Run(m.Store(), []upgrade.Step{
 		{Name: "0.2.109-own-channels", Run: func() error { return moveOwn(cfg, m, logf) }},
-		{Name: "0.2.110-no-own-channel", Run: func() error { return noOwn(cfg, m, logf) }},
+		{Name: "0.2.111-no-own-channel", Run: func() error { return noOwn(cfg, m, logf) }},
 	}, logf)
 }
 

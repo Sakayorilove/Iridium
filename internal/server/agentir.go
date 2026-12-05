@@ -13,13 +13,13 @@ import (
 
 // An agent's ir goes to the Iridium its turn's call came from (docs/route.md "接缝"): this one,
 // or, for a session this one runs for another (B) in a turn B called, B, through the link to it.
-// B says it takes it (sessions.TakesIr); one before 0.2.110 does not, and its agents' ir stays
+// B says it takes it (sessions.TakesIr); one before 0.2.111 does not, and its agents' ir stays
 // here as before.
 
 // irAt is where an agent's ir goes when its turn's call is another Iridium's (route.Call.Ir).
 type irAt interface {
 	// Serve serves r at Iridium ir (a link's ID here) as the agent of session (its ID here).
-	// False: that Iridium takes none (before 0.2.110, or not linked now); nothing written.
+	// False: that Iridium takes none (before 0.2.111, or not linked now); nothing written.
 	Serve(w http.ResponseWriter, r *http.Request, ir, session string) bool
 }
 

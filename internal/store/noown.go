@@ -9,7 +9,7 @@ import (
 )
 
 // No session is a channel (kumo, 2026-12-06; docs/route.md "升级"): what an older Iridium kept
-// under a session's id as its own channel is cleared once, by NoOwn, the upgrade of 0.2.110,
+// under a session's id as its own channel is cleared once, by NoOwn, the upgrade of 0.2.111,
 // after MoveOwn (0.2.109) moved the conversations of those sessions to channels of their own.
 
 // noOwnTables are the tables whose rows are a channel's, by its id in column channel: an old
@@ -69,7 +69,7 @@ var ErrOwnFirst = fmt.Errorf("the move of the sessions that were their own chann
 // computer of a session isSession does not know: that computer may be away). info and d as MoveOwn's.
 //
 // Run after MoveOwn (ErrOwnFirst before). The database is copied beside itself first (<its
-// file>.v0.2.110.bak) when anything is to change but the schema; all of it is one transaction.
+// file>.v0.2.111.bak) when anything is to change but the schema; all of it is one transaction.
 // Run again, it finds nothing and returns nil.
 func (s *Store) NoOwn(d OwnDefaults, newID func() string, isSession, hasRow func(string) bool, info func(string) OwnInfo) (*NoOwnReport, error) {
 	if s.Kept(ownDone) == "" && s.Kept("upgrade:0.2.109-own-channels") == "" {
@@ -98,7 +98,7 @@ func (s *Store) NoOwn(d OwnDefaults, newID func() string, isSession, hasRow func
 				infos[id] = info(id)
 			}
 		}
-		rep.Backup = s.path + ".v0.2.110.bak"
+		rep.Backup = s.path + ".v0.2.111.bak"
 		if err := copyTo(s.db, rep.Backup); err != nil {
 			return rep, fmt.Errorf("a copy before it: %w", err)
 		}

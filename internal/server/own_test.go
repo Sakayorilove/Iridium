@@ -75,7 +75,7 @@ func shownIn(t *testing.T, path, ch string, before, after int64, limit int) ([]s
 		return nil, err
 	}
 	defer db.Close()
-	// said_in is dropped by the upgrade of 0.2.110 (store.NoOwn), and the old own channels with it.
+	// said_in is dropped by the upgrade of 0.2.111 (store.NoOwn), and the old own channels with it.
 	var marked int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('channel_messages') WHERE name = 'said_in'`).Scan(&marked); err != nil {
 		return nil, err
@@ -223,7 +223,7 @@ func TestOwnSessionMoved(t *testing.T) {
 
 	// The daemon started on it.
 	d := runDaemon(t, cfg, st, l)
-	// Where it was moved: "own:<session>" is gone with the upgrade of 0.2.110 (store.NoOwn).
+	// Where it was moved: "own:<session>" is gone with the upgrade of 0.2.111 (store.NoOwn).
 	var ch string
 	if all, err := st.Channels(); err == nil {
 		for _, x := range all {

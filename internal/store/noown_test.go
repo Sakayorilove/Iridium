@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// NoOwn (0.2.110) on rows written by hand, one of each kind: an old own channel's rows deleted
+// NoOwn (0.2.111) on rows written by hand, one of each kind: an old own channel's rows deleted
 // and the columns naming it cleared; a log with a person's words moved to a channel; the scripts
 // put on the channel the session was moved to, or dropped; a channel of a session with no row
 // archived, not one at a computer away; a card promoted; ids of no session left; the schema
@@ -117,7 +117,7 @@ func TestNoOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("\n%s", rep.Text())
-	if _, err := os.Stat(path + ".v0.2.110.bak"); err != nil || rep.Backup != path+".v0.2.110.bak" {
+	if _, err := os.Stat(path + ".v0.2.111.bak"); err != nil || rep.Backup != path+".v0.2.111.bak" {
 		t.Errorf("no copy: %v %q", err, rep.Backup)
 	}
 	if rep.IDs != 3 || !slices.Equal(rep.Left, []string{"gone"}) {
@@ -234,7 +234,7 @@ func TestNoOwnNew(t *testing.T) {
 	if rep, err := s.NoOwn(OwnDefaults{}, nil, nil, nil, nil); rep != nil || err != nil {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	if _, err := os.Stat(path + ".v0.2.110.bak"); err == nil {
+	if _, err := os.Stat(path + ".v0.2.111.bak"); err == nil {
 		t.Error("a copy of a new database")
 	}
 	var n int

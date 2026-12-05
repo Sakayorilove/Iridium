@@ -79,9 +79,9 @@
 A 替 B 跑的会话花的是 A 的额度，算在 B 名下，不算 A 自己的，也不显示成“已删除”。
 
 - B 每次调用带上这一轮算谁的（`session.Call` 的 `Who`、`Name`：B 上这一轮的来源，和 B 自己的用量一样按 `Owner` 算）。A 把输入记作来自 B（`linkPeer.whose`：B 在 A 是应用就是那个应用，否则 `link:<连接ID>`），登录是 `Who`；名字存在 A 的 `usagename:<B>/<Who>`。
-- 用量行：`via` 是 B，`terminal` 是 `<B>/<Who>`；不知道调用的是谁（B 是 0.2.110 之前的、agent 自己起的一轮）就只记 B。A 的 `driven:` 记录说这个会话替谁跑，`Owner` 先看它。
+- 用量行：`via` 是 B，`terminal` 是 `<B>/<Who>`；不知道调用的是谁（B 是 0.2.111 之前的、agent 自己起的一轮）就只记 B。A 的 `driven:` 记录说这个会话替谁跑，`Owner` 先看它。
 - 用量页“来源”里 B 和 Bot 一样单独一组（头像 `PeerFace`），下面是 B 上调用它的各人。
-- 0.2.110 之前记成 `link` 的行由升级步骤 `0.2.110-usage-link` 改成 B（按会话的 `driven:`；记录已没了且 A 只连着一个 Iridium 时算它的），调用的人当时没记，只算 B。
+- 0.2.111 之前记成 `link` 的行由升级步骤 `0.2.111-usage-link` 改成 B（按会话的 `driven:`；记录已没了且 A 只连着一个 Iridium 时算它的），调用的人当时没记，只算 B。
 
 ### 旧会话迁移（v0.2.108 之前的 `link` 种类会话）
 

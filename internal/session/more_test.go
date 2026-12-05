@@ -689,7 +689,7 @@ func TestStopPressed(t *testing.T) {
 	}
 }
 
-// A Call is read from an Iridium before 0.2.110 too, which sends its from alone.
+// A Call is read from an Iridium before 0.2.111 too, which sends its from alone.
 func TestCallJSON(t *testing.T) {
 	var c Call
 	if err := json.Unmarshal([]byte(`"网页"`), &c); err != nil || c != (Call{From: "网页"}) {

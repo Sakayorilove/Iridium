@@ -22,7 +22,7 @@ type Call struct {
 // FromTag is a Call of no channel: words from from alone.
 func FromTag(from string) Call { return Call{From: from} }
 
-// UnmarshalJSON takes a Call, or a bare string as an Iridium before 0.2.110 sends in its place
+// UnmarshalJSON takes a Call, or a bare string as an Iridium before 0.2.111 sends in its place
 // (SendAs' from): that string is its From.
 func (c *Call) UnmarshalJSON(b []byte) error {
 	var from string

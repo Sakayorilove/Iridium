@@ -6,7 +6,7 @@
 2. 叫起：表 `calls`，每次叫醒一行：哪个会话、哪个回合收下的、哪个频道的哪条消息、哪个 Iridium。取代 `meta` 的 `calls:<会话>`（迁移 65 搬过来）和旧的孪生消息、读记录的位置（见“升级”）。
 3. 话往哪去：驱动的每个通知带着它的回合；`route.Of(回合)` 给出频道，话直接写在那里。没有叫起的回合，话只在 agent 的记录里。
 
-老的数据：会话 ID 下的旧消息由升级 `0.2.110-no-own-channel` 清掉（见“升级”）。
+老的数据：会话 ID 下的旧消息由升级 `0.2.111-no-own-channel` 清掉（见“升级”）。
 
 ## 两样东西
 
@@ -229,9 +229,9 @@ Satori 只收频道（2026-12-06）：`message.*`、`upload.create`、`channel.g
 
 ## 升级
 
-`0.2.110-no-own-channel`（`store.NoOwn`，`internal/store/noown.go`；启动时、`0.2.109-own-channels` 之后，那一步没做完不做）：
+`0.2.111-no-own-channel`（`store.NoOwn`，`internal/store/noown.go`；启动时、`0.2.109-own-channels` 之后，那一步没做完不做）：
 
-- 先备份到 `<库>.v0.2.110.bak`，报告写在状态目录的 `iridium.noown.txt`；一个事务，出错整个回滚，下次启动再试。
+- 先备份到 `<库>.v0.2.111.bak`，报告写在状态目录的 `iridium.noown.txt`；一个事务，出错整个回滚，下次启动再试。
 - 哪些：不在 `channels` 表里、是会话 ID 的“频道”。
 - 删掉：它们的消息（连同搜索索引）、成员、已读、@、表情、撤回、`profile_told`、`calls`、`meta` 的 `archived:<会话>`；所有 `own:` 标记。用量、注入单、记忆里指着它们的频道改成空。
 - 人在那里说过的话（人说的、没撤掉的）：连同整段记录搬进一个新频道（同 0.2.109 的搬法），不删。

@@ -61,7 +61,7 @@ type Peer interface {
 	// Ir names it as a session.Call's Ir: the link's ID here.
 	Ir() string
 	// Greeted: its hello, what it takes beyond the calls (Hello.Takes); Hello{} as it connects,
-	// till it says (an Iridium before 0.2.110 never does).
+	// till it says (an Iridium before 0.2.111 never does).
 	Greeted(h Hello)
 	// Alias is the session here that id, as it names it, is: id, or, for one it named by an ID
 	// of its own before 0.2.108, the one this Iridium made for it.
@@ -273,7 +273,7 @@ func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessa
 		m.A[i] = renamed(m.A[i], id, here)
 	}
 	// What another Iridium sends: its words from it (From), its call of that Iridium (Ir), the
-	// channel and message there as it says (an Iridium before 0.2.110 sends a bare from: none).
+	// channel and message there as it says (an Iridium before 0.2.111 sends a bare from: none).
 	if (m.M == "SendAs") && len(m.A) > 3 {
 		var call session.Call
 		_ = json.Unmarshal(m.A[3], &call)

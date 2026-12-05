@@ -118,7 +118,7 @@ func (s *Store) calls(q string, args ...any) ([]Call, error) {
 }
 
 // callsOfMeta is migration 65's step: the calls kept in meta as "calls:<session>" (a JSON list of
-// each session's open ones, before 0.2.110) are rows of calls, open, of no turn known.
+// each session's open ones, before 0.2.111) are rows of calls, open, of no turn known.
 func callsOfMeta(tx *sql.Tx) error {
 	rows, err := tx.Query(`SELECT key, value FROM meta WHERE key LIKE 'calls:%' ORDER BY key`)
 	if err != nil {

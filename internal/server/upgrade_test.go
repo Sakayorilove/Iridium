@@ -138,7 +138,7 @@ func TestUpgradeUsageMachine(t *testing.T) {
 	}
 }
 
-// The use of a session run for another Iridium, counted to "link" before 0.2.110, is that
+// The use of a session run for another Iridium, counted to "link" before 0.2.111, is that
 // Iridium's: the one its session is run for, else the one linked here alone.
 func TestUpgradeUsageLink(t *testing.T) {
 	t.Parallel()

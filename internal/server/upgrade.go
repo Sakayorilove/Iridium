@@ -27,7 +27,7 @@ var upgrades = []upgradeStep{
 	{"0.2.109-shares", (*Server).upgradeShares},
 	{"0.2.109-usage-machine", (*Server).upgradeUsageMachine},
 	{"0.2.109-models", (*Server).upgradeModels},
-	{"0.2.110-usage-link", (*Server).upgradeUsageLink},
+	{"0.2.111-usage-link", (*Server).upgradeUsageLink},
 }
 
 // upgrade runs each step not yet done, in order.
@@ -144,7 +144,7 @@ func (s *Server) upgradeUsageMachine() error {
 }
 
 // upgradeUsageLink: the use of a session this Iridium ran for another (B) was counted to "link"
-// before 0.2.110, no app or login here (the usage page said 已删除). Each such row is B's: the one
+// before 0.2.111, no app or login here (the usage page said 已删除). Each such row is B's: the one
 // its session is run for (drivenFor), or, that note gone (B done with it), the one Iridium
 // linked here if there is one alone. Who called it at B was not kept: B's own (Via none).
 func (s *Server) upgradeUsageLink() error {
@@ -176,7 +176,7 @@ func (s *Server) upgradeUsageLink() error {
 	return nil
 }
 
-// oldLinkUsage is what the use of a session run for another Iridium was counted to before 0.2.110.
+// oldLinkUsage is what the use of a session run for another Iridium was counted to before 0.2.111.
 const oldLinkUsage = "link"
 
 // upgradeModels: a model kept as an older Iridium named it, a session's or a role's, named as

@@ -4,7 +4,7 @@ import "context"
 
 // Rowed says whether a session has a row of its own in the list: Iridium hosts it, or it was
 // found on disk, is no subagent, and is this computer's or one a person opened (ownOf). For the
-// upgrade of 0.2.110 (server.noOwn): a channel the move of 0.2.109 made for a session with no
+// upgrade of 0.2.111 (server.noOwn): a channel the move of 0.2.109 made for a session with no
 // row was kept out of the list by List, and is archived in its place. An error: the sessions on
 // disk are not known now.
 func (m *Manager) Rowed(ctx context.Context) (func(id string) bool, error) {

@@ -36,7 +36,7 @@ type Msg struct {
 	R  []json.RawMessage `json:"r,omitempty"`
 	E  *Err              `json:"e,omitempty"`
 	// Hello (A to B, first): what A answers. B to A, after its first Sub: what B takes of A
-	// beyond the calls (Takes; an Iridium before 0.2.110 says nothing).
+	// beyond the calls (Takes; an Iridium before 0.2.111 says nothing).
 	Hello *Hello `json:"hello,omitempty"`
 	// Sub (B to A): the sessions B watches now, all of them (none: an empty list).
 	Sub *[]string `json:"sub,omitempty"`
@@ -55,7 +55,7 @@ type Hello struct {
 	// Takes (B's): what B takes of A beyond the calls: TakesIr.
 	Takes []string `json:"takes,omitempty"`
 	// Gives (A's): what A sends B beyond the calls, where B takes it: TakesIr (an agent's ir in a
-	// turn B called goes to B). One before 0.2.110 says none.
+	// turn B called goes to B). One before 0.2.111 says none.
 	Gives []string `json:"gives,omitempty"`
 }
 
