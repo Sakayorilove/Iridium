@@ -6,19 +6,24 @@ import "encoding/json"
 // app's login "<app>/<login>", or all of an app's "<app>/*". An agent's: Session, the session
 // it is; Agent, its harness; Name, what it runs as now ("Claude Opus 5.5 High"), for people; Model,
 // the model's own id (claude-opus-5-5, mistral/deepseek-v4-1-flash-1017), Effort, its thinking
-// level, for agents; Nick, what it is
-// called by, in every channel (@nick); Status, its lamp; Cwd, Machine, where it runs. On: an
+// level, for agents; Nick, the nick it chose, the same in every channel ("" none); Status, its lamp; Cwd, Machine, where it runs. On: an
 // agent's subscriptions (Trigger), what wakes it beside what names it. What an agent writes in a turn
 // a channel called is said in that channel. Seen: the number of the last message the agent was
 // given.
 type ChannelMember struct {
-	Member  string    `json:"member"`
-	Session string    `json:"session,omitempty"`
-	Agent   Agent     `json:"agent,omitempty"`
-	Name    string    `json:"name,omitempty"`
-	Model   string    `json:"model,omitempty"`
-	Effort  string    `json:"effort,omitempty"`
-	Nick    string    `json:"nick,omitempty"`
+	Member  string `json:"member"`
+	Session string `json:"session,omitempty"`
+	Agent   Agent  `json:"agent,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Nick    string `json:"nick,omitempty"`
+	// Shown, Call: an agent's, what it is shown as (its nick, else its name: its role's, its
+	// model's) and what calls it in the channel ("@" and it: its nick, its name where no other
+	// agent there goes by it, else its user id "agent:<session>", written <at id/>;
+	// docs/channels.md "称呼").
+	Shown   string    `json:"shown,omitempty"`
+	Call    string    `json:"call,omitempty"`
 	On      []Trigger `json:"on,omitempty"`
 	Seen    int64     `json:"seen,omitempty"`
 	Status  Status    `json:"status,omitempty"`
@@ -104,7 +109,7 @@ type Injection struct {
 }
 
 // ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
-// harness, the nick it is called by.
+// harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
 type ChannelAgent struct {
 	Session string `json:"session"`
 	Agent   Agent  `json:"agent,omitempty"`

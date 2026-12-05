@@ -352,11 +352,10 @@ func triggersOf(x store.Script) []api.Trigger {
 func (s *Server) scriptBy(c caller) string {
 	by := api.ScriptBy{Member: readerOf(c), Name: s.satoriUser(c).Name, At: time.Now().UnixMilli()}
 	if c.session != "" {
-		by.Member, by.Session, by.Nick = store.AgentMember(c.session), c.session, s.ch.Nick(c.session)
+		by.Member, by.Session, by.Nick = store.AgentMember(c.session), c.session, s.ch.Shown(c.session)
 		by.Name = by.Nick
 		if st, err := s.ss.State(c.session); err == nil {
 			by.Model = cmp.Or(st.Model, st.Pick)
-			by.Name = cmp.Or(by.Nick, s.sessionName(st))
 		}
 		if id := s.st.RoleOf(c.session); id != "" {
 			if roles, err := s.st.Roles(); err == nil {
@@ -647,14 +646,14 @@ func (s *Server) scriptSay(x store.Script, text string, lk relay.Link, quote int
 		return seq, nil
 	}
 	if cause != nil && cause.seq > 0 && cause.member != "" && (cause.trigger == "message" || cause.trigger == "command") {
-		before := deliver.Route(satori.AtWords(cause.text, s.ch.Nick), deliver.From{Member: cause.member, Session: sessionOfMember(cause.member)}, list)
+		before := deliver.Route(satori.AtWords(cause.text, relay.CallOf(list)), deliver.From{Member: cause.member, Session: sessionOfMember(cause.member)}, list)
 		wake = slices.DeleteFunc(wake, func(t string) bool { return slices.Contains(before.Wake, t) })
 	}
 	c := s.scriptCaller(x)
 	from := session.From(gate.HostID, x.Name)
 	for _, t := range wake {
 		if _, err := s.using(c, t); err != nil {
-			nick := s.ch.Nick(t)
+			nick := s.ch.Shown(t)
 			s.sat.Note(ch, fmt.Sprintf("未送达 #%d → @%s：命令「%s」无权叫起它", seq, nick, x.Name), lk.Origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: nick})
 			continue
 		}

@@ -1,13 +1,9 @@
 package channel
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -16,7 +12,11 @@ import (
 )
 
 var (
-	ErrNick     = errors.New("a nick is letters, digits, _ and -, at most 32, and one agent's alone")
+	ErrNick = errors.New("a nick is letters, digits, _ and -, at most 32")
+	// ErrNickTaken: another agent of this Iridium goes by the nick: choose another.
+	ErrNickTaken = errors.New("another agent of this Iridium goes by it; choose another")
+	// ErrFarNick: another Iridium runs the agent: its nick is chosen there.
+	ErrFarNick  = errors.New("another Iridium runs this agent: its nick is set there")
 	ErrNoMember = errors.New("no such member")
 	ErrMember   = errors.New("already in the channel")
 	ErrChannel  = errors.New("no such channel")
@@ -36,91 +36,18 @@ func (s *Service) written(channel string) error {
 	return s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: Everyone, Triggers: PersonRow})
 }
 
-// nickOf is session's nick: the one it has, else one made from its harness's name (base,
-// base2, base3…: the first no agent has) and kept.
-func (s *Service) nickOf(session string, base func(session string) string) (string, error) {
-	if n := s.Nick(session); n != "" {
-		return n, nil
+// given is the nick GiveNick gives session, kept, where it has none (tests alone).
+func (s *Service) given(session string) error {
+	if s.GiveNick == nil || s.Nick(session) != "" {
+		return nil
 	}
-	taken := map[string]bool{}
-	for _, n := range s.members().nicks {
-		taken[strings.ToLower(n)] = true
-	}
-	var nick string
-	if s.Numbered {
-		stem := strings.Map(func(r rune) rune {
-			if deliver.ValidNick(string(r)) {
-				return r
-			}
-			return -1
-		}, strings.ToLower(base(session)))
-		if stem == "" {
-			stem = "agent"
-		}
-		nick = stem
-		for i := 2; taken[nick]; i++ {
-			nick = fmt.Sprintf("%s%d", stem, i)
-		}
-	} else {
-		nick = DefaultNick(base(session), session, func(n string) bool { return taken[strings.ToLower(n)] })
+	nick := s.GiveNick(session, s.NickTaken)
+	if nick == "" {
+		return nil
 	}
 	defer s.changed()
-	return nick, s.st.SetNick(session, nick)
+	return s.st.SetNick(session, nick)
 }
-
-// stems are the names a default nick begins with, by harness.
-var stems = map[string]string{"claude": "Claude", "codex": "Codex", "pi": "Pi", "dsh": "DeepSeek"}
-
-// defaultNick is what DefaultNick makes: a harness's name, "-", hex digits; agy's ("Agent-…"
-// here) also as named by its Gemini model's code name (Neon-d04a, Hydrogen-…), so that agy is
-// asked to name itself too (kumo, 2026-11-26). A role's name with its session's digits after it
-// (NickWithID) is a name chosen, not one of these.
-var defaultNick = regexp.MustCompile(`^(Agent|Claude|Codex|DeepSeek|Pi|Agy|Gemini|Argon|Hydrogen|Neon)-[0-9a-f]{4,}$`)
-
-// DefaultNick is the nick an agent goes by till it gives itself one (kumo, 2026-11-16: not
-// claude2): its harness's name and four hex digits of its session's id (Claude-b134), more
-// digits while taken says it is taken.
-func DefaultNick(harness, session string, taken func(string) bool) string {
-	stem := stems[harness]
-	if stem == "" {
-		stem = "Agent"
-	}
-	return NickWithID(stem, session, taken)
-}
-
-// NickWithID is base, "-" and four hex digits of session's id (克劳德大小姐-e444), more digits
-// while taken says it is taken: the nick of a session whose name another has (kumo,
-// 2026-11-17: not 克劳德大小姐2). base is cut to fit a nick's 32.
-func NickWithID(base, session string, taken func(string) bool) string {
-	digits := strings.Map(func(r rune) rune {
-		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') {
-			return r
-		}
-		return -1
-	}, strings.ToLower(strings.TrimPrefix(session, "session-"))) // dsh's ids begin so
-	with := func(tail string) string {
-		b := []rune(base)
-		if n := 32 - len([]rune(tail)) - 1; len(b) > n {
-			b = b[:max(n, 0)]
-		}
-		return string(b) + "-" + tail
-	}
-	for n := 4; n <= len(digits); n++ {
-		if nick := with(digits[:n]); !taken(nick) {
-			return nick
-		}
-	}
-	// Every digit of its id taken, or an id of few: digits of hashes of it, never a number.
-	for i := 0; ; i++ {
-		sum := sha256.Sum256([]byte(session + "\x00" + strconv.Itoa(i)))
-		if nick := with(hex.EncodeToString(sum[:])[:min(4+i/8, 64)]); !taken(nick) {
-			return nick
-		}
-	}
-}
-
-// IsDefaultNick: nick is one DefaultNick gave, not one the agent or a person chose.
-func IsDefaultNick(nick string) bool { return defaultNick.MatchString(nick) }
 
 // NickTaken: an agent goes by nick (any case).
 func (s *Service) NickTaken(nick string) bool {
@@ -132,14 +59,19 @@ func (s *Service) NickTaken(nick string) bool {
 	return false
 }
 
-// SetNick makes nick what session's agent is called by, in every channel.
+// SetNick makes nick what session's agent is called by, in every channel ("": none, it goes by
+// its name). ErrNick: no nick; ErrNickTaken: another agent of this Iridium goes by it (any
+// case), the agent is to choose another; ErrFarNick: another Iridium runs it.
 func (s *Service) SetNick(session, nick string) error {
-	if !deliver.ValidNick(nick) {
+	if nick != "" && !deliver.ValidNick(nick) {
 		return ErrNick
+	}
+	if _, far := s.far(session); far {
+		return ErrFarNick
 	}
 	defer s.changed()
 	if err := s.st.SetNick(session, nick); errors.Is(err, store.ErrNickTaken) {
-		return ErrNick
+		return fmt.Errorf("nick %q is taken: %w", nick, ErrNickTaken)
 	} else if err != nil {
 		return err
 	}
@@ -148,11 +80,10 @@ func (s *Service) SetNick(session, nick string) error {
 
 // Join puts session's agent in channel, its subscriptions on (none: only what names it): a
 // subscription. There it sees what is said and is called by what names it; it has seen nothing
-// of the channel yet. nick, if any, becomes what it is called by. base names a session's
-// harness. full: given the channel's agents now, there is no room for another (nil: any
-// number). One at a time, so that two joining at once do not both find room; a join that fails
-// leaves the nick as it was.
-func (s *Service) Join(channel, session string, on []api.Trigger, nick string, base func(session string) string) (Member, error) {
+// of the channel yet. nick, if any, becomes what it is called by; none, it keeps what it has
+// (none: its name calls it, docs/channels.md "称呼"). One at a time; a join that fails leaves
+// the nick as it was.
+func (s *Service) Join(channel, session string, on []api.Trigger, nick string) (Member, error) {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
 	if s.In(channel, session) {
@@ -173,14 +104,14 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, b
 		if err := s.SetNick(session, nick); err != nil {
 			return Member{}, err
 		}
-	} else if _, err := s.nickOf(session, base); err != nil {
+	} else if err := s.given(session); err != nil {
 		return Member{}, err
 	}
 	row := store.ChannelMember{Channel: channel, Member: store.AgentMember(session), Triggers: EncodeTriggers(on)}
 	err = s.st.PutChannelMember(row)
 	s.changed()
 	if err != nil {
-		if was != "" && was != s.Nick(session) {
+		if was != s.Nick(session) {
 			_ = s.SetNick(session, was)
 		}
 		return Member{}, err

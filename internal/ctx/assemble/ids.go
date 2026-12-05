@@ -40,9 +40,9 @@ const (
 	idChannelGuestBare  = "channel.context.guest-bare" // the same for an agent with no ir
 	idChannelAgain      = "channel.context.again"      // in place of those, given before: which channel this is
 	idChannelAgainID    = "channel.context.again-id"   // the same when the channel has no custom name (avoid repeating its id)
-	idChannelRename     = "channel.context.rename"     // its nick is a default one: name itself first
+	idChannelRename     = "channel.context.rename"     // no nick yet: name itself first
 	idChannelTodoTitle  = "channel.context.todo-title" // the channel has no title: name it first
-	idChannelTodoBoth   = "channel.context.todo-both"  // no title and a default nick: both first, in one step
+	idChannelTodoBoth   = "channel.context.todo-both"  // no title and no nick: both first, in one step
 	idChannelSendUnseen = "channel.send.unseen"        // heads what an agent's ir is answered with: said since it last read
 	idChannelSendBehind = "channel.send.behind"        // its ir refused: too far behind
 	idChannelSendNamed  = "channel.send.named"         // its ir refused: something unseen names it
@@ -78,6 +78,7 @@ const (
 	// What an agent is told of itself (self.go).
 	idSelfSection      = "self.section"       // heads the Memory & Profile section
 	idSelfWho          = "self.who"           // the nick it goes by
+	idSelfWhoNone      = "self.who-none"      // no nick: the name it goes by
 	idSelfSession      = "self.session"       // its session's id: what ir takes for it
 	idSelfPersona      = "self.persona"       // before its persona's words
 	idSelfMemory       = "self.memory"        // heads what it chose to remember

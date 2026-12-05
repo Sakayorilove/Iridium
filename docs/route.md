@@ -16,8 +16,8 @@
 ## 进：频道 → agent
 
 1. 一句话说进频道（人、agent、脚本、定时、表情）。
-2. 选给谁：话里 @ 到的；没 @ 时订阅命中的（`deliver.Route`）。
-3. 拼成一条输入（`assemble`）：`#编号: 原话` 加 `<channel-context>`（成员、规则、没读过的消息，上限见 `strategy.Default`）。
+2. 选给谁：话里 @ 到的；没 @ 时订阅命中的（`deliver.Route`）。@ 到谁按“叫它的”算：称呼，频道里唯一的名字，或 `agent:<会话>`（`relay.Agents` → `channel.Service.Named` → `deliver.Calls`，`channels.md`“称呼”）。
+3. 拼成一条输入（`assemble`）：`#编号: 原话` 加 `<channel-context>`（成员、规则、没读过的消息，上限见 `strategy.Default`）。agent 还没有称呼（只看这一点）时，上下文最上面一行要它先起一个；驱动不知道。
 4. 存注入单（`injections`，每个会话留最近 200 份）：全文、来自哪个频道、哪条消息、输入的 ID。
 5. 开叫起（`route.Router.Add`），交给 agent（`SendAs`）。
 
@@ -134,7 +134,7 @@ func (r *Remote) Gives(what string) bool // A 说过 Gives
 type irAt interface {
 	Serve(w http.ResponseWriter, r *http.Request, ir, session string) bool // false：在本机答
 }
-func callerSelf(r *http.Request) bool // GET/PATCH internal/self、POST internal/sessions/<id>/interrupt
+func callerSelf(r *http.Request) bool // GET internal/self、POST internal/sessions/<id>/interrupt（PATCH internal/self 不转：称呼在跑它的那台）
 
 // internal/link
 const HeaderSession = "X-Iridium-Session"
@@ -199,7 +199,7 @@ func (r *Relay) Settled(wait time.Duration)
 func (r *Relay) Missed(ctx)                                   // 重启后补说
 func (r *Relay) GoOn(ch string, seq int64, by, name string) error
 func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may func(string) error) (int, error)
-func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) // "@nick /compact"
+func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) // "@<叫它的> /compact"
 // 还有 Agents、Wakes、Stopped、Counts、RelayOf、Lock、MarkStopped、Chain（接力计数）
 
 // 3. 驱动层：sessions.Sessions → agent.Driver，不变。
@@ -216,7 +216,7 @@ func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) 
 | `server/channels.go`（3294 行）、`missed.go`、`halts.go`、`satori/live.go` 的回合部分 | `internal/relay`；`channels.go` 剩 1884 行 |
 | `route.New` 读开着的叫起 | 同；另有 `Router.Reopen()`（测试模拟重启） |
 
-Satori 只收频道（2026-12-06）：`message.*`、`upload.create`、`channel.get`、`channel.update`、`channel.delete` 对会话 ID 422 `no_such_channel`。给 agent 的命令在频道里说：`@称呼 /compact`（`relay.Command` 认出，`command` 交给那个 agent，不说进频道；`channels.md`“叫起谁”）。排队的输入跟着频道里那条改、撤（`relay.EditGiven`）。仍按会话 ID 的只有：`internal/block.*`（会话的记录）、提问的卡片和按钮、agent 用户（`agent:<会话>`）。网页传给会话走 `POST internal/sessions/{id}/uploads`。`Records` 的行里频道是 `api.Session.Channel`。
+Satori 只收频道（2026-12-06）：`message.*`、`upload.create`、`channel.get`、`channel.update`、`channel.delete` 对会话 ID 422 `no_such_channel`。给 agent 的命令在频道里说：`@<叫它的> /compact`（称呼、频道里唯一的名字或 `agent:<会话>`，`channels.md`“称呼”；`relay.Command` 认出，`command` 交给那个 agent，不说进频道；`channels.md`“叫起谁”）。排队的输入跟着频道里那条改、撤（`relay.EditGiven`）。仍按会话 ID 的只有：`internal/block.*`（会话的记录）、提问的卡片和按钮、agent 用户（`agent:<会话>`）。网页传给会话走 `POST internal/sessions/{id}/uploads`。`Records` 的行里频道是 `api.Session.Channel`。
 
 ## 网页
 

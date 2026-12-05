@@ -175,3 +175,49 @@ func TestUpgradeUsageLink(t *testing.T) {
 		t.Fatalf("counted to: %v", by)
 	}
 }
+
+// The nicks Iridium gave before 0.2.111 (a harness's name or a role's with hex digits of the
+// session's own id) are taken back; one chosen stays; one of a session another Iridium runs is
+// that Iridium's, taken back here (kumo, 2026-12-06).
+func TestUpgradeNicks(t *testing.T) {
+	t.Parallel()
+	s, _, _ := setup(t)
+	nicks := map[string]string{
+		"b134e2f0-aaaa":    "Claude-b134",
+		"session-c54bdf12": "DeepSeek-c54b",
+		"d04a1234":         "Neon-d04a",
+		"e4446f91-bd02":    "克劳德大小姐-e444",
+		"e5556f91-bd02":    "克劳德大小姐-e5556", // more digits of its own, its name taken then
+		"f0f0f0f0":         "Fable-fd54",   // digits not of its own id: chosen
+		"a1a1a1a1":         "Rin",
+		"b2b2b2b2":         "claude2",
+		"c3c3c3c3":         "Mio", // run by another Iridium
+	}
+	for id, nick := range nicks {
+		if err := s.st.SetNick(id, nick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.st.Keep(farPrefix+"c3c3c3c3", `{"app":"appB","login":"claude"}`)
+	for _, u := range upgrades {
+		_ = s.st.Keep(upgradePrefix+u.name, "")
+	}
+	s.ch.Far = nil // the store's own, as the step sees it
+	s.upgrade()
+	got, err := s.st.Nicks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"f0f0f0f0": "Fable-fd54", "a1a1a1a1": "Rin", "b2b2b2b2": "claude2"}
+	if len(got) != len(want) {
+		t.Fatalf("nicks: %v", got)
+	}
+	for id, n := range want {
+		if got[id] != n {
+			t.Errorf("%s: %q, want %q", id, got[id], n)
+		}
+	}
+	if s.ch.Nick("a1a1a1a1") != "Rin" || s.ch.Nick("b134e2f0-aaaa") != "" {
+		t.Errorf("as the channels read them: %q %q", s.ch.Nick("a1a1a1a1"), s.ch.Nick("b134e2f0-aaaa"))
+	}
+}

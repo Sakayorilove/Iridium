@@ -303,3 +303,12 @@ func sortMsgs(ms []*cmsg) {
 		return a.at < b.at
 	})
 }
+
+// atWords are the words that call a channel's member whose call is call (api.ChannelMember.Call):
+// "@" and it; an agent's user id ("agent:<session>") as Satori's <at id/>.
+func atWords(call string) string {
+	if strings.HasPrefix(call, "agent:") {
+		return `<at id="` + call + `"/>`
+	}
+	return "@" + call
+}

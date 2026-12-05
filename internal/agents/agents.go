@@ -253,3 +253,33 @@ func NewDriver(a api.Agent, emit func(agent.Event), logf func(string, ...any)) a
 	}
 	return i.New(emit, logf)
 }
+
+// ModelName is the name Iridium gives an agent started as no role (docs/channels.md "称呼"):
+// its model's name as people read it ("Opus 5.5"), its harness's name before it said;
+// its harness's name ("Claude") while no model is known. No effort: a name, not what it runs as.
+func ModelName(st api.SessionState) string {
+	info, _ := Get(st.Agent)
+	harness := info.Name
+	if harness == "" {
+		harness = string(st.Agent)
+	}
+	model := st.Model
+	for _, m := range st.Models {
+		if (m.Value == st.Model || m.Resolved == st.Model) && m.Name != "" {
+			model = m.Name
+		}
+	}
+	if strings.HasPrefix(strings.ToLower(model), "default") {
+		model = "" // the harness's own choice: not a model's name
+	}
+	if harness != "" && len(model) > len(harness) && strings.EqualFold(model[:len(harness)], harness) && model[len(harness)] == ' ' {
+		model = strings.TrimSpace(model[len(harness):])
+	}
+	if model != "" {
+		return model
+	}
+	if harness != "" {
+		return harness
+	}
+	return "Agent"
+}

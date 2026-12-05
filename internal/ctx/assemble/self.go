@@ -11,8 +11,9 @@ import (
 // remember, and what Iridium's records say of where it has been: the channels it is in, the
 // contexts it had before it was cleared. All of it from the records, none of it a summary.
 type Self struct {
-	// Persona: its own words on how it works, as written (otae, 2026-11-21).
-	Nick, Persona string
+	// Nick: the one it chose ("" none: it goes by Name, the one Iridium gave it: docs/channels.md
+	// "称呼"). Persona: its own words on how it works, as written (otae, 2026-11-21).
+	Nick, Name, Persona string
 	// Memory: the latest of what it chose to remember; More: how many more there are.
 	Memory []SelfMemory
 	More   int
@@ -77,6 +78,8 @@ func selfPieces(s *Self) []piece {
 	var ps []piece
 	if s.Nick != "" {
 		ps = append(ps, text(idSelfWho, "nick", s.Nick))
+	} else if s.Name != "" {
+		ps = append(ps, text(idSelfWhoNone, "name", s.Name))
 	}
 	if s.Persona != "" {
 		ps = append(ps, text(idSelfPersona), words(s.Persona, Ref{Kind: "profile", ID: "persona"}), text(idNL))

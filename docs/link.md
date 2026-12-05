@@ -61,7 +61,7 @@
 
 ## 会话接口（kumo 2026-12-05 定，v0.2.108）
 
-别的 Iridium 的 agent 加进频道，和本机的 agent 是同一种成员：频道所在的 Iridium（下称 B）里成员 ID 是 `agent:<会话ID>`，称呼、唤醒、消息、上下文拼装都用本机那一套。会话本身只在跑它的那台（下称 A）：进程、记录、规则、用量都在 A。B 上没有这个会话的目录，也没有它的进程。
+别的 Iridium 的 agent 加进频道，和本机的 agent 是同一种成员：频道所在的 Iridium（下称 B）里成员 ID 是 `agent:<会话ID>`，唤醒、消息、上下文拼装都用本机那一套。称呼在跑它的 A（kumo，2026-12-06）：A 的状态带 `nick`、`roleName`（`SessionState`），B 显示、按它叫，B 不存也不能改（422 `far_nick`）；它的 `PATCH internal/self` 在 A 办，不转给 B；A 推来的状态里称呼变了，B 的成员和资料卡重读。会话本身只在跑它的那台（下称 A）：进程、记录、规则、用量都在 A。B 上没有这个会话的目录，也没有它的进程。
 
 接在 `sessions.Sessions` 这一层（`internal/sessions`）：B 的服务端、频道、页面、Satori 只认这个接口。
 
@@ -69,7 +69,7 @@
 - `Remote` 每个方法一行，转成一次调用；A 那边 `sessions.Serve` 按方法名（反射）调自己的 `Sessions`。新加一个方法不用改两边的转发代码。
 - 连接：A 在 Link 连上后拨 B 的 `GET /v1/internal/link/sessions`（应用 TOKEN、`X-Iridium-Machine`），一条 WebSocket，每 30 秒 ping 一次。A 先说 `hello`（它答哪些方法、版本）；B 发 `sub`（它在看的会话）；之后 B→A 是调用 `{id, m, a}`，A→B 是回答 `{id, r|e}` 和推送 `{s, notice|state|draft}`。错误按种类（找不到、不在线、拒绝……）在 B 还原成同样的错误。
 - A 只答它替 B 跑的会话（`driven:` 记录），别的一律“找不到”。B 能调的是频道里的人对 agent 做的事：读、发、停、答、选模型和思考强度、文件；审批模式、规则、命令行、审批请求是 A 的主人的，B 调不了（`sessions.PeerMay`）。B 发来的话在 A 记作来自 B（下面“用量”），agent 看到的标签仍是 `[link]`。
-- 新建：B 加成员时调 `Open{login, model, effort, channel, nick}`，A 按共享的登录新建一个会话（不进侧边栏）；移出频道调 `Close`。
+- 新建：B 加成员时调 `Open{login, model, effort, channel, nick}`，A 按共享的登录新建一个会话（不进侧边栏），给了 `nick` 就在 A 设（A 那边重了就不设）；移出频道调 `Close`。
 - B 上的状态：A 推来的状态叠上 B 自己的名字、分组、颜色、所在频道；`Machine` 是那个应用。A 不在线时用最后一次存下的状态（`far-state:<ID>`，10 秒最多存一次），标 `Offline`，调用直接报“不在线”。
 - 文件：B 的页面打开这个会话里的文件时经 `File` 从 A 取（最多 32 MB）。
 - 额度、用量：B 页面上这个 agent 的额度条经 `Quota`、按住或右键打开的用量经 `Usage`（`GET usage?session=<ID>`）都向 A 要；A 答它替 B 跑的那些会话的用量，不含 A 自己的（kumo，2026-12-06：用量原先总是 B 这台的）。
@@ -101,5 +101,5 @@ A 替 B 跑的会话花的是 A 的额度，算在 B 名下，不算 A 自己的
 
 ### 未做
 
-1. 这种成员没有能到 B 的 `ir`（`HasIR` 为否）：不能自己读频道历史、改称呼、起标题。
+1. 这种成员没有能到 B 的 `ir`（`HasIR` 为否）：不能自己读频道历史、起标题（称呼在 A 改）。
 2. `drives:` 别名（`Peer.Alias`）还在：A 的会话 ID 换成 B 的要改 agent 自己的记录（Claude、pi、dsh 的记录按 Iridium 的会话 ID 命名，在 agent 自己的目录里），没做成一次性的升级步骤。

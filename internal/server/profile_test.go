@@ -167,10 +167,9 @@ func TestMemoryAndRoles(t *testing.T) {
 		t.Fatalf("the roles: %+v", roles)
 	}
 	third := l.agentOf(l.create(200, "web", api.NewSession{Role: "claude", Cwd: l.work, Text: "hello"}))
-	// Its name taken: hex digits of its session's id after it, not a number (kumo, 2026-11-17),
-	// and no name of Iridium's it is asked to change.
-	if got, want := l.s.ch.Nick(third), channel.NickWithID("claude", third, func(string) bool { return false }); got != want || got == "claude" || channel.IsDefaultNick(got) {
-		t.Errorf("its nick: %q, want %q", got, want)
+	// Its role's name is its name, not a nick: none till it chooses one (kumo, 2026-12-06).
+	if nick, name := l.s.ch.Nick(third), l.s.ch.Name(third); nick != "" || name != "claude" {
+		t.Errorf("its nick %q, its name %q", nick, name)
 	}
 	var p api.Self
 	l.want(200, "agent-in:"+third, "GET", "/v1/internal/self", nil, &p)
@@ -218,7 +217,7 @@ func TestRolePersona(t *testing.T) {
 		t.Errorf("the system prompt: %v\n%s", err, text)
 	}
 	// 更新角色: the card comes back, the model does not; the role's name stays.
-	l.want(200, "web", "PATCH", "/v1/internal/members/"+l.s.ch.Nick(two), map[string]any{"persona": "be kind"}, nil)
+	l.want(200, "web", "PATCH", "/v1/internal/members/agent:"+two, map[string]any{"persona": "be kind"}, nil)
 	l.want(200, "web", "PATCH", "/v1/internal/roles/"+role.ID, map[string]any{"model": "sonnet"}, nil)
 	l.want(200, "web", "PATCH", "/v1/internal/roles/"+role.ID, api.RolePatch{Session: two}, &role)
 	if role.Persona != "be kind" || role.Model != "sonnet" || role.Name != "reviewer" {

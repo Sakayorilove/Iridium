@@ -212,6 +212,11 @@ type SessionState struct {
 	// Next: its agent cleared itself (Claude's own /clear) and the conversation goes on in this
 	// session; this one is archived, as it was before. The page open on it follows.
 	Next string `json:"next,omitempty"`
+	// Nick, RoleName: the nick its agent chose and the name of the role it was started as, at the
+	// Iridium that runs it (docs/channels.md "称呼"): another that has it in a channel calls it
+	// by them (docs/link.md).
+	Nick     string `json:"nick,omitempty"`
+	RoleName string `json:"roleName,omitempty"`
 }
 
 // Ultracode is a Claude session's ultracode. On: asked for (what the switch shows); Active: asked

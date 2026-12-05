@@ -16,8 +16,9 @@ import (
 // The words that call it come first, under their number; then a block of what the channel said
 // since the agent last read it, as internal/ctx/strategy planned it.
 
-// ChannelAgent is an agent of the channel: the nick it is called by, the name it goes by, its
-// what wakes it beside @ (Recv, its on in words; "": only @).
+// ChannelAgent is an agent of the channel: what calls it there (Nick: its nick, its name, or
+// "Name (agent:<session>)" where its user id does), what wakes it beside @ (Recv, its on in
+// words; "": only @).
 // At: where it works, when not in the channel's folder (a place as written: mac:/Users/k/x).
 // ChannelAgent is an agent of the channel as the others are told it: Agent its kind (claude,
 // codex…), Model the model's own id as its harness names it, Effort its thinking level; never a
@@ -36,8 +37,8 @@ type ProfileChange struct{ Who, What, To string }
 // zone times are written in (nil: UTC). ID, Name: the channel, of which the agent is a member
 // (docs/channels.md "订阅").
 type Channel struct {
-	// Rename: You is a nick Iridium gave it for now (channel.IsDefaultNick): it is asked to give
-	// itself one first (kumo, 2026-11-16). Only to one with ir. Untitled: the channel has no
+	// Rename: it has no nick yet (it goes by its name): it is asked to give itself one first
+	// (kumo, 2026-12-06; relay.Deliver checks only that). Only to one with ir. Untitled: the channel has no
 	// title yet and this agent is the one to give it (only with ir): asked to first, at each
 	// turn till it has one, with its nick in the same step where Rename holds too (otae,
 	// 2026-11-30: "title: none yet" after the words alone went unheeded).
@@ -395,11 +396,11 @@ func contextPieces(c Channel) []piece {
 	var body []piece
 	switch {
 	case c.Untitled && c.Rename:
-		body = append(body, text(idChannelTodoBoth, "you", c.You, "channel", self))
+		body = append(body, text(idChannelTodoBoth, "channel", self))
 	case c.Untitled:
 		body = append(body, text(idChannelTodoTitle, "channel", self))
 	case c.Rename:
-		body = append(body, text(idChannelRename, "you", c.You))
+		body = append(body, text(idChannelRename))
 	}
 	switch {
 	case !c.Brief:

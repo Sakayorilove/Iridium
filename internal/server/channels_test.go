@@ -61,6 +61,8 @@ func (l *live) said(as, id string) []string {
 		who := m.User.ID
 		if m.User.Nick != "" {
 			who = "@" + m.User.Nick
+		} else if strings.HasPrefix(who, "agent:") && m.User.Name != "" {
+			who = "@" + m.User.Name // shown as its name till it chooses a nick
 		}
 		out = append(out, fmt.Sprintf("%s %s %s", m.ID, who, m.Content))
 	}
@@ -662,8 +664,9 @@ func TestChannelBare(t *testing.T) {
 	}
 }
 
-// A channel with no title: the agent a message is for is asked first thing, each turn, to name it,
-// its nick with it in one step while that is a default one; once people named it, not.
+// A channel with no title: the agent a message is for is asked first thing, each turn, to name it
+// (its nick with it in one step while it has none: TestNoNickTillChosen); once people named it,
+// not.
 func TestChannelUntitledToDo(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -673,10 +676,7 @@ func TestChannelUntitledToDo(t *testing.T) {
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	agent, nick := ms.Members[len(ms.Members)-1].Session, ms.Members[len(ms.Members)-1].Nick
-	todo := "To do now, before replying: this channel has no title"
-	if channel.IsDefaultNick(nick) {
-		todo += " and `" + nick + "` is a placeholder nick"
-	}
+	todo := "To do now, before replying: this channel has no title" // its nick the tests gave
 	given := func(words string) string {
 		t.Helper()
 		if code, _ := l.send("web", ch, api.Send{Text: "@" + nick + " " + words}); code != 200 {
@@ -1729,5 +1729,80 @@ func TestChannelForwardFiles(t *testing.T) {
 			t.Errorf("%s is not a file of the message: %s", r, got)
 		}
 		l.want(200, "socket", "GET", "/v1/internal/sessions/"+to+"/files/"+r, nil, nil)
+	}
+}
+
+// An agent has no nick till it chooses one (kumo, 2026-12-06): it goes by its name, called by it
+// where no other agent of the channel goes by it, else by its user id (<at id/>, no digits made
+// up); the channel's context asks it, at its top, to choose one; no two agents have one nick.
+func TestNoNickTillChosen(t *testing.T) {
+	t.Parallel()
+	l := start(t)
+	l.s.ch.GiveNick = nil // as Iridium is: no nick given
+	var made satori.Channel
+	l.wantSat(200, "web", "channel.create", map[string]any{"_data": map[string]any{"cwd": l.work}}, &made)
+	ch := made.ID
+	// Two of one role: one name, its role's.
+	var role api.Role
+	l.want(200, "web", "POST", "/v1/internal/roles", api.NewRole{Role: api.Role{Name: "克劳德大小姐", Agent: api.AgentClaude}}, &role)
+	var ms api.ChannelMembers
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Role: role.ID}, &ms)
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Role: role.ID}, &ms)
+	var agents []api.ChannelMember
+	for _, m := range ms.Members {
+		if m.Session != "" {
+			agents = append(agents, m)
+		}
+	}
+	if len(agents) != 2 {
+		t.Fatalf("members: %+v", ms.Members)
+	}
+	a, b := agents[0], agents[1]
+	name := "克劳德大小姐"
+	for _, m := range agents {
+		if m.Nick != "" || m.Shown != name || m.Call != "agent:"+m.Session || strings.ContainsAny(strings.TrimPrefix(m.Shown, name), "-0123456789") {
+			t.Fatalf("one name twice: %+v (name %q)", m, name)
+		}
+	}
+	// Called by its user id, as the page writes it: it is given the words, asked first to choose
+	// a nick, and told the others as "name (agent:<session>)".
+	words := `<at id="agent:` + a.Session + `"/> hello`
+	if code, _ := l.send("web", ch, api.Send{Text: words}); code != 200 {
+		t.Fatalf("send: %d", code)
+	}
+	l.waitSaid("web", a.Session, "hello")
+	given := ""
+	for deadline := time.Now().Add(10 * time.Second); given == "" && time.Now().Before(deadline); time.Sleep(30 * time.Millisecond) {
+		for _, bl := range l.page("web", a.Session).Blocks {
+			if strings.Contains(bl.Text, "hello") && strings.Contains(bl.Text, "<channel-context>") {
+				given = bl.Text
+			}
+		}
+	}
+	if !strings.Contains(given, "<channel-context>\nTo do now, before replying: this channel has no title and you have no nick yet") || !strings.Contains(given, name+" (agent:"+b.Session+")") {
+		t.Errorf("given: %s", given)
+	}
+	// It chooses one; another may not have it, whatever its case.
+	l.want(200, "agent-in:"+a.Session, "PATCH", "/v1/internal/self", map[string]any{"nick": "Rin"}, nil)
+	var refused map[string]any
+	if code := l.do("agent-in:"+b.Session, "PATCH", "/v1/internal/self", map[string]any{"nick": "rin"}, &refused); code != 409 || !strings.Contains(fmt.Sprint(refused), "choose another") {
+		t.Errorf("a nick another has: %d %v", code, refused)
+	}
+	l.want(409, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+b.Session, api.MemberPatch{Nick: strp("RIN")}, nil)
+	// Now each is called by what it goes by: its nick; the other its name, no other's now.
+	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
+	calls := map[string]string{}
+	for _, m := range ms.Members {
+		calls[m.Session] = m.Call
+	}
+	if calls[a.Session] != "Rin" || calls[b.Session] != name {
+		t.Errorf("calls: %v", calls)
+	}
+	// @ its name calls it, a command too.
+	if to, cmd, ok := l.s.relay.Command(ch, "@"+name+" /compact", true); to != b.Session || cmd != "/compact" || !ok {
+		t.Errorf("a command by its name: %q %q %v", to, cmd, ok)
+	}
+	if to, _, _ := l.s.relay.Command(ch, `<at id="agent:`+a.Session+`"/> /compact`, true); to != a.Session {
+		t.Errorf("a command by its id: %q", to)
 	}
 }

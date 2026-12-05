@@ -38,6 +38,15 @@ describe("a mention put in", () => {
     expect(quoteAt({ author: { kind: "iridium" } }, false)).toBeUndefined();
     expect(quoteAt({ author: { kind: "agent", session: "s", nick: "", name: "Pi" } }, false)).toBeUndefined();
   });
+  test("an agent with no nick, its name another's too: called by its user id, as <at id/> (docs/channels.md 称呼)", () => {
+    const agent: Msg = { n: 1, text: "", files: [], author: { kind: "agent", session: "s1", nick: "Opus 5.5", name: "Opus 5.5 High" } };
+    const rows = [{ session: "s1", nick: "Opus 5.5", call: "agent:s1" }];
+    expect(quoteAt(agent, false, rows)).toBe("agent:s1");
+    expect(quoteAt(agent, false, [{ session: "s1", nick: "Opus 5.5", call: "Opus 5.5" }])).toBe("Opus 5.5");
+    expect(insertNick("look", 0, 0, "agent:s1").text).toBe('<at id="agent:s1"/> look');
+    expect(startsAt('<at id="agent:s1"/> look', "agent:s1")).toBe(true);
+    expect(insertNick("", 0, 0, "Opus 5.5").text).toBe("@Opus 5.5 ");
+  });
 });
 
 describe("members named in the composer's box", () => {

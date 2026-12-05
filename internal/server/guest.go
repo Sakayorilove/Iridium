@@ -411,7 +411,7 @@ func (s *Server) unattended(chs []string) []api.GuestWarn {
 				}
 			}
 			if slices.Contains(unattendedModes, mode) {
-				out = append(out, api.GuestWarn{Channel: ch, Name: name, Agent: st.Agent, Nick: s.ch.Nick(a), Mode: mode})
+				out = append(out, api.GuestWarn{Channel: ch, Name: name, Agent: st.Agent, Nick: s.ch.Shown(a), Mode: mode})
 			}
 		}
 	}
@@ -536,7 +536,7 @@ func (s *Server) nonGuestOr(ok func(c caller, r *http.Request) bool, h http.Hand
 func (s *Server) itself(param string) func(c caller, r *http.Request) bool {
 	return func(c caller, r *http.Request) bool {
 		v := strings.TrimPrefix(r.PathValue(param), "@")
-		return c.session != "" && (v == c.session || v == store.AgentMember(c.session) || s.ch != nil && strings.EqualFold(v, s.ch.Nick(c.session)))
+		return c.session != "" && (v == c.session || v == store.AgentMember(c.session) || s.ch != nil && s.ch.Nick(c.session) != "" && strings.EqualFold(v, s.ch.Nick(c.session)))
 	}
 }
 

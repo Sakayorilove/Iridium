@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -28,6 +29,7 @@ var upgrades = []upgradeStep{
 	{"0.2.109-usage-machine", (*Server).upgradeUsageMachine},
 	{"0.2.109-models", (*Server).upgradeModels},
 	{"0.2.111-usage-link", (*Server).upgradeUsageLink},
+	{"0.2.111-nicks", (*Server).upgradeNicks},
 }
 
 // upgrade runs each step not yet done, in order.
@@ -188,4 +190,55 @@ func (s *Server) upgradeModels() error {
 	}
 	s.logf("server: upgrade: %d models named as now", n)
 	return nil
+}
+
+// oldDefaultNick is a nick Iridium gave an agent before 0.2.111 as it joined a channel, not one
+// chosen: its harness's name (agy's also by its Gemini model's code name) and hex digits of its
+// session's id (Claude-b134).
+var oldDefaultNick = regexp.MustCompile(`^(Agent|Claude|Codex|DeepSeek|Pi|Agy|Gemini|Argon|Hydrogen|Neon)-[0-9a-f]{4,}$`)
+
+// upgradeNicks: before 0.2.111 Iridium gave each agent a nick (Claude-b134; a role's session its
+// role's name, with hex digits of its own id after it where another had that: 克劳德大小姐-e444).
+// Now an agent has none till it chooses one, and goes by its name (docs/channels.md "称呼"):
+// those given are taken back; one chosen (Rin, Haku) stays. One of a session another Iridium runs
+// is taken back too: its nick is that Iridium's (docs/link.md).
+func (s *Server) upgradeNicks() error {
+	nicks, err := s.st.Nicks()
+	if err != nil {
+		return err
+	}
+	far, err := s.st.KeptUnder(farPrefix)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for id, nick := range nicks {
+		if _, isFar := far[farPrefix+id]; !isFar && !oldDefaultNick.MatchString(nick) && !withOwnDigits(nick, id) {
+			continue
+		}
+		if err := s.st.SetNick(id, ""); err != nil {
+			return err
+		}
+		n++
+	}
+	s.ch.Reread()
+	s.logf("server: upgrade: %d nicks Iridium gave taken back", n)
+	return nil
+}
+
+// withOwnDigits: nick is a name, "-" and hex digits that begin session's id (its hex digits, a
+// dsh "session-" left out): one Iridium gave before 0.2.111 (克劳德大小姐-e444).
+func withOwnDigits(nick, session string) bool {
+	i := strings.LastIndex(nick, "-")
+	if i <= 0 || len(nick)-i-1 < 4 {
+		return false
+	}
+	digits := strings.Map(func(r rune) rune {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') {
+			return r
+		}
+		return -1
+	}, strings.ToLower(strings.TrimPrefix(session, "session-")))
+	tail := nick[i+1:]
+	return strings.Trim(tail, "0123456789abcdef") == "" && strings.HasPrefix(digits, tail)
 }

@@ -21,12 +21,86 @@ const MaxHops = 30
 // tool called: talk going round (thanks back and forth, asking again), paused as MaxHops is.
 const MaxIdle = 4
 
-// Agent is an agent of the channel: the session it is, the nick it is called by, and its
-// subscriptions (On): what of the messages that name nobody wakes it (Fires).
+// Agent is an agent of the channel: the session it is, what calls it there (Call, Calls: "@"
+// and it), and its subscriptions (On): what of the messages that name nobody wakes it (Fires).
+// "@" and its user id (IDCall) calls it too.
 type Agent struct {
 	Session string
-	Nick    string
+	Call    string
 	On      []api.Trigger
+}
+
+// IDCall is the words that call an agent by its user id, "agent:<session>": as Satori's
+// <at id="agent:<session>"/> is written in words (satori.AtWords).
+func IDCall(session string) string { return "agent:" + session }
+
+// Named is an agent of a channel as it may be called (docs/channels.md "称呼"): its nick, the
+// one it chose ("" none), and its name, the one Iridium gives it (its role's, its model's).
+type Named struct{ Session, Nick, Name string }
+
+// Calls are what calls each of agents, all of one channel, there ("@" and it), in their order:
+// its nick, where no other of them has it (one another Iridium runs may); else its name, where
+// no other goes by that, as its nick or as its name (one called by its nick goes by that, not
+// its name; names are not unique: two agents of one model); else its user id (IDCall). Case
+// does not matter.
+func Calls(agents []Named) []string {
+	nicks := map[string]int{}
+	for _, a := range agents {
+		if a.Nick != "" {
+			nicks[strings.ToLower(a.Nick)]++
+		}
+	}
+	// What the others go by: every nick, and the names of those not called by their nick.
+	out := make([]string, len(agents))
+	taken := map[string]int{}
+	for n, c := range nicks {
+		taken[n] = c
+	}
+	for i, a := range agents {
+		if a.Nick != "" && nicks[strings.ToLower(a.Nick)] == 1 {
+			out[i] = a.Nick
+		} else if a.Name != "" {
+			taken[strings.ToLower(a.Name)]++
+		}
+	}
+	for i, a := range agents {
+		switch {
+		case out[i] != "":
+		case callable(a.Name) && taken[strings.ToLower(a.Name)] == 1:
+			out[i] = a.Name
+		default:
+			out[i] = IDCall(a.Session)
+		}
+	}
+	return out
+}
+
+// callable: a name can be called by "@" and it: something, on one line, no markup in it, not
+// one of the names that call more than one.
+func callable(name string) bool {
+	return strings.TrimSpace(name) != "" && !strings.ContainsAny(name, "@<>`\n") && !Reserved(name)
+}
+
+// Called are the sessions of agents that text calls ("@" and an agent's Call, or its IDCall:
+// Mentions), each once, in the order named.
+func Called(text string, agents []Agent) []string {
+	by := map[string]string{}
+	var names []string
+	for _, a := range agents {
+		for _, n := range []string{a.Call, IDCall(a.Session)} {
+			if l := strings.ToLower(n); n != "" && by[l] == "" {
+				by[l] = a.Session
+				names = append(names, n)
+			}
+		}
+	}
+	var out []string
+	for _, n := range Mentions(text, names) {
+		if s := by[strings.ToLower(n)]; !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // From is who said a message: Member, as a subscription's from names it ("agent:<session>", a login
@@ -39,7 +113,7 @@ type From struct {
 }
 
 // Decision is what a message does. Wake: the sessions it is delivered to, in the channel's
-// order; Named: the nicks it names (itself aside); Texts: for a session its on woke, the entries
+// order; Named: the sessions of the agents it names (itself aside); Texts: for a session its on woke, the entries
 // that did and have words for it (Trigger.Text).
 type Decision struct {
 	Wake  []string
@@ -60,32 +134,31 @@ func Reserved(n string) bool {
 	return strings.EqualFold(n, AllMembers) || strings.EqualFold(n, AllAgents)
 }
 
-// Route decides for a message with words text, said by from. One that names agents (@nick,
-// @全体…) wakes them alone; one that names nobody wakes the agents one of whose subscriptions
+// Route decides for a message with words text, said by from. One that names agents (@ and what
+// calls one, @全体…) wakes them alone; one that names nobody wakes the agents one of whose subscriptions
 // it fires (Fires), unless it is quiet. Each is woken once, whatever woke it. The sender is never woken by its own words. How many in
 // a row may pass a message on (MaxHops) is counted by the channel.
 func Route(text string, from From, agents []Agent) Decision {
-	var nicks []string
+	var others []Agent
 	for _, a := range agents {
 		if a.Session != from.Session || from.Session == "" {
-			nicks = append(nicks, a.Nick)
+			others = append(others, a)
 		}
 	}
 	var d Decision
-	d.Named = Mentions(text, nicks)
+	d.Named = Called(text, others)
 	if all := Mentions(text, []string{AllMembers, AllAgents}); len(all) > 0 {
-		d.Named = nicks // all of them, as if each were named
-	}
-	named := map[string]bool{}
-	for _, n := range d.Named {
-		named[strings.ToLower(n)] = true
+		d.Named = nil // all of them, as if each were named
+		for _, a := range others {
+			d.Named = append(d.Named, a.Session)
+		}
 	}
 	for _, a := range agents {
 		if from.Session != "" && a.Session == from.Session {
 			continue
 		}
 		if len(d.Named) > 0 {
-			if named[strings.ToLower(a.Nick)] {
+			if slices.Contains(d.Named, a.Session) {
 				d.Wake = append(d.Wake, a.Session)
 			}
 		} else if !from.Quiet && from.Member != "" {
@@ -201,38 +274,30 @@ func ValidNick(n string) bool {
 	return true
 }
 
-// NickFrom is a nick made of name (a session's name): its letters, digits, _ and -, at most
-// 32; "" if that is no nick.
-func NickFrom(name string) string {
-	var b strings.Builder
-	n := 0
-	for _, r := range name {
-		if nickRune(r) && n < 32 {
-			b.WriteRune(r)
-			n++
-		}
-	}
-	if !ValidNick(b.String()) {
-		return ""
-	}
-	return b.String()
-}
-
 func nickRune(r rune) bool {
 	return r == '_' || r == '-' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// Mentions are the nicks (of those given, as given, each once, in the order named) that text
-// calls: "@nick" standing by itself (not inside a word, an address or a longer name), outside
+// Mentions are the names (of those given, as given, each once, in the order named) that text
+// calls: "@name" standing by itself (not inside a word, an address or a longer name), outside
 // code (a fenced block, an inline span) and outside quoted lines ("> "). Case does not matter.
-func Mentions(text string, nicks []string) []string {
-	if len(nicks) == 0 || !strings.Contains(text, "@") {
+// A name may have what a nick may not (a space, a dot: a model's name; a colon: an agent's
+// user id), so the longest that fits is the one named (web/src/chat/channel/lib.ts nickSpans).
+func Mentions(text string, names []string) []string {
+	if len(names) == 0 || !strings.Contains(text, "@") {
 		return nil
 	}
-	by := map[string]string{}
-	for _, n := range nicks {
-		by[strings.ToLower(n)] = n
+	type name struct {
+		low  []rune
+		name string
 	}
+	var all []name
+	for _, n := range names {
+		if n != "" {
+			all = append(all, name{[]rune(strings.ToLower(n)), n})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b name) int { return len(b.low) - len(a.low) })
 	var out []string
 	seen := map[string]bool{}
 	fenced := false
@@ -245,22 +310,25 @@ func Mentions(text string, nicks []string) []string {
 		if fenced || strings.HasPrefix(t, ">") {
 			continue
 		}
-		rs := []rune(line)
+		rs := []rune(strings.ToLower(line))
 		code := false
 		for i := 0; i < len(rs); i++ {
-			switch {
-			case rs[i] == '`':
+			if rs[i] == '`' {
 				code = !code
-			case rs[i] == '@' && !code && (i == 0 || !nickRune(rs[i-1]) && rs[i-1] != '@' && rs[i-1] != '/' && rs[i-1] != '.'):
-				j := i + 1
-				for j < len(rs) && nickRune(rs[j]) {
-					j++
+			}
+			if code || rs[i] != '@' || (i > 0 && (nickRune(rs[i-1]) || rs[i-1] == '@' || rs[i-1] == '/' || rs[i-1] == '.')) {
+				continue
+			}
+			for _, n := range all {
+				end := i + 1 + len(n.low)
+				if end <= len(rs) && slices.Equal(rs[i+1:end], n.low) && (end == len(rs) || !nickRune(rs[end])) {
+					if l := string(n.low); !seen[l] {
+						seen[l] = true
+						out = append(out, n.name)
+					}
+					i = end - 1
+					break
 				}
-				if n, ok := by[strings.ToLower(string(rs[i+1:j]))]; ok && !seen[n] {
-					seen[n] = true
-					out = append(out, n)
-				}
-				i = j - 1
 			}
 		}
 	}

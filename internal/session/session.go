@@ -130,6 +130,7 @@ type Manager struct {
 	annotate atomic.Pointer[Annotate] // carry.go
 	chanOf   atomic.Pointer[func(string) ([]api.ChannelAgent, []string)]
 	spawned  atomic.Pointer[func(string) *api.Spawned]
+	named    atomic.Pointer[func(string) (string, string)] // SetNamed
 	cleared  atomic.Pointer[func(old, next string)]
 	created  atomic.Pointer[func(ctx context.Context, id string, req api.NewSession) error]
 	selfOf   atomic.Pointer[func(id string) *assemble.Self]

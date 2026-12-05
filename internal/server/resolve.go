@@ -42,7 +42,7 @@ func (s *Server) sessionArg(ctx context.Context, c caller, arg string) (string, 
 	}
 	switch len(hits) {
 	case 0:
-		// An agent naming another of a channel it is in by its nick (an interrupt; kumo,
+		// An agent naming another of a channel it is in by what calls it (an interrupt; kumo,
 		// 2026-11-26: no id to look up first, in a hurry).
 		if id := s.peerByNick(c, arg); id != "" {
 			return id, nil
@@ -81,17 +81,19 @@ func (b satoriBackend) Resolve(ctx context.Context, c satori.Caller, id string) 
 	return b.s.sessionArg(ctx, callerAs(c), id)
 }
 
-// peerByNick is the session of the agent called nick (an @ before it or not) in a channel the
-// caller's agent is a member of; "" if none is.
+// peerByNick is the session of the agent called nick (an @ before it or not: what calls it in
+// a channel, channel.Service.Call: its nick, its name where no other there goes by it) in a
+// channel the caller's agent is a member of; "" if none is.
 func (s *Server) peerByNick(c caller, nick string) string {
 	nick = strings.TrimPrefix(nick, "@")
 	if c.session == "" || nick == "" {
 		return ""
 	}
 	for _, ch := range s.ch.Of(c.session) {
-		for _, a := range s.ch.Agents(ch) {
-			if a != c.session && s.ch.Nick(a) == nick {
-				return a
+		ms, _ := s.ch.Named(ch)
+		for _, m := range ms {
+			if m.Agent() && m.Session != c.session && strings.EqualFold(m.Call, nick) {
+				return m.Session
 			}
 		}
 	}

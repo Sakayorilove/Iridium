@@ -150,7 +150,7 @@ export function EditBody({ editing, back, done }: { editing: Editing; back?: () 
             label={t(agent ? "channel.nick" : "profile.name")}
             value={name}
             max={agent ? 32 : 80}
-            bad={(v) => (!v.trim() ? " " : agent && !validNick(v) ? t("channel.nickBad") : "")}
+            bad={(v) => (agent ? (v && !validNick(v) ? t("channel.nickBad") : "") : !v.trim() ? " " : "")}
             save={(v) => save(agent ? { nick: v } : { name: v.trim() })}
             explain={memberError}
           />

@@ -42,7 +42,7 @@ import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
 import { ChannelSplash } from "../../splash/splash";
 import { FarWork, WorkLine } from "../work";
-import { askQueue, quoteAt, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
+import { askQueue, atWords, quoteAt, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
 import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows";
 import { lendActs } from "./menu";
@@ -126,7 +126,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // Its agents: from members once loaded, else from the list row.
   const members = useMembers(id);
   const seedAgents = useMemo(() => {
-    const fromMembers = (members?.members ?? []).flatMap((m) => (m.session ? [{ session: m.session, agent: m.agent, nick: m.nick }] : []));
+    const fromMembers = (members?.members ?? []).flatMap((m) => (m.session ? [{ session: m.session, agent: m.agent, nick: m.shown || m.nick }] : []));
     if (fromMembers.length) return fromMembers;
     return row?.agents ?? [];
   }, [members, row]);
@@ -140,7 +140,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const m = members?.members.find((x) => x.session === a.session);
     const of = states[i] ?? list?.find((x) => x.id === a.session);
     const agent = of?.agent ?? m?.agent ?? a.agent ?? "claude";
-    return { session: a.session, member: `agent:${a.session}`, agent, nick: m?.nick ?? a.nick ?? "", name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on) };
+    return { session: a.session, member: `agent:${a.session}`, agent, nick: m?.shown || m?.nick || a.nick || "", call: m?.call, name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on) };
   });
   // When the channel has exactly one agent, keyboard shortcuts and /commands target it directly.
   const solo = agents.length === 1 ? agents[0] : undefined;
@@ -266,7 +266,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   }, [!!s]);
 
   const composer = useRef<ComposerHandle>(null);
-  const call = (nick: string) => composer.current?.insert(`@${nick}`);
+  const call = (nick: string) => composer.current?.insert(atWords(nick));
   // Lend @ and record actions to the top bar's Members menu (top.tsx).
   useEffect(() => lendActs(id, { call: may ? call : undefined, record }), [id, may, record]);
   // Its members as words name them and as @ lists them (agents, people and apps: peers).
@@ -336,7 +336,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     setQuote(m);
     setEditing(false);
     const p = m.author.kind === "person" ? who(m.author) : undefined;
-    const at = quoteAt(m, !!p && (p.mine || (p.who.kind === "letter" && !p.who.channel)));
+    const at = quoteAt(m, !!p && (p.mine || (p.who.kind === "letter" && !p.who.channel)), agents);
     if (at) composer.current?.atStart(at);
     else composer.current?.focus();
   };

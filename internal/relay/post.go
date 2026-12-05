@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -115,14 +116,14 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	if sender != "" {
 		who.Member = store.AgentMember(sender)
 	}
-	routed, namedNicks, texts, limit := r.Wakes(p.Text, who, lk, list)
+	routed, named, texts, limit := r.Wakes(p.Text, who, lk, list)
 	if limit != 0 {
 		return api.SendReply{}, errTooFar(limit)
 	}
 	var wake []string
 	for _, t := range routed {
 		if err := p.May(t); err != nil && sender == "" {
-			if slices.ContainsFunc(list, func(a deliver.Agent) bool { return a.Session == t && slices.Contains(namedNicks, a.Nick) }) {
+			if slices.Contains(named, t) {
 				return api.SendReply{}, err
 			}
 			continue
@@ -155,16 +156,16 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	if sender == "" {
 		author = p.Member
 	}
-	named := r.host.Names(ch, seq, p.Text, author)
+	marked := r.host.Names(ch, seq, p.Text, author)
 	from := p.From
 	// Said: a person's begins a new run.
 	if sender == "" {
 		lk = r.Chain.Person(ch, p.By)
 		go r.host.Heard(ch, seq, p.Text, p.Member, u.Name, lk)
 	} else {
-		// An agent's words reach the others under its nick, as routeSaid gives them, not its
-		// ir's tag (a session's id: kumo, 2026-11-16).
-		from = session.From(gate.HostID, "@"+r.log.Nick(sender))
+		// An agent's words reach the others under what calls it, as routeSaid gives them, not
+		// its ir's tag (a session's id: kumo, 2026-11-16).
+		from = session.From(gate.HostID, "@"+r.log.Call(ch, sender))
 	}
 	out := api.SendReply{Input: id, Seq: seq, Said: true, Unseen: unseen}
 	var firstErr error
@@ -186,10 +187,10 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	}
 	if sent == 0 && firstErr != nil {
 		r.log.Unsay(ch, seq)
-		r.host.Unnames(ch, seq, named)
+		r.host.Unnames(ch, seq, marked)
 		return api.SendReply{}, firstErr
 	}
-	if sender == "" && len(namedNicks) == 0 {
+	if sender == "" && len(named) == 0 {
 		r.overhear(ctx, ch, seq, p.Text, of.Files, u.Name, wake, list)
 	}
 	if sender != "" {
@@ -202,19 +203,21 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 	// Some got it, some not: said in the channel, where everyone sees whom it did not reach.
 	_, by := r.Agents(ch)
 	for _, t := range failed {
-		r.out.Note(ch, fmt.Sprintf("未送达 #%d → @%s", seq, by[t].Nick), lk.Origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: by[t].Nick})
+		r.out.Note(ch, fmt.Sprintf("未送达 #%d → @%s", seq, by[t].Shown()), lk.Origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: by[t].Shown()})
 	}
 	return out, nil
 }
 
 // Command is the command text gives one agent of channel ch, if it is one (docs/channels.md
-// "叫起谁"): "@nick /<command>", the mention of exactly one of its agents and then the command, by
-// a person (person); or "/<command>" alone where the channel has one agent. A command is /clear
-// or one of the agent's own (its driver's: sessions.IsCommand). to: the agent's session; cmd: the
-// command, the mention left out. It is not said in the channel, and wakes no one else: it goes
-// to that agent alone. Several agents named, or words before the command: no command.
+// "叫起谁"): "@<what calls it> /<command>" (its nick, its name, its user id; an <at> of it), the
+// mention of exactly one of its agents and then the command, by a person (person); or
+// "/<command>" alone where the channel has one agent. A command is /clear or one of the agent's
+// own (its driver's: sessions.IsCommand). to: the agent's session; cmd: the command, the mention
+// left out. It is not said in the channel, and wakes no one else: it goes to that agent alone.
+// Several agents named, or words before the command: no command.
 func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) {
-	text = strings.TrimSpace(satori.AtWords(text, r.log.Nick))
+	list, _ := r.Agents(ch)
+	text = strings.TrimSpace(satori.AtWords(text, CallOf(list)))
 	agents := r.log.Agents(ch)
 	switch {
 	case strings.HasPrefix(text, "/"):
@@ -223,17 +226,20 @@ func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) 
 		}
 		to, cmd = agents[0], text
 	case strings.HasPrefix(text, "@") && person:
-		at := strings.IndexFunc(text, unicode.IsSpace)
-		if at < 0 {
-			return "", "", false
-		}
-		nick, rest := text[1:at], strings.TrimSpace(text[at:])
-		if !strings.HasPrefix(rest, "/") {
-			return "", "", false
-		}
-		for _, a := range agents {
-			if n := r.log.Nick(a); n != "" && strings.EqualFold(n, nick) {
-				to, cmd = a, rest
+		// The longest of the agents' calls the words begin with, a space after it.
+		long := 0
+		for _, a := range list {
+			for _, call := range []string{a.Call, deliver.IDCall(a.Session)} {
+				end := 1 + len(call)
+				if call == "" || len(text) <= end || len(call) <= long || !strings.EqualFold(text[1:end], call) {
+					continue
+				}
+				if c, _ := utf8.DecodeRuneInString(text[end:]); !unicode.IsSpace(c) {
+					continue
+				}
+				if rest := strings.TrimSpace(text[end:]); strings.HasPrefix(rest, "/") {
+					to, cmd, long = a.Session, rest, len(call)
+				}
 			}
 		}
 		if to == "" {
@@ -305,7 +311,7 @@ func (r *Relay) routeSaid(m channel.Message) {
 	// after it is told after this returns.
 	defer r.host.Names(m.Channel, m.Seq, m.Text, "")
 	if m.D.Final {
-		go r.host.Heard(m.Channel, m.Seq, m.Text, m.Author, r.log.Nick(sender), r.Chain.Of(m.Channel, sender))
+		go r.host.Heard(m.Channel, m.Seq, m.Text, m.Author, r.log.Shown(sender), r.Chain.Of(m.Channel, sender))
 	}
 	r.passOn(m, sender)
 }
@@ -329,7 +335,7 @@ func (r *Relay) passOn(m channel.Message, sender string) {
 	if len(wake) == 0 {
 		return
 	}
-	from := session.From(gate.HostID, "@"+by[sender].Nick)
+	from := session.From(gate.HostID, "@"+by[sender].Call)
 	// Its turn goes on for whom the sender's turn it was said in was for.
 	o, ok := r.host.SaidOrigin(sender)
 	if !ok {
@@ -342,7 +348,7 @@ func (r *Relay) passOn(m channel.Message, sender string) {
 			cancel()
 			if err != nil {
 				r.logf("relay: channel %s: message %d to %s: %v", m.Channel, m.Seq, t, err)
-				r.out.Note(m.Channel, fmt.Sprintf("未送达 #%d → @%s：%s", m.Seq, by[t].Nick, strings.TrimSpace(err.Error())), lk.Origin, &channel.Event{Type: "undelivered", Seq: m.Seq, Nick: by[t].Nick})
+				r.out.Note(m.Channel, fmt.Sprintf("未送达 #%d → @%s：%s", m.Seq, by[t].Shown(), strings.TrimSpace(err.Error())), lk.Origin, &channel.Event{Type: "undelivered", Seq: m.Seq, Nick: by[t].Shown()})
 				continue
 			}
 		}

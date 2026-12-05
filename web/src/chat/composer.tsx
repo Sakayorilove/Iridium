@@ -39,7 +39,7 @@ import { giveUp, upload } from "./upload";
 import { squeeze } from "./squeeze";
 import { squeezable } from "./squeeze-fit";
 import { findSecretish } from "./secretish";
-import { ALL_AGENTS, ALL_MEMBERS, insertNick, insertWords, matchAgents, startsAt, type AgentRow } from "./channel/lib";
+import { ALL_AGENTS, ALL_MEMBERS, callOf, insertNick, insertWords, matchAgents, startsAt, type AgentRow } from "./channel/lib";
 import { NickList } from "./channel/nicklist";
 import { SaveSecret } from "./savesecret";
 import { clipFrom, FWD_TYPE, sendForm } from "./fwdclip";
@@ -317,7 +317,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     type(next.text);
     caretAt(next.text, next.caret);
   };
-  /** @name at the words' start, unless they begin with it; the caret at their end. */
+  /** What calls name (atWords) at the words' start, unless they begin with it; the caret at
+   *  their end. */
   const atStart = (name: string) => {
     // The box focused now, in the press that asked for it (a swipe's): a phone's keyboard comes
     // up only for a focus in the press itself, not one a frame after.
@@ -386,7 +387,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const nickSel = nickOpts.length ? Math.min(at ?? 0, nickOpts.length - 1) : 0;
   const call = (r: AgentRow) => {
     if (!nickWord) return;
-    const next = insertNick(text, nickWord.from, caret ?? nickWord.from, r.nick);
+    const next = insertNick(text, nickWord.from, caret ?? nickWord.from, callOf(r));
     type(next.text);
     setCaret(next.caret);
     caretAt(next.text, next.caret);

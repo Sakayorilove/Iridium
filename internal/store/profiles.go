@@ -303,6 +303,13 @@ func (s *Store) RoleOf(session string) string {
 	return v
 }
 
+// RoleName is the name of the role session was started as; "" if none (or the role is gone).
+func (s *Store) RoleName(session string) string {
+	var v string
+	_ = s.db.QueryRow(`SELECT r.name FROM session_roles sr JOIN roles r ON r.id = sr.role WHERE sr.session = ?`, session).Scan(&v)
+	return v
+}
+
 // SetRoleOf makes role the one session is of ("": none). What the session remembered as its
 // own becomes the role's.
 func (s *Store) SetRoleOf(session, role string) error {

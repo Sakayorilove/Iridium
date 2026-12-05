@@ -10,7 +10,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/place"
@@ -377,7 +376,7 @@ func (s *Server) asRole(req *api.NewSession) (*store.Role, error) {
 }
 
 // carded gives session id, just made and not yet started, the card req asks for: its role's
-// (a copy, the role's name as its nick), then what req itself gives. Its agent's first system
+// (a copy; the role's name is its name, not a nick), then what req itself gives. Its agent's first system
 // prompt has it.
 func (s *Server) carded(c caller, id string, req api.NewSession) error {
 	key := store.ChannelProfileKey(id)
@@ -390,17 +389,12 @@ func (s *Server) carded(c caller, id string, req api.NewSession) error {
 			if err := s.st.SetRoleOf(id, role.ID); err != nil {
 				return err
 			}
-			nick = cmp.Or(nick, role.Name)
 		}
 	}
+	// No nick unless one is asked for: a role's session goes by its role's name till it
+	// chooses one (docs/channels.md "称呼").
 	if nick != "" {
-		// The role's name; while another session has it, hex digits of this one's id after it
-		// (克劳德大小姐-e444; kumo, 2026-11-17: not 克劳德大小姐2).
-		err := s.ch.SetNick(id, nick)
-		if err != nil && deliver.ValidNick(nick) && s.ch.NickTaken(nick) {
-			err = s.ch.SetNick(id, channel.NickWithID(nick, id, s.ch.NickTaken))
-		}
-		if err != nil {
+		if err := s.ch.SetNick(id, nick); err != nil {
 			return err
 		}
 	}

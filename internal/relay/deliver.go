@@ -27,16 +27,17 @@ import (
 )
 
 // Agents are channel ch's agents as the rules see them (those that count: one whose session
-// is in the archive is given nothing), and every agent's member row.
+// is in the archive is given nothing), and every agent's member row, its name and what calls it
+// there with it (channel.Service.Named).
 func (r *Relay) Agents(ch string) ([]deliver.Agent, map[string]channel.Member) {
-	ms, _ := r.log.Members(ch)
+	ms, _ := r.log.Named(ch)
 	var out []deliver.Agent
 	by := map[string]channel.Member{}
 	for _, m := range ms {
 		if m.Agent() {
 			by[m.Session] = m
 			if r.Counts(m.Session) {
-				out = append(out, deliver.Agent{Session: m.Session, Nick: m.Nick, On: m.On()})
+				out = append(out, deliver.Agent{Session: m.Session, Call: m.Call, On: m.On()})
 			}
 		}
 	}
@@ -57,9 +58,10 @@ func (e *BehindError) Error() string { return e.Text }
 // and wakes whom the rules give it; past MaxHops in a row, or MaxIdle of words alone, nobody is
 // woken. limit: someone was to be woken and nobody is, for the limit reached (0: none was).
 func (r *Relay) Wakes(text string, from deliver.From, l Link, list []deliver.Agent) (wake, named []string, texts map[string][]api.Trigger, limit int) {
-	// <at> written in the words calls as "@nick" does (Markdown and Satori's elements mixed).
-	// In a forward only an <at> element calls, its words' "@name" no one (satori.ForwardCalls).
-	text = satori.AtWords(satori.ForwardCalls(text), r.log.Nick)
+	// <at> written in the words calls as "@" and what calls the agent does (Markdown and
+	// Satori's elements mixed). In a forward only an <at> element calls, its words' "@name" no
+	// one (satori.ForwardCalls).
+	text = satori.AtWords(satori.ForwardCalls(text), CallOf(list))
 	d := deliver.Route(text, from, list)
 	if !Passes(from) || len(d.Wake) == 0 || (l.Hop < deliver.MaxHops && l.Idle < deliver.MaxIdle) {
 		return d.Wake, d.Named, d.Texts, 0
@@ -68,6 +70,19 @@ func (r *Relay) Wakes(text string, from deliver.From, l Link, list []deliver.Age
 		return nil, d.Named, nil, deliver.MaxHops
 	}
 	return nil, d.Named, nil, -deliver.MaxIdle
+}
+
+// CallOf is what calls each of list's agents (deliver.Agent.Call), by its session, for
+// satori.AtWords: "" for one not in list.
+func CallOf(list []deliver.Agent) func(session string) string {
+	return func(session string) string {
+		for _, a := range list {
+			if a.Session == session {
+				return a.Call
+			}
+		}
+		return ""
+	}
 }
 
 // errTooFar refuses an agent's ir: limit agents in a row passed the message on (a negative
@@ -172,11 +187,7 @@ func (r *Relay) compactedSince(session string, line int64) bool {
 // that agent's to give it: to one agent only, the first the message calls by @ (any it reaches,
 // called by none); not at a greeting, not once people named it (kumo, 2026-11-26).
 func (r *Relay) titleFor(ch, said string, list []deliver.Agent, me channel.Member) (string, bool) {
-	var nicks []string
-	for _, a := range list {
-		nicks = append(nicks, a.Nick)
-	}
-	if at := deliver.Mentions(said, nicks); len(at) > 0 && !strings.EqualFold(at[0], me.Nick) {
+	if at := deliver.Called(satori.AtWords(said, CallOf(list)), list); len(at) > 0 && at[0] != me.Session {
 		return "", false
 	}
 	if strings.HasSuffix(said, GreetAsk) {
@@ -215,12 +226,26 @@ func (r *Relay) titleNow(ch, to, title string) (assemble.Injection, bool) {
 // title the channel by.
 const GreetAsk = " 邀请你加入了这个频道。用一两句话跟大家打个招呼，说说你是谁。"
 
-// WhoOf is the name a message's author goes by in the channel: an agent's nick, a person's tag.
+// WhoOf is the name a message's author goes by in the channel: what an agent is shown as (its
+// nick, else its name), a person's tag.
 func WhoOf(m channel.Message, by map[string]channel.Member) string {
 	if id, ok := store.SessionOfMember(m.Author); ok {
-		return cmp.Or(by[id].Nick, "agent")
+		if a, ok := by[id]; ok {
+			return a.Shown()
+		}
+		return "agent"
 	}
 	return cmp.Or(m.Name, m.Author)
+}
+
+// called is agent m as the channel's context lists it, and as itself is told it (You): what
+// calls it; where that is its user id (no nick, a name another goes by too), its name before it,
+// "Opus 5.5 (agent:<session>)", so that it is called by the id (<at id/>, "@agent:<session>").
+func called(m channel.Member) string {
+	if m.Call == deliver.IDCall(m.Session) {
+		return cmp.Or(m.Nick, m.Name, "agent") + " (" + m.Call + ")"
+	}
+	return m.Call
 }
 
 // Delivery is a message of a channel given to an agent: message Seq of Channel (Said: its words
@@ -262,7 +287,7 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 	}
 	// Told which channel this is of and that what it writes is said there as it writes it; with
 	// ir, also that ir is for speaking elsewhere.
-	cc := assemble.Channel{ID: ch, Name: r.host.ChannelName(ch), You: me.Nick, Plan: strategy.Fold(unseen, strategy.Default), Pull: r.host.HasIR(to), Zone: time.Local, Did: did, Session: to}
+	cc := assemble.Channel{ID: ch, Name: r.host.ChannelName(ch), You: called(me), Plan: strategy.Fold(unseen, strategy.Default), Pull: r.host.HasIR(to), Zone: time.Local, Did: did, Session: to}
 	for _, a := range list {
 		if a.Session == to {
 			continue
@@ -282,14 +307,14 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 			}
 			sum = sum.At(place)
 		}
-		cc.Work = append(cc.Work, assemble.Work{Who: a.Nick, Did: sum})
+		cc.Work = append(cc.Work, assemble.Work{Who: by[a.Session].Shown(), Did: sum})
 	}
 	if st, err := r.ss.State(to); err == nil && st.Machine != "" && !r.host.HasIR(to) {
 		cc.Pull = false // at another machine, with no ir to read the channel with
 	}
-	// Still under the name Iridium gave it: it names itself first, where it has ir to. A role's
-	// session has its role's name.
-	cc.Rename = channel.IsDefaultNick(me.Nick) && r.host.HasIR(to) && r.st.RoleOf(to) == ""
+	// No nick yet (it goes by the name Iridium gave it): it gives itself one first, where it has
+	// ir to (docs/channels.md "称呼"). Its driver knows nothing of it.
+	cc.Rename = me.Nick == "" && r.host.HasIR(to)
 	// The channel has no title yet and it is this agent's to give: a to-do at the context's top,
 	// each turn till it has one (with its nick, where that is a default one).
 	title, titles := "", false
@@ -304,7 +329,7 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 	}
 	var keys []string
 	for _, a := range list {
-		ca := assemble.ChannelAgent{Nick: a.Nick}
+		ca := assemble.ChannelAgent{Nick: called(by[a.Session])}
 		if st, err := r.ss.State(a.Session); err == nil {
 			ca.Agent, ca.Model, ca.Effort = string(st.Agent), satori.ModelID(*st), cmp.Or(st.Effort, st.EffortNow)
 			// Run by another Iridium: it works there, not in the channel's folder.
@@ -525,6 +550,8 @@ func (r *Relay) unread(ch string, me channel.Member, before int64, by map[string
 		return nil, nil, nil, false, 0, err
 	}
 	did, work, upTo = map[int64]activity.Activity{}, map[string]*activity.Activity{}, me.Seen
+	self := []deliver.Agent{{Session: me.Session, Call: me.Call}}
+	calls := CallOf(self)
 	for _, m := range rows {
 		// One an agent is writing now is not said yet: it, and what came after it, is given
 		// once it is whole (docs/next/ui.md).
@@ -542,7 +569,7 @@ func (r *Relay) unread(ch string, me channel.Member, before int64, by map[string
 		}
 		id, agent := store.SessionOfMember(m.Author)
 		msgs = append(msgs, strategy.Msg{Seq: m.Seq, Who: WhoOf(m, by), Agent: agent, Text: fileNames(satori.ForwardWords(m.Text), m.D.Files), At: m.At})
-		if me.Nick != "" && len(deliver.Mentions(m.Text, []string{me.Nick})) > 0 {
+		if slices.Contains(deliver.Called(satori.AtWords(m.Text, calls), self), me.Session) {
 			named = true
 		}
 		if a := m.D.Activity; agent && a != nil {

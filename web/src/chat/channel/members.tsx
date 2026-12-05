@@ -28,7 +28,7 @@ import { prefetchEdit } from "./gate";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
 import { memberError } from "./key";
-import type { AgentRow } from "./lib";
+import { callOf, type AgentRow } from "./lib";
 import { memberMenu, type MenuKey } from "./menu";
 import { recvWords, useRecvGroups, useRecvName, type RecvApp } from "./recv";
 import { fromOf, hasMore, recvLabel, toggle, withFrom } from "./scripts";
@@ -130,7 +130,7 @@ function CardOf({ channel, a, call, record, may, done, edit }: Parameters<typeof
   const full = useManages();
   const keys: CardKey[] = [];
   // No 发消息 (kumo, 2026-12-05: no private chat with an agent either).
-  if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(a.nick)) });
+  if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(callOf(a))) });
   if (may && full) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
   // Its record, what it was given and did, in a window over the page (recordopen.ts): every
   // agent's, a member's of a channel of several too (docs/route.md).
@@ -349,7 +349,7 @@ export function MemberItems({ channel, a, may, call, record, ask }: { channel: s
   const full = useManages();
   if (!full)
     return call && a.nick ? (
-      <Menu.Item onClick={() => requestAnimationFrame(() => call(a.nick))} style={{ "--i": 0 } as CSSProperties} className={ITEM}>
+      <Menu.Item onClick={() => requestAnimationFrame(() => call(callOf(a)))} style={{ "--i": 0 } as CSSProperties} className={ITEM}>
         <span className="text-ink-2">
           <AtSign size={15} />
         </span>
@@ -393,7 +393,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     </Menu.Item>
   );
   const draw: Record<MenuKey, (i: number, disabled?: boolean) => ReactNode> = {
-    call: (i) => item(i, <AtSign size={15} />, t("channel.call"), later(() => call?.(a.nick))),
+    call: (i) => item(i, <AtSign size={15} />, t("channel.call"), later(() => call?.(callOf(a)))),
     compact: (i) => item(i, <FoldVertical size={15} />, t("channel.compact"), act(() => api.command(channel, a.member, "/compact"), t("err.action"))),
     // The composer's model menu itself (kumo, 2026-11-16): its models, the effort track, UltraCode.
     model: (i) => (

@@ -37,6 +37,12 @@ func (s *Server) wireSessions() {
 			var st api.SessionState
 			if strings.HasPrefix(key, "session:") && json.Unmarshal(v, &st) == nil && st.ID != "" {
 				s.keepFarState(st)
+				// Its nick or its role's name changed there: the members are read again here.
+				named := st.Nick + "\x00" + st.RoleName
+				if was, ok := s.farNamed.Swap(st.ID, named); ok && was != named {
+					s.membersChanged()
+					s.cardsChanged(false)
+				}
 			}
 		}
 		rm.OnDraft = func(d api.DraftEvent) {
@@ -218,6 +224,12 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		here = id
 		if err := s.st.Keep(session.DrivenKey+here, app+"/"+here); err != nil {
 			return "", err
+		}
+		// The nick B asked for, kept here, where its nick is (docs/link.md); taken, it has none.
+		if o.Nick != "" {
+			if err := s.ch.SetNick(here, o.Nick); err != nil {
+				s.logf("server: session %s run for app %s: its nick: %v", here, app, err)
+			}
 		}
 		s.m.Refresh([]string{here})
 		if name := o.Channel; name != "" {

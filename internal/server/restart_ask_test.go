@@ -70,7 +70,7 @@ func TestRestartWithAskOpen(t *testing.T) {
 	if code := call(t, c, "POST", d.base+"/v1/internal/channels/"+ch+"/members", api.NewMember{Session: agent}, nil); code != 200 {
 		t.Fatalf("invite: %d", code)
 	}
-	nick := d.srv.ch.Nick(agent)
+	nick := d.srv.ch.Call(ch, agent)
 	_, r := sendAt(t, c, d.base, ch, api.Send{Text: "@" + nick + " QUESTION"})
 	if r.Seq == 0 {
 		t.Fatal("not sent")

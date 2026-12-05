@@ -22,8 +22,9 @@ import (
 // added to it. An agent's record (thinking, tool calls) is not here: internal/block.list.
 
 // agentOf is the agent of session as a user: its id the member it is ("agent:<session>"), its
-// name and nick what it is called by (the one it gave itself, else Claude-1b31 and the like),
-// what it runs as now in _data.runs (kumo, 2026-12-04: a name is a name, not the model).
+// name the one Iridium gives it (its role's, else its model's: "Opus 5.5"), its nick the one it
+// chose ("" none: it is shown by its name; docs/channels.md "称呼"), what it runs as now in
+// _data.runs.
 func (s *Service) agentOf(session string) *User {
 	u := User{ID: store.AgentMember(session), IsBot: true}
 	st, err := s.b.Session(session)
@@ -37,11 +38,7 @@ func (s *Service) agentOf(session string) *User {
 		n.Models = k.KnownModels(st.Agent, st.Machine)
 		st = &n
 	}
-	u.Nick = s.log.Nick(session)
-	if u.Nick == "" {
-		u.Nick = channel.DefaultNick(string(st.Agent), session, func(string) bool { return false })
-	}
-	u.Name = u.Nick
+	u.Nick, u.Name = s.log.Nick(session), s.log.Name(session)
 	u.XData = &UserData{Runs: SessionName(*st)}
 	// Its face, where it was given one (the backend's to say).
 	if a, ok := s.b.(interface{ AgentAvatar(session string) string }); ok {

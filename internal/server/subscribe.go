@@ -158,8 +158,9 @@ func (s *Server) cronAgents(at time.Time) {
 		if st, err := s.ss.State(m.Channel); err != nil || st.Archived {
 			continue
 		}
-		text := fmt.Sprintf("定时 %s → @%s", at.Format("15:04"), m.Nick)
-		seq := s.sat.Note(m.Channel, text, satori.NoteUser, &channel.Event{Type: "cron", Member: m.Member, Nick: m.Nick})
+		shown := s.ch.Shown(m.Session)
+		text := fmt.Sprintf("定时 %s → @%s", at.Format("15:04"), shown)
+		seq := s.sat.Note(m.Channel, text, satori.NoteUser, &channel.Event{Type: "cron", Member: m.Member, Nick: shown})
 		if seq == 0 {
 			continue
 		}
@@ -173,7 +174,7 @@ func (s *Server) cronAgents(at time.Time) {
 // naming it (@). A ring through a command is not this: its words name whom they wake (loops).
 // nil: none, or on is not a change of them (unknown channel).
 func (s *Server) ring(ch, member string, on []api.Trigger) error {
-	ms, err := s.ch.Members(ch)
+	ms, err := s.ch.Named(ch)
 	if err != nil {
 		return nil
 	}
@@ -187,7 +188,7 @@ func (s *Server) ring(ch, member string, on []api.Trigger) error {
 		if !m.Agent() {
 			continue
 		}
-		n := node{member: m.Member, nick: m.Nick, on: m.On()}
+		n := node{member: m.Member, nick: m.Shown(), on: m.On()}
 		if m.Member == member {
 			n.on, first = on, len(nodes)
 		}
@@ -234,7 +235,7 @@ func (s *Server) ring(ch, member string, on []api.Trigger) error {
 // member first: an agent's last words that wake another whose words wake the first, a script
 // that names an agent whose words run it… Each goes round till MaxHops in a row.
 func (s *Server) loops(ch, member string) []string {
-	ms, err := s.ch.Members(ch)
+	ms, err := s.ch.Named(ch)
 	if err != nil {
 		return nil
 	}
@@ -244,11 +245,11 @@ func (s *Server) loops(ch, member string) []string {
 		run          string // a script's command line
 	}
 	var nodes []node
-	var nicks []string
+	var agents []deliver.Agent
 	for _, m := range ms {
 		if m.Agent() {
-			nodes = append(nodes, node{member: m.Member, name: "@" + m.Nick, on: m.On()})
-			nicks = append(nicks, m.Nick)
+			nodes = append(nodes, node{member: m.Member, name: "@" + m.Shown(), on: m.On()})
+			agents = append(agents, deliver.Agent{Session: m.Session, Call: m.Call})
 		}
 	}
 	if xs, err := s.st.Scripts(ch); err == nil {
@@ -265,7 +266,8 @@ func (s *Server) loops(ch, member string) []string {
 			return false
 		}
 		if a.run != "" {
-			return b.run == "" && slices.ContainsFunc(deliver.Mentions(a.run, nicks), func(n string) bool { return "@"+n == b.name })
+			id, _ := store.SessionOfMember(b.member)
+			return b.run == "" && slices.Contains(deliver.Called(a.run, agents), id)
 		}
 		return slices.ContainsFunc(b.on, func(t api.Trigger) bool {
 			return t.Message != nil && (len(t.Message.From) == 0 || deliver.Receives(t.Message.From, a.member))
@@ -327,7 +329,7 @@ func (s *Server) memberName(ch, member string) string {
 		return "「" + name + "」"
 	}
 	if id, ok := store.SessionOfMember(member); ok {
-		return "@" + s.ch.Nick(id)
+		return "@" + s.ch.Shown(id)
 	}
 	return member
 }

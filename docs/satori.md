@@ -12,7 +12,7 @@
 | `login.adapter` | `iridium` |
 | `channel` | 频道，`type` 0，`_data.channel`；会话不是频道，不列（列会话用 `GET /v1/internal/sessions`）；`parent_id` 是它所在的上一层：子 agent 的上级、派出它的拉起者（没被拖出来时），否则它的文件夹；会话所在的文件夹是分类频道，`type` 2，`id` 是 `folder:<分组用的路径>`（本机绝对路径，或 `机器:路径`），`_data` 是 `FolderMark`（`path`、颜色、置顶、拖到的位置） |
 | `guild` | 网页的文件夹组（`id` 是组号）；不在组里的会话归 `loose`（未分组） |
-| `user` | 频道里的 agent（`agent:<会话ID>`，`is_bot`，`name`、`nick` 都是叫它的名字，全局唯一，它没起时是 `Claude-1b31` 这样的占位；它现在用什么跑的在 `_data.runs`，kumo，2026-12-04），以及说话的应用、登录、主机；`user.get` 也认 `claude`、`codex`… |
+| `user` | 频道里的 agent（`agent:<会话ID>`，`is_bot`，`name` 是 Iridium 给的名字（角色名或模型名，可重名），`nick` 是它自己起的称呼（全局唯一，没起时不给；kumo，2026-12-06，`channels.md`“称呼”）；它现在用什么跑的在 `_data.runs`），以及说话的应用、登录、主机；`user.get` 也认 `claude`、`codex`… |
 | `message` | 频道里说的一句话（`docs/channels.md`），`id` 是它在频道里的编号；提问的卡片是 `ask:<会话>:<请求>` |
 
 鉴权：应用用 `Authorization: Bearer <应用 TOKEN>`（过 gate）。网页也是应用（一视同仁）：浏览器凭 cookie，`Satori-Platform: ir_web`、`Satori-User-ID: <登录 ID>`；没开公网时主机自己的页面是平台 `local` 的登录 `local`。这两种连接只代表这一个登录。会话 TOKEN 403 `no_login`。`Satori-Platform` 不是本应用 ID、没有 `Satori-User-ID`：403 `no_such_login`。新登录第一次说话：403 `login_pending`，产生“登录加入”需要（和 `/v1/internal/*` 一样）；配对时带上的登录（`ir pair --login <名字>`，默认同应用的名字）随应用一并批准，READY 里一开始就有，它的 ID 随 TOKEN 一起交还（`PairState.login`）。再配对一次（更新）时，应用已有 ID 或名字同它报的那个的登录照旧，不另建。之前建的登录（`bot`）不改 ID。
@@ -121,7 +121,7 @@
 
 ## 元素
 
-收发都用 Satori 元素（`internal/satori/elements.go`）。Iridium 发：文字、`<img>`/`<file>`（`internal:` 地址）、`<button>`、`<p>`、`<b>`。会话用 `<sharp>`，位置和文件用 `<a>`，叫 agent 是正文里的 `@nick`（`docs/channels.md`“叫起谁”），不发 `<at>`；收到的 `<at id="agent:<会话>"/>` 转成 `@nick`（等同点名），别的 `<at>` 转成 `@名字`，收到的 `<sharp>` 转成网页的写法 `[名字](ir:session/<id>)`（2026-11-12，`plan.md`“@”）。
+收发都用 Satori 元素（`internal/satori/elements.go`）。Iridium 发：文字、`<img>`/`<file>`（`internal:` 地址）、`<button>`、`<p>`、`<b>`。会话用 `<sharp>`，位置和文件用 `<a>`，叫 agent 是正文里的 `@nick`（或频道里唯一的名字，`<at id="agent:<会话>"/>`）（`docs/channels.md`“叫起谁”），不发 `<at>`；收到的 `<at id="agent:<会话>"/>` 转成 `@nick`（等同点名），别的 `<at>` 转成 `@名字`，收到的 `<sharp>` 转成网页的写法 `[名字](ir:session/<id>)`（2026-11-12，`plan.md`“@”）。
 
 ## 和规范不一样的地方
 

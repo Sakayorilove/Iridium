@@ -70,6 +70,7 @@ type Server struct {
 	far        *sessions.Router
 	feed       *sessions.Feed
 	farSaved   farSaved
+	farNamed   sync.Map // a far session's id → its nick and its role's name as last said (linksessions.go)
 	farPending farPending
 	hub        *hub.Hub
 
@@ -219,6 +220,16 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
 	s.ch = channel.New(s.st, s.ss, logf)
+	// One another Iridium runs: its nick and its role's name are that one's, as its last state
+	// said them (docs/link.md).
+	s.ch.Far = func(id string) (*api.SessionState, bool) {
+		app := s.far.Far(id)
+		if app == "" {
+			return nil, false
+		}
+		return s.far.Remote(app).Last(id), true
+	}
+	m.SetNamed(func(id string) (string, string) { return s.ch.Nick(id), s.st.RoleName(id) })
 	s.loadFar()
 	s.upgrade() // upgrade.go
 	// Known to have a message taken back before it is written: an agent given something between
@@ -464,9 +475,6 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 	}
 	first := api.NewMember{Agent: req.Agent, Model: req.Model, Mode: req.Mode, Effort: req.Effort, Preset: req.Preset, Attach: req.Attach,
 		Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, Nick: cmp.Or(setup.Nick, req.Nick), On: setup.On}
-	if first.Nick == "" && req.Role == "" && req.Caller != "" && req.Members == nil {
-		first.Nick = deliver.NickFrom(req.Name)
-	}
 	if first.On == nil {
 		first.On = makerOn(c)
 	}
@@ -495,11 +503,11 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 	}
 	failed := s.addOthers(ctx, c, id, st, setup.Agents)
 	if by != "" {
-		if m, err := s.ch.Join(id, by, nil, "", s.harnessOf); err != nil {
+		if _, err := s.ch.Join(id, by, nil, ""); err != nil {
 			s.logf("server: channel %s: %s, which started it, is not in it: %v", id, by, err)
 			by = ""
 		} else {
-			s.logf("server: channel %s: %s, which started it, is in it as @%s", id, by, m.Nick)
+			s.logf("server: channel %s: %s, which started it, is in it", id, by)
 		}
 	}
 	s.m.Refresh([]string{id, agent})
@@ -509,8 +517,8 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 		return id, failed
 	}
 	from := s.fromOf(c, by)
-	if nick := s.ch.Nick(agent); by != "" && nick != "" {
-		text = "@" + nick + " " + text
+	if by != "" {
+		text = callWords(s.ch.Call(id, agent)) + " " + text
 	} else {
 		// Not an agent of the channel: its first words are its maker's, whoever that is.
 		c.session, c.agent = "", false
@@ -770,7 +778,7 @@ func (s *Server) markStopped(c caller, id string) bool {
 // own page, an agent by its nick, a login by its name.
 func stopperName(s *Server, session string, c ...caller) string {
 	if session != "" {
-		return "@" + cmp.Or(s.ch.Nick(session), session)
+		return "@" + s.ch.Shown(session)
 	}
 	if len(c) > 0 {
 		if c[0].Host() && !c[0].byAgent() {

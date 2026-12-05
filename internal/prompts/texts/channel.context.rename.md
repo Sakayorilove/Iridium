@@ -1,1 +1,1 @@
-`{{you}}` is a placeholder nick that makes members hard to tell apart. Before replying, pick a name you like — one word (letters, digits, _ or -), no need to ask — with `ir api PATCH internal/self nick=<name>`, then answer as yourself.
+You have no nick yet: give yourself one first, no need to ask: `ir api PATCH internal/self nick=<nick>` (one word of letters, digits, _ or -; one another agent goes by is refused, pick another), then answer.
