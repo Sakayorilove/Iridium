@@ -22,6 +22,7 @@ type Router struct {
 	far      map[string]*Remote // a session another Iridium runs: that one's
 	remotes  map[string]*Remote // by app
 	watchers []func(session.Notice)
+	turns    session.Turns // notices with no turn, stamped (notify); with mu held
 }
 
 // NewRouter is local's sessions, and none elsewhere yet.
@@ -34,6 +35,8 @@ func NewRouter(local Sessions) *Router {
 func (r *Router) notify(n session.Notice) {
 	r.mu.Lock()
 	ws := r.watchers
+	// Another Iridium's of before turns were told: stamped here (docs/route.md).
+	r.turns.Stamp(&n)
 	r.mu.Unlock()
 	for _, w := range ws {
 		w(n)

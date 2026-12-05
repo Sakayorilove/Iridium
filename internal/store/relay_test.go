@@ -159,7 +159,11 @@ func TestMigrateCopiesSaidElsewhere(t *testing.T) {
 		}
 	}
 	check()
-	// Again: nothing more is marked or dropped.
+	// Again: nothing more is marked or dropped. The busy one's call is in meta as at schema 60
+	// (migration 65 made it a row of calls).
+	if _, err := s.db.Exec(`INSERT INTO meta (key, value) VALUES ('calls:s-busy', '[{"channel":"room","seq":1}]')`); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Tx(copiesSaidElsewhere); err != nil {
 		t.Fatal(err)
 	}

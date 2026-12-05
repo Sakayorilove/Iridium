@@ -1,7 +1,10 @@
 package session
 
 import (
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 )
@@ -67,6 +70,11 @@ type Notice struct {
 	// Input, on a turn's start: the input that began it, as its agent's driver tells; "": none
 	// (the agent began it itself), or not told.
 	Input string
+	// Turn: the turn of the session it is of (docs/route.md), stamped here, never by a driver
+	// (Turns): from a turn's start to its end every notice has its id; an input taken (NoticeTaken)
+	// has the id of the turn it goes into, the next one where none runs. "" for one of no turn (a
+	// lamp, an ask, between turns).
+	Turn string
 }
 
 // Watch calls f with every notice from now on, in order per session. f runs on the session's
@@ -83,6 +91,9 @@ func (m *Manager) notify(ns ...Notice) {
 	}
 	m.wmu.Lock()
 	ws := m.watchers
+	for i := range ns {
+		m.turns.Stamp(&ns[i])
+	}
 	m.wmu.Unlock()
 	for _, n := range ns {
 		for _, f := range ws {
@@ -90,6 +101,63 @@ func (m *Manager) notify(ns ...Notice) {
 		}
 	}
 }
+
+// Turns stamps notices with the turn they are of (Notice.Turn), per session, as they are told in
+// order. A turn begins with NoticeTurnStart, or with the first thing its agent writes or does
+// where none was begun (a turn going on across a restart); it is over with NoticeTurnEnd or
+// NoticeEnded. Its zero value is ready; it is not safe for use by two at a time.
+type Turns struct {
+	now  map[string]string // session: the turn going on
+	next map[string]string // session: the id the next turn will have (an input taken between turns)
+}
+
+// Stamp gives n its turn, where it has none.
+func (t *Turns) Stamp(n *Notice) {
+	if n.Turn != "" || n.Session == "" {
+		return
+	}
+	if t.now == nil {
+		t.now, t.next = map[string]string{}, map[string]string{}
+	}
+	next := func() string {
+		id := t.next[n.Session]
+		if id == "" {
+			id = NewTurnID()
+		}
+		delete(t.next, n.Session)
+		return id
+	}
+	switch n.Kind {
+	case NoticeTurnStart:
+		t.now[n.Session] = next()
+		n.Turn = t.now[n.Session]
+	case NoticeTaken:
+		if n.Turn = t.now[n.Session]; n.Turn == "" {
+			if t.next[n.Session] == "" {
+				t.next[n.Session] = NewTurnID()
+			}
+			n.Turn = t.next[n.Session]
+		}
+	case NoticeMessage, NoticeWriting, NoticeTool, NoticeUserRecorded:
+		if t.now[n.Session] == "" {
+			// Not the next one an input was taken for: that one begins with its start.
+			t.now[n.Session] = NewTurnID()
+		}
+		n.Turn = t.now[n.Session]
+	case NoticeTurnEnd, NoticeEnded:
+		n.Turn = t.now[n.Session]
+		delete(t.now, n.Session)
+	default:
+		n.Turn = t.now[n.Session]
+	}
+}
+
+// NewTurnID is a turn's id: unique to its session, across restarts too.
+func NewTurnID() string {
+	return "t" + strconv.FormatInt(time.Now().UnixNano(), 36) + strconv.FormatUint(uint64(turnN.Add(1)), 36)
+}
+
+var turnN atomic.Uint32
 
 // failedWords is why a turn failed, said short: its first line that says something, at most 500
 // characters (an API's error may be a whole HTML page).

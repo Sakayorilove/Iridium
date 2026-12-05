@@ -457,7 +457,7 @@ var schema = []string{
 	// 60: a message of a session's own channel said in another channel as well, where its agent
 	// was called, says which (docs/relay.md step 1): no part of its own channel to its readers.
 	// Its step marks the copies there are and drops those of the sessions started for a channel
-	// (step 2).
+	// (step 2). Read by MoveOwn alone since docs/route.md.
 	`ALTER TABLE channel_messages ADD COLUMN said_in TEXT NOT NULL DEFAULT '';
 	CREATE INDEX channel_messages_said_in ON channel_messages (channel, seq) WHERE said_in != '';`,
 	// 61: no 访客模式 of an app (kumo, 2026-12-04: never asked for; the people's alone).
@@ -479,13 +479,33 @@ var schema = []string{
 		WHEN json_type(triggers, '$[0]') = 'text' THEN json_array(json_object('message', json_object('from', json(triggers))))
 		ELSE triggers
 	END WHERE member LIKE 'agent:%';`,
+	// 65: the calls (docs/route.md): each wake of an agent by a channel's message, and which of
+	// its turns took it; in place of meta's "calls:<session>", which its step moves here.
+	`CREATE TABLE calls (
+		id      INTEGER PRIMARY KEY,
+		session TEXT NOT NULL,
+		turn    TEXT NOT NULL DEFAULT '',
+		input   TEXT NOT NULL DEFAULT '',
+		ir      TEXT NOT NULL DEFAULT '',
+		channel TEXT NOT NULL,
+		seq     INTEGER NOT NULL DEFAULT 0,
+		line    INTEGER NOT NULL DEFAULT 0,
+		react   INTEGER NOT NULL DEFAULT 0,
+		spoke   INTEGER NOT NULL DEFAULT 0,
+		held    INTEGER NOT NULL DEFAULT 0,
+		tasks   TEXT NOT NULL DEFAULT '',
+		open    INTEGER NOT NULL DEFAULT 1,
+		at      INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX calls_open ON calls (session) WHERE open = 1;
+	CREATE INDEX calls_turn ON calls (session, turn) WHERE turn != '';`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
 const idleConns = 16
 
 // steps run in Go after the migration of their version, in the same transaction.
-var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow}
+var steps = map[int]func(*sql.Tx) error{35: indexChannelMessages, 37: nicksOfSessions, 60: copiesSaidElsewhere, 64: eventsOfNow, 65: callsOfMeta}
 
 type Store struct {
 	db *sql.DB

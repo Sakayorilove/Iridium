@@ -113,6 +113,7 @@ type Manager struct {
 
 	wmu      sync.Mutex
 	watchers []func(Notice)
+	turns    Turns // the notices' turns (notify), with wmu held
 
 	listMu      sync.Mutex
 	listRunning bool
