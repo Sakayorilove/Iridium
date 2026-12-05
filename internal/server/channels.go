@@ -2759,7 +2759,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 				info, _ := s.gate().Endpoint(l.App)
 				ca.Agent, ca.At = l.Login, info.Name+", another Iridium"
 				if a.Session == to {
-					cc.Linked = info.Name
+					cc.Linked, cc.Here = info.Name, s.ownName()
 				}
 			} else if at := (place.Place{App: st.Machine, Path: st.Cwd}); homeOK && st.Cwd != "" && !samePlace(at, home) {
 				ca.At = s.placeWords(at)

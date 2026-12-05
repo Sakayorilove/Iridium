@@ -80,6 +80,8 @@ type Channel struct {
 	Place, At string
 	// Linked: the agent called is run by another Iridium (its name), in no folder known here.
 	Linked string
+	// Here: this Iridium's own name, said with Linked.
+	Here string
 	// Recalled: the numbers of messages it was given that were taken back since it was last
 	// given something here (docs/channels.md "撤回").
 	Recalled []int64
@@ -219,7 +221,7 @@ func staticPieces(c Channel) []piece {
 	if c.Place != "" && (c.At != "" || slices.ContainsFunc(c.Agents, func(a ChannelAgent) bool { return a.At != "" })) {
 		ps = append(ps, text(idChannelPlace, "place", c.Place))
 		if c.Linked != "" {
-			ps = append(ps, text(idChannelLinked, "at", c.Linked))
+			ps = append(ps, text(idChannelLinked, "at", c.Linked, "here", c.Here))
 		} else if c.At != "" {
 			ps = append(ps, text(idChannelAway, "at", c.At, "example", awayExample(c.At)))
 		}

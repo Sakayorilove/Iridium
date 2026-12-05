@@ -1,1 +1,1 @@
-You run on {{at}}, another Iridium, in a folder of your own there: the channel's folder is not on your disk, and yours is not on the others'. Say nothing of this unless a file or a path comes up; then pass what is needed in a message.
+You run on {{at}}. This channel is on {{here}}.
