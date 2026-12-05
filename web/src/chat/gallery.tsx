@@ -4,7 +4,7 @@
 // lib.ts), as they are now. A picture not among them (a tool's result, one not yet sent, the
 // composer's) opens alone, the same window without the keys.
 import { Dialog } from "@base-ui/react/dialog";
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { DialogPortal, Tip } from "../ui";
@@ -30,9 +30,10 @@ export const spaceShuts = (close: () => void) => (e: React.KeyboardEvent) => {
 const key = "glass g-press grid size-8 place-items-center rounded-full text-ink-2 hover:text-ink";
 const side = "glass g-press absolute top-1/2 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-full text-ink-2 hover:text-ink";
 
-/** A picture over the page (zoom.tsx Viewer), its download key and close key at the top right;
- *  among others (at, of, step) the keys to the one before and after at its sides, a first or last
- *  without its key, and its place at the foot. Shut by a press beside it, Esc, Space or its key. */
+/** A picture over the page (zoom.tsx Viewer), its download key at the top right and no close key
+ *  (kumo, 2026-12-06); among others (at, of, step) the keys to the one before and after at its
+ *  sides, a first or last without its key, and its place at the foot. Shut by a press beside it
+ *  (or on it at fit), Esc, Space or the back gesture. */
 function PictureWindow({ setOpen, shot, at, of, step }: { setOpen: (o: boolean) => void; shot: Shot; at?: number; of?: number; step?: (d: -1 | 1) => void }) {
   const many = step && at !== undefined && of !== undefined && of > 1;
   // ← and → on the window, as they go down (the popup stops them on their way up: Base UI's), so
@@ -63,14 +64,9 @@ function PictureWindow({ setOpen, shot, at, of, step }: { setOpen: (o: boolean) 
           step={many ? step : undefined}
           foot={many ? <span className="glass pointer-events-none absolute bottom-4 left-1/2 grid h-8 -translate-x-1/2 place-items-center rounded-full px-3 text-sm text-ink-2 tabular-nums">{`${at + 1} / ${of}`}</span> : undefined}
           corner={
-            <>
-              <a href={shot.full} download={shot.name} aria-label={t("msg.download")} className={key}>
-                <Download size={15} />
-              </a>
-              <Dialog.Close aria-label={t("msg.close")} className={key}>
-                <X size={15} />
-              </Dialog.Close>
-            </>
+            <a href={shot.full} download={shot.name} aria-label={t("msg.download")} className={key}>
+              <Download size={15} />
+            </a>
           }
         />
         {many && at > 0 && (

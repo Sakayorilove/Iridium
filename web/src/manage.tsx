@@ -11,8 +11,9 @@
 // till it is made. Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2, Share2 } from "lucide-react";
+import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, Trash2, Share2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useWindowBack } from "./file-window";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink } from "./api/types.gen";
 import { AddComputer, joinCodeAhead, clock, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
@@ -48,7 +49,7 @@ import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
 import { errText, nameError, toast } from "./toast";
-import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
+import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, PHONE, ServerFace, SureKey, Switch, Tip, useMedia } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
 import { Row as ListRow } from "./sidebar";
@@ -246,47 +247,48 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       <NeedDetail key={need.id} c={need} />
     ) : null;
 
+  // A detail's way back on a narrow window: its row's owner, else the list.
+  const goBack = () => (up ? (setBack(true), setSel(up)) : (setSel(""), setAsked(false)));
+  // No close key (kumo, 2026-12-06): a press beside the window shuts it. In the phone's layout no
+  // row at its top either: the list and a detail right at the window's top, the blank over the
+  // window the way back (file-window.tsx).
+  const phone = useMedia(PHONE);
+  useWindowBack(!wide && at ? goBack : undefined);
   return (
     <div ref={root} className="relative flex min-h-0 flex-1 flex-col">
-      {/* No title at its top left (kumo, 2026-11-27). Wide: no band of its own over the halves
-          (kumo, 2026-11-27: the top needless), the close key at the right of the right half's
-          head (Head leaves it room). Narrow: one row at its top and no more (kumo, 2026-12-05: a
-          row for the close key, a second for the way back, the top of a phone's settings mostly
-          empty): the close key at its right, still over both pages, and on the same row, at its
-          left, a detail's way back, sliding in with its page. */}
+      {/* No title at its top left (kumo, 2026-11-27), no close key (kumo, 2026-12-06). Wide: no
+          band of its own over the halves (kumo, 2026-11-27: the top needless). Narrow: the list
+          right at the top; a detail's way back on a row of its own over it, sliding in with its
+          page; in the phone's layout not that row either: the blank over the window is the way
+          back. */}
       <Dialog.Title className="sr-only">{t("manage.title")}</Dialog.Title>
-      <Dialog.Close render={<IconKey label={t("nav.close")} className={cn("absolute z-10", wide ? "top-[22px] right-3" : "top-2 right-2 pointer-coarse:top-1.5")} />}>
-        <X size={17} />
-      </Dialog.Close>
       {wide ? (
         <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)] gap-2">
           <div className="no-bar flex min-h-0 flex-col overflow-y-auto border-r border-rail-edge bg-rail px-2 pt-3 pb-4">{list}</div>
-          <div data-wide="" className="group/detail no-bar flex min-h-0 flex-col overflow-y-auto pt-3 pr-5 pb-6 pl-2">{detail}</div>
+          <div className="no-bar flex min-h-0 flex-col overflow-y-auto pt-3 pr-5 pb-6 pl-2">{detail}</div>
         </div>
       ) : at ? (
         <div key={at} className="g-slide flex min-h-0 flex-1 flex-col" data-dir={back ? "back" : undefined}>
-          <div className={cn(TOP_ROW, "flex items-center px-3")}>
-            <IconKey label={t("nav.back")} onClick={() => (up ? (setBack(true), setSel(up)) : (setSel(""), setAsked(false)))} className="-ml-1">
-              <ChevronLeft size={17} />
-            </IconKey>
-          </div>
-          <div className="no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6">{detail}</div>
+          {!phone && (
+            <div className={cn(TOP_ROW, "flex items-center px-3")}>
+              <IconKey label={t("nav.back")} onClick={goBack} className="-ml-1">
+                <ChevronLeft size={17} />
+              </IconKey>
+            </div>
+          )}
+          <div className={cn("no-bar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6", phone && "pt-3")}>{detail}</div>
         </div>
       ) : (
-        <>
-          <div className={TOP_ROW} />
-          {/* Its first group right under that row: not its 12px over it too. */}
-          <div className="no-bar min-h-0 flex-1 overflow-y-auto px-3 pb-6 *:first:pt-0" data-dir="back">
-            {list}
-          </div>
-        </>
+        <div className="no-bar min-h-0 flex-1 overflow-y-auto px-3 pb-6" data-dir="back">
+          {list}
+        </div>
       )}
     </div>
   );
 }
 
-/** A narrow window's one row at its top, as tall as the other windows' heads (usage.tsx,
- *  chat/forwardpage.tsx): the close key's, a detail's way back on it. */
+/** A narrow window's row at a detail's top, as tall as the other windows' heads (usage.tsx,
+ *  chat/forwardpage.tsx): the way back on it. */
 const TOP_ROW = "h-12 shrink-0 pointer-coarse:h-13";
 
 /** A group of the list, its name small and faint over it (成列的对象 get a title; hide: named
@@ -355,7 +357,7 @@ function Seen({ online, at }: { online: boolean; at: number }) {
  *  its keys after them. */
 function Head({ face, name, figures, keys }: { face: ReactNode; name: ReactNode; figures?: ReactNode; keys?: ReactNode }) {
   return (
-    <div className="flex min-h-16 items-center gap-3 pb-3 group-data-[wide]/detail:pr-10">
+    <div className="flex min-h-16 items-center gap-3 pb-3">
       <span className="grid shrink-0 place-items-center">{face}</span>
       <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{name}</span>
       {figures && <span className="flex shrink-0 items-center gap-3 text-xs text-ink-3 tabular-nums">{figures}</span>}
@@ -396,7 +398,7 @@ function NeedFace({ c, size }: { c: Need; size: number }) {
 function NeedDetail({ c }: { c: Need }) {
   if (c.kind === "app_join") return <PairDetail c={c} />;
   return (
-    <div className="@container pt-2 sm:pr-10">
+    <div className="@container pt-2">
       <ConfirmCard c={c} at="terminals" />
     </div>
   );

@@ -156,9 +156,6 @@ export function Preview({ kind, name, view, href, className, label, tip, childre
               <Download size={15} />
             </a>
           </Tip>
-          <Dialog.Close aria-label={t("msg.close")} className="g-press grid size-8 place-items-center rounded-full text-ink-2 hover:g-picked hover:text-ink">
-            <X size={15} />
-          </Dialog.Close>
         </div>
         <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
           <Suspense

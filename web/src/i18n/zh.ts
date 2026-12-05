@@ -164,7 +164,6 @@ export const zh = {
   "msg.previewRows": "仅显示前 {n} 行",
   "msg.noPreview": "无法预览",
   "msg.loading": "加载中",
-  "msg.close": "关闭",
   "empty.swipe": "上滑打开群组列表",
   "empty.pick": "选择文件夹",
   "browse.title": "文件",

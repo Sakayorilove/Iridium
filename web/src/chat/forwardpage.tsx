@@ -5,9 +5,10 @@
 // forward in one is its card (forwardcard.tsx); pressed, opened in this window over them, back at
 // its top left.
 import { Dialog } from "@base-ui/react/dialog";
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useState } from "react";
 import { useApps } from "../data";
+import { useWindowBack } from "../file-window";
 import { t, useLang } from "../i18n";
 import { useListRow } from "../store";
 import { IconKey, ServerFace } from "../ui";
@@ -24,20 +25,20 @@ export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
   const [stack, setStack] = useState<Fwd[]>([f]);
   const [back, setBack] = useState(false);
   const top = stack.at(-1)!;
+  const out = () => (setBack(true), setStack((s) => s.slice(0, -1)));
+  // The blank over the window, in the phone's layout, the same way back (file-window.tsx).
+  useWindowBack(stack.length > 1 ? out : undefined);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
         {stack.length > 1 && (
-          <IconKey label={t("nav.back")} onClick={() => (setBack(true), setStack((s) => s.slice(0, -1)))} className="-ml-1">
+          <IconKey label={t("nav.back")} onClick={out} className="-ml-1">
             <ChevronLeft size={17} />
           </IconKey>
         )}
         <Dialog.Title className="flex min-w-0 flex-1 items-center gap-1.5 px-1 text-sm font-normal text-ink-3">
           <ForwardHead n={forwardCount(top)} />
         </Dialog.Title>
-        <Dialog.Close render={<IconKey label={t("nav.close")} className="-mr-1" />}>
-          <X size={17} />
-        </Dialog.Close>
       </header>
       <div key={stack.length} data-dir={back ? "back" : undefined} className="g-slide flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="flex w-full flex-col gap-4 px-4 pt-2 pb-6">

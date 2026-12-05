@@ -6,13 +6,13 @@
 // size; an agent's command line keeps its own (it is read at that size) and scrolls sideways.
 // Under a finger (kumo, 2026-12-05): a drag scrolls it, no scrollbar is drawn, and a row of the
 // keys a phone's keyboard has not (Esc, Tab, Ctrl, the arrows) stands under it.
-// Escape is the program's key here, not the window's: the window shuts by its key or a press
-// outside, and the terminal runs on. Loaded as it is first wanted (tty/open.ts): xterm.js is in
+// Escape is the program's key here, not the window's: the window shuts by a press
+// outside (no close key: kumo, 2026-12-06), and the terminal runs on. Loaded as it is first wanted (tty/open.ts): xterm.js is in
 // this part alone.
 import { Dialog } from "@base-ui/react/dialog";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Square, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { Term } from "../api/types.gen";
@@ -20,7 +20,7 @@ import { useMachines } from "../data";
 import { FileWindow } from "../file-window";
 import { t, useLang } from "../i18n";
 import { errText, toast } from "../toast";
-import { cn, fine, IconKey, PHONE, SureKey, useMedia } from "../ui";
+import { cn, fine, PHONE, SureKey, useMedia } from "../ui";
 import { hideTerm, termName, termState, useShownTerm, useTerms } from "./open";
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
@@ -78,9 +78,6 @@ function TermPage({ x }: { x: Term }) {
             <Square size={13} fill="currentColor" />
           </SureKey>
         )}
-        <Dialog.Close render={<IconKey label={t("nav.close")} className="-mr-1" />}>
-          <X size={17} />
-        </Dialog.Close>
       </header>
       <TermView x={x} onDown={setDown} />
     </div>
