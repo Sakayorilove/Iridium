@@ -71,7 +71,7 @@ func (d *Driver) Balance(ctx context.Context) ([]api.Balance, error) {
 	return out, nil
 }
 
-var _ agent.Balancer = (*Driver)(nil)
+var _ agent.Driver = (*Driver)(nil)
 
 // APIKey is DEEPSEEK_API_KEY where dsh-credentials-local finds it, the first that has it: the
 // stored file ($DSH_HOME/.credentials.yaml, its refs), the environment, $DSH_HOME/.env. Never

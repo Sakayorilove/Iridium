@@ -68,12 +68,12 @@ func (m *Manager) SetMode(ctx context.Context, id, mode string) error {
 		return err
 	}
 	info, _ := agents.Get(h.meta.Agent)
-	if mode != "" && !slices.Contains(info.Modes, mode) {
-		return fmt.Errorf("%w: no mode %q (%s)", ErrBadRequest, mode, strings.Join(info.Modes, ", "))
+	if mode != "" && !slices.Contains(info.Caps.Modes, mode) {
+		return fmt.Errorf("%w: no mode %q (%s)", ErrBadRequest, mode, strings.Join(info.Caps.Modes, ", "))
 	}
 	restart := false
 	if h.isLive() {
-		if info.ModeSwitch == "restart" {
+		if info.Caps.ModeSwitch == "restart" {
 			h.mu.Lock()
 			restart = mode != h.mode
 			h.mu.Unlock()
@@ -192,8 +192,7 @@ func (m *Manager) SetEffort(ctx context.Context, id, effort string) error {
 	if err != nil {
 		return err
 	}
-	e, ok := h.drv.(agent.Efforter)
-	if !ok {
+	if !h.caps().Effort {
 		return fmt.Errorf("%w: %s has no thinking effort", ErrBadRequest, h.meta.Agent)
 	}
 	if levels := h.efforts(); effort != "" && levels != nil && !slices.Contains(levels, effort) {
@@ -203,7 +202,7 @@ func (m *Manager) SetEffort(ctx context.Context, id, effort string) error {
 	defer h.setMu.Unlock()
 	live, restart := h.isLive(), false
 	if live && effort != "" {
-		if err := e.SetEffort(ctx, effort); errors.Is(err, agent.ErrRestart) {
+		if err := h.drv.SetEffort(ctx, effort); errors.Is(err, agent.ErrRestart) {
 			restart = true // as for SetModel
 		} else if err != nil {
 			return err
@@ -241,15 +240,14 @@ func (m *Manager) SetUltracode(ctx context.Context, id string, on bool) error {
 	if err != nil {
 		return err
 	}
-	u, ok := h.drv.(agent.Ultracoder)
-	if !ok {
+	if !h.caps().Ultracode {
 		return fmt.Errorf("%w: %s has no ultracode", ErrBadRequest, h.meta.Agent)
 	}
 	h.setMu.Lock()
 	defer h.setMu.Unlock()
 	live := h.isLive()
 	if live {
-		if err := u.SetUltracode(ctx, on); errors.Is(err, agent.ErrNoUltracode) {
+		if err := h.drv.SetUltracode(ctx, on); errors.Is(err, agent.ErrNoUltracode) {
 			return fmt.Errorf("%w: %v", ErrBadRequest, err)
 		} else if err != nil {
 			return err
@@ -683,8 +681,8 @@ func glob(p, s string) bool {
 // model's, those of the model in use as the agent offered it. nil: not known (the agent checks).
 func (h *Hosted) efforts() []string {
 	info, _ := agents.Get(h.meta.Agent)
-	if !info.ModelEfforts {
-		return info.Efforts
+	if !info.Caps.ModelEfforts {
+		return info.Caps.Efforts
 	}
 	h.mu.Lock()
 	models, now := h.models, cmp.Or(h.model, h.meta.Model)

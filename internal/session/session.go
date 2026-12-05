@@ -369,8 +369,8 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 		// Not installed: say so at once, not after the wait for an agent updating itself (start).
 		return "", fmt.Errorf("%w: %s (%s is not on PATH)", ErrNotInstalled, info.Name, m.program(req.Agent))
 	}
-	if req.Mode != "" && !slices.Contains(info.Modes, req.Mode) {
-		return "", fmt.Errorf("%s has no approval mode %q (%s)", info.Name, req.Mode, strings.Join(info.Modes, ", "))
+	if req.Mode != "" && !slices.Contains(info.Caps.Modes, req.Mode) {
+		return "", fmt.Errorf("%s has no approval mode %q (%s)", info.Name, req.Mode, strings.Join(info.Caps.Modes, ", "))
 	}
 	if st, err := os.Stat(req.Cwd); err != nil || !st.IsDir() || !filepath.IsAbs(req.Cwd) {
 		return "", fmt.Errorf("not a directory: %q", req.Cwd)
@@ -384,8 +384,8 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 		mt.Launcher = h.id // a hosted Codex session calls itself by its thread
 	}
 	if req.Effort != "" {
-		if len(info.Efforts) > 0 && !slices.Contains(info.Efforts, req.Effort) {
-			return "", fmt.Errorf("%s has no effort %q (%s)", info.Name, req.Effort, strings.Join(info.Efforts, ", "))
+		if len(info.Caps.Efforts) > 0 && !slices.Contains(info.Caps.Efforts, req.Effort) {
+			return "", fmt.Errorf("%s has no effort %q (%s)", info.Name, req.Effort, strings.Join(info.Caps.Efforts, ", "))
 		}
 		if err := m.o.Store.UpdateSettings(mt.ID, func(s *store.Settings) { s.Effort = req.Effort }); err != nil {
 			return "", err
@@ -524,11 +524,10 @@ func (m *Manager) StopTask(ctx context.Context, id, task string) error {
 	if !live {
 		return ErrNotLive
 	}
-	st, ok := h.drv.(agent.TaskStopper)
-	if !ok {
+	if !h.caps().StopTask {
 		return fmt.Errorf("%w: its agent stops no task alone", ErrBadRequest)
 	}
-	return st.StopTask(ctx, task)
+	return h.drv.StopTask(ctx, task)
 }
 
 // Interrupt stops the running turn; the agent stays.
@@ -940,6 +939,9 @@ func (m *Manager) githubEnv(env []string) []string {
 	})
 	return ghenv.Env(env, m.ghExe, m.ghShim)
 }
+
+// caps is what the session's driver can do (agents.CapsOf).
+func (h *Hosted) caps() agent.Caps { return agents.CapsOf(h.meta.Agent) }
 
 func (m *Manager) newDriver(a api.Agent, emit func(agent.Event)) agent.Driver {
 	return agents.NewDriver(a, emit, m.o.Logf)

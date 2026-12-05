@@ -123,6 +123,8 @@ type pendingAsk struct {
 
 // Driver is one session's agy driver. See agent.Driver.
 type Driver struct {
+	agent.Base
+
 	emitFn func(agent.Event)
 	prefix string
 	logf   func(string, ...any)
@@ -1568,6 +1570,3 @@ func (d *Driver) flush(evs []agent.Event) {
 		d.emitFn(e)
 	}
 }
-
-// RunsItself: agy's commands (/compact, /goal...) go to it as a message; none is Iridium's to do.
-func (d *Driver) RunsItself(string) bool { return false }

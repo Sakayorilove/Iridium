@@ -156,6 +156,8 @@ func (m modelInfo) takes(effort string) bool {
 
 // Driver is one session's Codex driver. See agent.Driver.
 type Driver struct {
+	agent.Base
+
 	emitFn func(agent.Event)
 	prefix string
 	logf   func(string, ...any)

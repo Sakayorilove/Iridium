@@ -214,14 +214,13 @@ func (h *Hosted) asksNow() []api.Ask {
 }
 
 // RunsItself says whether text sent to session id is one its driver runs rather than writes as
-// words (agent.Commander): nothing of it shows in the transcript.
+// words (agent.Driver.RunsItself): nothing of it shows in the transcript.
 func (m *Manager) RunsItself(id, text string) bool {
 	h, err := m.get(id)
 	if err != nil {
 		return false
 	}
-	c, ok := h.drv.(agent.Commander)
-	return ok && c.RunsItself(text)
+	return h.drv.RunsItself(text)
 }
 
 // commandName is how a slash command begins: "/" and its name, with no other slash in it (a

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/harness"
@@ -218,11 +217,10 @@ func (h *Hosted) refreshQuota() {
 // refreshBalance reads the account's money, for a driver that has it (dsh); true if it did. Not
 // for a session that ran at another computer.
 func (h *Hosted) refreshBalance(ctx context.Context) bool {
-	b, ok := h.drv.(agent.Balancer)
-	if !ok || h.meta.Machine != "" {
+	if !h.caps().Balance || h.meta.Machine != "" {
 		return false
 	}
-	got, err := b.Balance(ctx)
+	got, err := h.drv.Balance(ctx)
 	if err != nil || len(got) == 0 {
 		return false
 	}

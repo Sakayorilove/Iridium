@@ -2,7 +2,7 @@
 // code that is one agent's alone (dsh's, internal/harness/dsh) instead of naming that agent. The
 // core never knows which agent it asks; a channel is registered for its agent at wiring
 // (cmd/iridium) and has only the capabilities it implements (Stater, Sender, Setter…), as a
-// driver its optional interfaces (agent.Efforter…). A capability is added here only where the
+// driver its declared caps (agent.Caps). A capability is added here only where the
 // core has a decision to make (a state shown, a message sent, a setting set, a launch, a picture
 // shown), shaped by that decision, not by one harness's protocol (docs/exec.md "通道").
 package harness

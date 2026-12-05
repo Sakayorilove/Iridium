@@ -407,7 +407,7 @@ func (s *Server) unattended(chs []string) []api.GuestWarn {
 			mode := st.Mode
 			if mode == "" {
 				if info, ok := agents.Get(st.Agent); ok {
-					mode = info.DefaultMode
+					mode = info.Caps.DefaultMode
 				}
 			}
 			if slices.Contains(unattendedModes, mode) {

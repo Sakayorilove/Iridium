@@ -148,8 +148,8 @@ func (m *Manager) probeModels(ctx context.Context, a api.Agent) ([]api.Model, []
 		return nil, nil, fmt.Errorf("no agent %q", a)
 	}
 	efforts := []string{}
-	if !info.ModelEfforts {
-		efforts = slices.Clone(info.Efforts)
+	if !info.Caps.ModelEfforts {
+		efforts = slices.Clone(info.Caps.Efforts)
 	}
 	if mo, ok := channelOf[harness.Models](m, a); ok {
 		cat, err := mo.Catalog(ctx)
@@ -202,7 +202,7 @@ func (m *Manager) probeAsk(ctx context.Context, a api.Agent, info agents.Info, t
 	}()
 	// A probe (SpawnOptions.Probe): no system prompt, nothing written where it runs, its own
 	// approval mode (pi's auto: no extension file), no TOKEN for an ir there.
-	o := agent.SpawnOptions{Probe: true, Session: newUUID(), Env: agent.UnsetEnv(m.agentEnv(), "IRIDIUM_TOKEN"), Program: m.o.Config.Programs[string(a)], Mode: info.DefaultMode}
+	o := agent.SpawnOptions{Probe: true, Session: newUUID(), Env: agent.UnsetEnv(m.agentEnv(), "IRIDIUM_TOKEN"), Program: m.o.Config.Programs[string(a)], Mode: info.Caps.DefaultMode}
 	launcher := m.o.Launcher
 	o.Cwd, _ = os.UserHomeDir()
 	said := make(chan agent.Hello, 1)
@@ -410,7 +410,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 			return nil
 		}
 	}
-	if !info.Quota || (a != api.AgentClaude && a != api.AgentCodex) {
+	if !info.Caps.Quota || (a != api.AgentClaude && a != api.AgentCodex) {
 		return nil
 	}
 	key := string(a)

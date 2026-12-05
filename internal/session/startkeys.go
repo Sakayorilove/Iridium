@@ -26,7 +26,7 @@ func pickKey(id string) string { return "attach:" + id }
 
 // StartKeys are the keys a new session of agent a may start with, all off.
 func (m *Manager) StartKeys(a api.Agent) []api.Attached {
-	if info, _ := agents.Get(a); info.Ultracode {
+	if info, _ := agents.Get(a); info.Caps.Ultracode {
 		return []api.Attached{ultracodeAttached(&api.Ultracode{Available: true})}
 	}
 	if sk, ok := channelOf[harness.StartKeyer](m, a); ok {
@@ -40,7 +40,7 @@ func (m *Manager) startPick(id string, a api.Agent, pick string) error {
 	if pick == "" {
 		return nil
 	}
-	if info, _ := agents.Get(a); info.Ultracode {
+	if info, _ := agents.Get(a); info.Caps.Ultracode {
 		if pick != ultracodeButton {
 			return fmt.Errorf("%w: no key %q for %s", ErrBadRequest, pick, info.Name)
 		}

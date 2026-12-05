@@ -61,8 +61,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "modes: no agent "+a)
 			return
 		}
-		if mode != "" && !slices.Contains(info.Modes, mode) {
-			fail(w, http.StatusBadRequest, fmt.Sprintf("modes: %s has no approval mode %q (%s)", info.Name, mode, strings.Join(info.Modes, ", ")))
+		if mode != "" && !slices.Contains(info.Caps.Modes, mode) {
+			fail(w, http.StatusBadRequest, fmt.Sprintf("modes: %s has no approval mode %q (%s)", info.Name, mode, strings.Join(info.Caps.Modes, ", ")))
 			return
 		}
 	}

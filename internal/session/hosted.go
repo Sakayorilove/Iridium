@@ -1312,7 +1312,7 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 	}
 	h.m.channelState(h.refLocked(), &s)
 	api.NameModel(&s)
-	if _, ok := h.drv.(agent.Ultracoder); ok {
+	if h.caps().Ultracode {
 		u := &api.Ultracode{Available: true}
 		if h.ultracode != nil {
 			u.On = *h.ultracode
@@ -1331,9 +1331,9 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 		s.Commands = append(s.Commands, api.Command{Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint})
 	}
 	if info, ok := agents.Get(h.meta.Agent); ok {
-		s.Modes = info.Modes
-		if _, ok := h.drv.(agent.Efforter); ok {
-			s.Efforts = info.Efforts
+		s.Modes = info.Caps.Modes
+		if info.Caps.Effort {
+			s.Efforts = info.Caps.Efforts
 		}
 	}
 	for i := range s.Asks {
@@ -1385,12 +1385,13 @@ func (m *Manager) Commands(id string) ([]agent.Command, error) {
 // commandsLocked is Commands; h.mu held.
 func (h *Hosted) commandsLocked() []agent.Command {
 	info, _ := agents.Get(h.meta.Agent)
+	caps := info.Caps
 	names := []string{"clear", "compact", "context"}
-	if info.Quota {
+	if caps.Quota {
 		names = append(names, "usage")
 	}
 	names = append(names, "model")
-	if _, ok := h.drv.(agent.Efforter); ok && (len(info.Efforts) > 0 || info.ModelEfforts) {
+	if caps.Effort {
 		names = append(names, "effort")
 	}
 	names = append(names, "mode")
@@ -1441,16 +1442,15 @@ func errTail(dir string) string {
 	return ": " + strings.Join(lines, " / ")
 }
 
-// readApplied asks process proc what it applies (agent.Applier: Claude's get_settings) and keeps
+// readApplied asks process proc what it applies (agent.Caps.Applied: Claude's get_settings) and keeps
 // it: the model in use, as a full id, the level, ultracode. Not on replay: it writes a request.
 func (h *Hosted) readApplied(proc int) {
-	r, ok := h.drv.(agent.Applier)
-	if !ok {
+	if !h.caps().Applied {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.m.ctx, 15*time.Second)
 	defer cancel()
-	a, err := r.Applied(ctx)
+	a, err := h.drv.Applied(ctx)
 	if err != nil {
 		h.logf("reading the settings applied: %v", err)
 		return

@@ -23,7 +23,7 @@ func (b *balancer) Balance(context.Context) ([]api.Balance, error) {
 func TestRemoteNoBalance(t *testing.T) {
 	t.Parallel()
 	b := &balancer{}
-	h := &Hosted{drv: b, meta: meta{Machine: "m1"}}
+	h := &Hosted{drv: b, meta: meta{Agent: api.AgentDsh, Machine: "m1"}}
 	if h.refreshBalance(context.Background()) || b.asked {
 		t.Fatal("asked the balance for a session at another machine")
 	}

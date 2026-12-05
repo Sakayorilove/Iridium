@@ -124,7 +124,8 @@ type Preset struct {
 type Writer func(line []byte) error
 
 // Driver is one session's connection to its agent processes, one at a time. Feed is called from
-// one goroutine; the rest may be called from any.
+// one goroutine; the rest may be called from any. What only some agents can do is declared in
+// their Caps (agents.Info.Caps); a driver embeds Base, which says ErrUnsupported for the rest.
 type Driver interface {
 	Spawn(o SpawnOptions) (hold.Spec, error)
 	// Attach connects the driver to agent process proc (up by one each start) and does the
@@ -144,16 +145,20 @@ type Driver interface {
 	Context(ctx context.Context) (*api.Context, error)
 	Quota(ctx context.Context) (*Usage, error)
 	State() State
-}
-
-// TaskStopper is a driver that stops one background task alone (api.Task.Stop).
-type TaskStopper interface {
+	// RunsItself says whether text is one the driver runs itself rather than writes as words
+	// (Codex's and pi's /compact): the agent's record keeps no line of it.
+	RunsItself(text string) bool
+	// SetEffort sets the thinking effort of the running process (Caps.Effort).
+	SetEffort(ctx context.Context, level string) error
+	// SetUltracode turns Claude's ultracode on or off on the running process, the effort level
+	// as it was (Caps.Ultracode).
+	SetUltracode(ctx context.Context, on bool) error
+	// Applied reads what the running process applies (Caps.Applied). It writes a request: never
+	// call it on replay.
+	Applied(ctx context.Context) (Applied, error)
+	// StopTask stops one background task alone (Caps.StopTask).
 	StopTask(ctx context.Context, id string) error
-}
-
-// Balancer is a driver whose account has money rather than quota windows (dsh: the DeepSeek
-// account's balance).
-type Balancer interface {
+	// Balance is the account's money (Caps.Balance).
 	Balance(ctx context.Context) ([]api.Balance, error)
 }
 
@@ -209,7 +214,7 @@ type (
 		Runs    bool
 	}
 	// Started: the agent named its session and model (Claude: system/init, each turn), and the
-	// effort level it runs at, if it says (Codex, pi; "" for Claude, read with Applier).
+	// effort level it runs at, if it says (Codex, pi; "" for Claude, read with Applied).
 	Started struct{ Session, Model, Effort string }
 	// Cleared: the agent went on in a conversation of a new id, Session, in the same process
 	// (Claude's own /clear, /reset, /new): what it says from then on is not the session's.

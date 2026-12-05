@@ -38,26 +38,8 @@ type Where struct {
 type Info struct {
 	Agent api.Agent
 	Name  string
-	// Modes are its approval modes, as SetMode and SpawnOptions.Mode take them; DefaultMode is
-	// the one an empty mode means: for every agent the one that approves by itself (Claude auto,
-	// Codex auto, pi auto without the approval extension).
-	Modes       []string
-	DefaultMode string
-	// ModeSwitch: when a mode set on a running agent takes effect: "now", "next turn", or
-	// "restart" (SetMode fails; the agent takes it at its next start).
-	ModeSwitch string
-	// Efforts are the thinking efforts SetEffort and SpawnOptions.Effort take (a model may take
-	// fewer; the driver says so).
-	Efforts []string
-	// ContextBreakdown: Context gives categories, not only a total. Quota: Quota gives quota
-	// windows (an account's limits).
-	ContextBreakdown bool
-	Quota            bool
-	// Ultracode: its sessions can turn ultracode on (Claude; the driver is an agent.Ultracoder).
-	Ultracode bool
-	// ModelEfforts: its efforts are each model's (dsh: as its catalog says; pi: as each model
-	// takes them); Efforts, if any, all it has.
-	ModelEfforts bool
+	// Caps: what its driver can do beyond what every driver does.
+	Caps agent.Caps
 	// Presets: it takes an agent preset (SpawnOptions.Preset), at launch only (dsh's tools and
 	// prompt); which, those it registers where it runs (session.Manager.Presets).
 	Presets bool
@@ -88,9 +70,12 @@ var all = []Info{
 		Agent: api.AgentClaude, Name: "Claude",
 		// claude --help (2.1.318); "default" is still taken as manual's old name. New sessions
 		// start in auto (the user's choice, 2026-11-05): Claude decides what to ask.
-		Modes:       []string{"manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"},
-		DefaultMode: "auto", ModeSwitch: "now", ContextBreakdown: true, Quota: true, Ultracode: true,
-		Efforts: []string{"low", "medium", "high", "xhigh", "max"},
+		Caps: agent.Caps{
+			Modes:       []string{"manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"},
+			DefaultMode: "auto", ModeSwitch: "now", ContextBreakdown: true, Quota: true,
+			Efforts: []string{"low", "medium", "high", "xhigh", "max"},
+			Effort:  true, Ultracode: true, Applied: true, StopTask: true,
+		},
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return claude.New(claude.Options{Emit: emit, Logf: logf})
 		},
@@ -100,8 +85,11 @@ var all = []Info{
 	},
 	{
 		Agent: api.AgentCodex, Name: "Codex",
-		Modes: codex.Modes, DefaultMode: codex.DefaultMode, ModeSwitch: "next turn", Quota: true, OwnID: true,
-		Efforts: []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+		Caps: agent.Caps{
+			Modes: codex.Modes, DefaultMode: codex.DefaultMode, ModeSwitch: "next turn", Quota: true,
+			Efforts: []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}, Effort: true,
+		},
+		OwnID: true,
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return codex.New(codex.Options{Emit: emit, Logf: logf})
 		},
@@ -116,7 +104,10 @@ var all = []Info{
 	},
 	{
 		Agent: api.AgentPi, Name: "pi",
-		Modes: pi.Modes, DefaultMode: pi.DefaultMode, ModeSwitch: "restart", Efforts: pi.Levels, ModelEfforts: true,
+		Caps: agent.Caps{
+			Modes: pi.Modes, DefaultMode: pi.DefaultMode, ModeSwitch: "restart", Efforts: pi.Levels, ModelEfforts: true,
+			Effort: true,
+		},
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return pi.New(pi.Options{Emit: emit, Logf: logf})
 		},
@@ -128,7 +119,10 @@ var all = []Info{
 		// dsh --profile sdk (0.2.2-rc.1): mode at once (/permission, /plan); model, effort and
 		// preset only at launch (the driver says agent.ErrRestart, the host restarts it).
 		Agent: api.AgentDsh, Name: "DeepSeek Harness",
-		Modes: dsh.Modes, DefaultMode: dsh.DefaultMode, ModeSwitch: "now", ModelEfforts: true,
+		Caps: agent.Caps{
+			Modes: dsh.Modes, DefaultMode: dsh.DefaultMode, ModeSwitch: "now", ModelEfforts: true,
+			Effort: true, Balance: true,
+		},
 		Presets: true,
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return dsh.New(dsh.Options{Emit: emit, Logf: logf})
@@ -141,8 +135,11 @@ var all = []Info{
 		// agy acp (1.5.9): the Agent Client Protocol; model, level and mode at once
 		// (session/set_config_option). Its store is SQLite of protobufs: Iridium keeps the record.
 		Agent: api.AgentAgy, Name: "Antigravity",
-		Modes: agy.Modes, DefaultMode: agy.DefaultMode, ModeSwitch: "now", Efforts: agy.Efforts, ModelEfforts: true,
-		Quota: true, OwnID: true, OwnRecord: true, ModelNamed: true,
+		Caps: agent.Caps{
+			Modes: agy.Modes, DefaultMode: agy.DefaultMode, ModeSwitch: "now", Efforts: agy.Efforts, ModelEfforts: true,
+			Quota: true, Effort: true,
+		},
+		OwnID: true, OwnRecord: true, ModelNamed: true,
 		New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 			return agy.New(agy.Options{Emit: emit, Logf: logf})
 		},
@@ -231,9 +228,18 @@ func All() []Info { return slices.Clone(all) }
 func Describe() []api.AgentInfo {
 	out := make([]api.AgentInfo, 0, len(all))
 	for _, i := range all {
-		out = append(out, api.AgentInfo{Agent: i.Agent, Name: i.Name, Modes: slices.Clone(i.Modes), DefaultMode: i.DefaultMode, ModeSwitch: i.ModeSwitch, ContextBreakdown: i.ContextBreakdown, Quota: i.Quota, Ultracode: i.Ultracode, Presets: i.Presets})
+		out = append(out, api.AgentInfo{Agent: i.Agent, Name: i.Name, Modes: slices.Clone(i.Caps.Modes), DefaultMode: i.Caps.DefaultMode, ModeSwitch: i.Caps.ModeSwitch, ContextBreakdown: i.Caps.ContextBreakdown, Quota: i.Caps.Quota, Ultracode: i.Caps.Ultracode, Presets: i.Presets})
 	}
 	return out
+}
+
+// CapsOf is agent a's caps: those of the driver NewDriver makes for it.
+func CapsOf(a api.Agent) agent.Caps {
+	i, ok := Get(a)
+	if !ok {
+		i, _ = Get(api.AgentClaude)
+	}
+	return i.Caps
 }
 
 // NewDriver is agent a's driver; Claude's for one not registered.

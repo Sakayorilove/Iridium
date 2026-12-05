@@ -55,7 +55,7 @@ func (m *Manager) defaultMode(a api.Agent) string {
 		return mode
 	}
 	if info, ok := agents.Get(a); ok {
-		return info.DefaultMode
+		return info.Caps.DefaultMode
 	}
 	return ""
 }

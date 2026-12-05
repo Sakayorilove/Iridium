@@ -150,6 +150,8 @@ type job struct {
 
 // Driver is one session's dsh driver. See agent.Driver.
 type Driver struct {
+	agent.Base
+
 	emitFn func(agent.Event)
 	prefix string
 	logf   func(string, ...any)
