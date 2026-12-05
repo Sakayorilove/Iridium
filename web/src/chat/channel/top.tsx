@@ -6,7 +6,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, AtSign, PencilLine, Plus, UserMinus, Users } from "lucide-react";
+import { Archive, PencilLine, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Script, Viewer } from "../../api/types.gen";
@@ -18,7 +18,7 @@ import { HERE } from "../choices";
 import { carries } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, AGENTS, Avatar, cn, Logo, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, Tip, MenuPortal } from "../../ui";
 import { openEdit } from "./editing";
 import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
@@ -29,7 +29,6 @@ import { Deeper, Paged, SUB, usePaged } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
 import { ahead as prefetchAhead, useAhead } from "../../prefetch";
-import { memberError } from "./key";
 import type { AgentRow } from "./lib";
 import { MemberAsks, MemberItems, type Ask } from "./members";
 import { ScriptFace, ScriptPop, scriptState, useScripts, type ScriptPage } from "./script";
@@ -37,7 +36,7 @@ import { onOf, ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { WorkKey } from "./workkey";
 import { actsOf } from "./menu";
-import { appAll, isSeat, loginOf, peopleOf } from "./setup";
+import { appAll, loginOf, peopleOf } from "./setup";
 import { PersonItems, usePersonActs } from "./person";
 import { userOf } from "./lib";
 
@@ -93,20 +92,18 @@ function useAppGroups(members?: ChannelMembers) {
   const d = useApps().data;
   const people = peopleOf(members);
   const out: { app: string; name: string; rows: { member: string; name: string; avatar?: string }[] }[] = [];
-  const seats: { member: string; app: string; login: string; name: string; avatar?: string; from: string }[] = [];
   for (const a of d?.apps ?? []) {
     if (a.web || a.host || isComputer(a)) continue;
     const whole = people.includes(appAll(a.id));
     const logins = (d?.logins ?? []).filter((l) => l.app === a.id && (l.approvedAt || 0) > 0);
     if (a.type === "iridium") {
-      for (const l of logins) if (isSeat(l.id) && people.includes(loginOf(a.id, l.id))) seats.push({ member: loginOf(a.id, l.id), app: a.id, login: l.id, name: l.name, avatar: l.avatar, from: a.name });
-      continue;
+      continue; // its agents here are members as any agent is
     }
     const rows = logins.filter((l) => whole || people.includes(loginOf(a.id, l.id))).map((l) => ({ member: loginOf(a.id, l.id), name: l.name, avatar: l.avatar }));
     if (whole && !rows.length) rows.push({ member: appAll(a.id), name: a.name, avatar: a.avatar });
     if (rows.length) out.push({ app: a.id, name: a.name, rows });
   }
-  return { groups: out, seats };
+  return { groups: out };
 }
 
 /** The bar's right (the user, 2026-11-13): who is looking now, their faces, pressed their names;
@@ -234,7 +231,7 @@ function MemberList({ id, intend, viewers, ask, script, add }: { id: string; int
   const speaks = mayAct(members);
   const may = speaks && full;
   const agents = (members?.members ?? []).filter((m) => m.session);
-  const { groups, seats } = useAppGroups(members);
+  const { groups } = useAppGroups(members);
   // What the channel's page lends: its composer's @, its way to a session's record.
   const lent = actsOf(id);
   const qc = useQueryClient();
@@ -249,7 +246,7 @@ function MemberList({ id, intend, viewers, ask, script, add }: { id: string; int
   // The phone's +: at the first row's end (kumo + Neon, 2026-11-26), opening the page.
   const plus = usePaged() && may;
   const invite = add;
-  const first = agents.length + seats.length > 0 ? t("channel.agents") : groups[0]?.name ?? (viewers.length > 0 ? t("channel.viewing") : "");
+  const first = agents.length > 0 ? t("channel.agents") : groups[0]?.name ?? (viewers.length > 0 ? t("channel.viewing") : "");
   const head = (label: string) =>
     plus && label === first ? (
       <div className="flex items-center">
@@ -265,7 +262,7 @@ function MemberList({ id, intend, viewers, ask, script, add }: { id: string; int
     <>
       {plus && !first && head("")}
       {/* No agents, no head for them (kumo, 2026-11-25). */}
-      {agents.length + seats.length > 0 && head(t("channel.agents"))}
+      {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m) => {
         const row = list?.find((x) => x.id === m.session);
         const agent = m.agent ?? row?.agent ?? "claude";
@@ -276,27 +273,6 @@ function MemberList({ id, intend, viewers, ask, script, add }: { id: string; int
           </Sub>
         );
       })}
-      {/* Another Iridium's agents seated here (docs/link.md "座位"): among the agents. */}
-      {seats.map((r) => (
-        <Sub key={r.member} icon={!r.avatar && AGENTS.includes(r.login.split("~")[0] as Agent) ? <Logo agent={r.login.split("~")[0] as Agent} size={16} /> : <Avatar src={r.avatar} name={r.name} size={16} />} label={r.name} now={r.from} i={0}>
-          {speaks && lent.call && (
-            <Menu.Item onClick={() => lent.call!(r.name)} className={ITEM}>
-              <span className="text-ink-2">
-                <AtSign size={15} />
-              </span>
-              {t("channel.call")}
-            </Menu.Item>
-          )}
-          {may && (
-            <Menu.Item onClick={() => void api.removeFar(id, r.app, r.login).then((ms) => qc.setQueryData<ChannelMembers>(["members", id], ms), (e) => toast(memberError(e), { error: true }))} className={ITEM}>
-              <span className="text-ink-2">
-                <UserMinus size={15} />
-              </span>
-              {t("channel.remove")}
-            </Menu.Item>
-          )}
-        </Sub>
-      ))}
       {/* Each app brought in, by its name, its logins under it (kumo, 2026-11-30): all of them
           where it came in whole, else those named. ir_web's and the host's are every new
           channel's: not listed. */}
