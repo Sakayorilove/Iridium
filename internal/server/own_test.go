@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -466,13 +467,18 @@ func TestSpokenToSession(t *testing.T) {
 	}
 	// Its own channel is its record: what it held before, nothing of what was said in the
 	// channel made for it.
-	ms, err := st.ShownChannelMessages(found, 0, 0, 1000)
-	if err != nil || len(ms) == 0 {
-		t.Errorf("its own channel, its record from before: %+v (%v)", ms, err)
-	}
-	for _, m := range ms {
-		if strings.Contains(m.Text, "hello again") {
-			t.Errorf("its own channel shows what was said in the channel made for it: %+v", m)
+	// What it wrote for the channel is marked as said there a moment after it is said: waited for.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+		ms, err := st.ShownChannelMessages(found, 0, 0, 1000)
+		if err != nil || len(ms) == 0 {
+			t.Fatalf("its own channel, its record from before: %+v (%v)", ms, err)
+		}
+		i := slices.IndexFunc(ms, func(m store.ChannelMessage) bool { return strings.Contains(m.Text, "hello again") })
+		if i < 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("its own channel shows what was said in the channel made for it: %+v", ms[i])
 		}
 	}
 	// Spoken to again: the same channel.
