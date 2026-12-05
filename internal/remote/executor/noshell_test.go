@@ -13,7 +13,7 @@ func TestNoShell(t *testing.T) {
 			t.Errorf("%q started: %v", argv, err)
 		}
 	}
-	if hi := e.hello(); hi.ShellOn() || !hi.NoShell || hi.AgentShell {
+	if hi := e.hello(); hi.ShellOn() || hi.Shell == nil {
 		t.Error("the hello does not say so")
 	}
 }

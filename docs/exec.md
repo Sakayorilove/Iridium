@@ -22,7 +22,7 @@
 ## 连接
 
 - 执行端主动连 `wss://<Iridium>/v1/internal/exec`（dsh 插件只接受 https，或到本机、内网地址的 http：公网的明文 http 拒绝），头 `Authorization: Bearer <TOKEN>`。执行端就是一个 Bot（提供机器的那种，见 `plan.md`“交互终端”）：用 Bot 的 TOKEN 接入，终端类型也显示“Bot”，名字就是机器名（≤12 字符）。Claude 和别的 agent 一样：用那台机器上的登录、原样跑（不加 `--bare`）。
-- 配对（用户，2026-11-08）：插件里只有服务器地址，没有 TOKEN，人人同一个包。第一次不带 TOKEN 连 `/v1/internal/pair`（门外不用登录的口，什么也不给），报机器名、系统、装了哪些 agent，两边显示同一个 4 位配对码；网页弹确认卡片“home-pc 请求接入（Windows · dsh 0.2.2）”，带 Passkey 的面板点允许后，TOKEN 经这条连接发给执行端，它存起来以后自己用。限速，同时最多几个待批，10 分钟没人管作废。插件和 `ir join` 用同一个口：`POST /v1/internal/pair` 带握手内容（同 `hello` 的 `name`、`os`、`arch`、`program`、`agents`、`noShell`、`agentShell`；卡片据此写“可执行命令”“可执行命令（含 agent）”或“仅 agent”），回 `{code, request}`；再轮询 `GET /v1/internal/pair/<request>`，等到允许（拿 TOKEN）或拒绝。不带 agent 的应用也用它（`ir pair`），见 `api.md`。配对一直开着，没有开关（kumo，2026-12-02）；待批的太多时对方收到 403 `too_many_pending`，过一会儿再申请。
+- 配对（用户，2026-11-08）：插件里只有服务器地址，没有 TOKEN，人人同一个包。第一次不带 TOKEN 连 `/v1/internal/pair`（门外不用登录的口，什么也不给），报机器名、系统、装了哪些 agent，两边显示同一个 4 位配对码；网页弹确认卡片“home-pc 请求接入（Windows · dsh 0.2.2）”，带 Passkey 的面板点允许后，TOKEN 经这条连接发给执行端，它存起来以后自己用。限速，同时最多几个待批，10 分钟没人管作废。插件和 `ir join` 用同一个口：`POST /v1/internal/pair` 带握手内容（同 `hello` 的 `name`、`os`、`arch`、`program`、`shell`；dsh 插件报旧的 `noShell`、`agentShell`，照 `agentShell && !noShell` 换成 `shell`；卡片据此写能否执行命令），回 `{code, request}`；再轮询 `GET /v1/internal/pair/<request>`，等到允许（拿 TOKEN）或拒绝。不带 agent 的应用也用它（`ir pair`），见 `api.md`。配对一直开着，没有开关（kumo，2026-12-02）；待批的太多时对方收到 403 `too_many_pending`，过一会儿再申请。
 - 接入是单向的（用户，2026-11-08）：批准的一方能用申请方的 agent 和文件；反过来要对方也申请一次。
 - 一个 TOKEN 同时只有一条连接，新连上的顶掉旧的。
 - 断了执行端自己重连，退避 1 秒起、最多 30 秒。断开期间它启动的进程照跑，输出照写盘。
@@ -56,7 +56,7 @@
 - `scratch`：执行端自己的一个目录，这边往里写启动用的文件（dsh 的 `--patch`）。
 - `agents`：装了哪些 agent、怎么启动（`argv` 是程序部分，驱动接着加参数）。dsh 直接给 `node` 和 `bin.js`，不经 `.cmd`；`scope` 是它的 `@deepseek-ai` 包目录（这边从里面读预设），`home` 是 `DSH_HOME`。dsh 低于 0.2.2 不给开。Codex 给 `codex` 本身（npm 装的给 `node` 和 `codex.js`），不给 `home`：这边看那边环境里的 `CODEX_HOME`。
 - `holds`：它手上全部进程（`{hold, outSize, inSeq, exit}`，`inSeq` 是写进去的最后一行的序号）。这边据此对账：哪些还在跑、输入从哪儿续；这边起过、它却没有的，算进程没了。
-- `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），接入后在那台电脑的详情里关（应用里是“授权操作”下的开关）。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。没有 `shell` 的旧执行端按旧的两个字段算：`shell = agentShell && !noShell`（旧的 `noShell` 只启动 agent，`agentShell` 让 agent 也能 `ir sh`）。新执行端两套都报，给旧 Iridium 看。dsh 插件仍报旧的两个。
+- `shell`（2026-11-10）：命令行开关，主人定，默认开（kumo，2026-11-18；此前默认关、`--shell` 才开，`--shell` 照收、不起作用），接入后在那台电脑的详情里关（应用里是“授权操作”下的开关）。开着：网页上的人（`$`）和这边 agent 的 `ir sh` 都能在那台机器上执行命令；关着：只启动自己的 agent，`hold.start` 的 `argv` 必须以某个 agent 的 `argv` 开头，否则报 `denied`，`run` 也报 `denied`。v0.2.0 起的执行端和 dsh 插件都报 `shell`；hello 里旧的 `noShell`、`agentShell` 不再看，也不再报（v0.2.109）。
 - `roots`（2026-11-17）：可访问的文件夹（那边的完整路径），有 `grant` 能力的执行端才报；不报为不知道。
 - `machineId`（2026-11-10）：这台电脑标识的哈希（Linux `/etc/machine-id`，Mac `IOPlatformUUID`，Windows `MachineGuid`；`sha256("iridium machine " + 标识)` 的前 16 字节，hex）。和这边自己的一样，就是主机上的应用：去掉它报的 agent（主机的 agent 只归主机），连接照收。环境变量 `IRIDIUM_MACHINE_ID` 换掉标识（测试、和主实例在同一台电脑的 ir-test 用；`none` 表示没有）。只防误操作，不防伪造。
 - `caps`（2026-11-09）：会讲的可选部分。`held`：`held.list`、`held.send`、`held.get`、`held.set` 和事件 `held.changed`（见“可选”）；`agent.prepare`：`agent.presets`、`agent.prepare`（2026-11-11，见“dsh 插件”）；`session.attach`：发事件 `session.attach`、收事件 `session.button`（见“挂元素”）。dsh 插件报这三项（`held` 在 dsh 有 `agents` 服务时）；没有的就没有这些功能，旧名（`dsh.*`、`held.features`）不再认。`run`（2026-11-10）：见“命令”；`ir join`、exec-mini 报，dsh 插件不报。`term`（2026-12-04）：见“终端”；Linux、macOS 的执行端报，Windows 不报。
@@ -223,7 +223,7 @@ agent 的 `ir sh`：每条命令一个新进程，不经托管进程，不写文
 
 - 人在网页上（管理 › 自己的详情 › 添加电脑）拿到一行命令，里面带一次性的接入码：`POST /v1/internal/computers/code` → `{code, expiresAt}`，只有人本人能要（网页登录，访客也行；主机上要到的码不归谁），agent 和应用不行。一次有效，10 分钟，只在内存里。
 - 那台电脑上粘贴这一行：安装脚本装好后跑 `ir computer <地址> <接入码> [--proxy]`（已装 ir 的只跑这一句；这个入口不在帮助里，agent 不能跑）。它把接入写进设置（`app.json` 的 `code`），运行时配对时带上 `PairRequest.joinCode`：不出配对卡、不用谁批，电脑直接归要码的人。同一台机器（`machineId` 相同、主人相同）再接是同一台电脑换新 TOKEN；名字被占用的加 `-2`。码用过、过期或不对：403 `bad_code`，那边写“接入码已失效”。
-- 桌面应用：应用登录了哪台服务器、那台的“授权操作”开着，就以那个登录的身份接入，不显示码、不出卡。应用窗口里那台服务器的网页（已登录）发现本机的接入在等（`AppServer.wants`），自己要一个接入码经桥交给应用（`ir:joincode`，只收这个窗口自己那台服务器的、只在接入开着又没有 TOKEN 时）；那台的网页没开着时应用在后台开一个。旧版服务器的网页不会给码（`ir:hello` 不带 `joincode`），照旧走配对卡。
+- 桌面应用：应用登录了哪台服务器、那台的“授权操作”开着，就以那个登录的身份接入，不显示码、不出卡。应用窗口里那台服务器的网页（已登录）发现本机的接入在等（`AppServer.wants`），自己要一个接入码经桥交给应用（`ir:joincode`，只收这个窗口自己那台服务器的、只在接入开着又没有 TOKEN 时）；那台的网页没开着时应用在后台开一个。
 - 在服务器上移除这台电脑：电脑这边 TOKEN 被拒，写“已移除”，设置里那台的接入关掉，不再重新申请。
 - 一台无头的 Iridium（X）接到另一台（Y）当电脑：人在 Y 的网页拿那一行，在 X 上跑。X 的 管理 › Iridium 列出“已接入”（`GET /v1/internal/joined`，随 `apps` 一起给），每行有移除（`DELETE /v1/internal/joined/{host}`），页面上不能添加。
 - agent 来办：X 上的 agent `POST /v1/internal/joined {address}` 得到 202 和一条请求（`computer_join`），X 上非访客的人允许后，X 向 Y 发配对请求，Y 上出带配对码的卡，Y 的人核对后允许，电脑归允许的人；状态和配对码在 `GET /v1/internal/joined`。移除同理（`computer_leave`）。agent 拿不到接入码，也跑不了那一行。

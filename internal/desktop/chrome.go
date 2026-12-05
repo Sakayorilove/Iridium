@@ -84,7 +84,8 @@ func (u *ui) reload(p *mygo.Page) {
 
 // closePage is ⌘W, Ctrl+W (kumo, 2026-11-22): the page in front shut, not the window; only from
 // the page's first one (nothing open) the window. The page says which (appkey.tsx closePage); one
-// that cannot, an Iridium from before, is taken back to its first page by its address.
+// that cannot (not loaded yet, a login page) closes the window. Pages from before v0.2.53 had no
+// __irClosePage and were taken back to their first page by the address; none is left.
 func (u *ui) closePage(p *mygo.Page) {
 	if p == nil {
 		return
@@ -110,10 +111,7 @@ func (u *ui) closePage(p *mygo.Page) {
 		return
 	}
 	go func() {
-		// A page from before (no __irClosePage): an open chat or settings page goes back to the
-		// first page, as the new pages do; from the first page the window closes.
 		v, err := p.Eval(`if(window.__irClosePage){window.__irClosePage();return "page"}
-var h=location.hash.replace(/^#/,"");if(h&&h!=="/"){location.hash="#/";return "home"}
 window._wails.invoke("ir:win:close");return "window"`)
 		appLog()("close page in %q: %v %v", u.nameOf(p), v, err)
 	}()

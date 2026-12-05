@@ -493,15 +493,8 @@ func (u *ui) message(p *mygo.Page, msg, origin string, logf func(string, ...any)
 			}()
 		}
 	case "hello":
-		// arg: what the page can do. One from before cannot get the app a join code: this computer
-		// pairs with that Iridium by a card there, as it did.
-		if s := c.server(server); s != nil && wantsCode(*s) && !strings.Contains(arg, canJoinCode) {
-			c, _ = updateConfig(func(c *Config) {
-				if e := c.server(server); e != nil {
-					e.Card = true
-				}
-			})
-		}
+		// arg: what the page can do ("joincode" from every Iridium since v0.2.96; one before it
+		// paired by a card there, set here, none is left).
 		reply(p, u.hello(c, server))
 		reply(p, u.favsPayload(c, server))
 		if a := u.partOf(server, p); a["assemble"].(map[string]any)["part"] != "" {

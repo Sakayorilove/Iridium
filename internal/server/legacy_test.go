@@ -4,29 +4,17 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/kumoSleeping/iridium/internal/api"
 )
 
-// The three 0.1 paths programs installed elsewhere still call are their /v1/internal routes; any
-// other /api path is no route, over TCP and the socket alike.
+// Every 0.1 path is no route, the three kept till v0.2.108 (pair, exec, cli) too, over TCP and the
+// socket alike.
 func TestLegacyPaths(t *testing.T) {
 	t.Parallel()
 	l := start(t)
-	// Pairing: taken (always open, kumo 2026-12-02), as at /v1/internal/pair.
-	for i, path := range []string{"/api/pair", "/v1/internal/pair"} {
-		var p api.Pairing
-		if code := l.do("web", "POST", path, api.PairRequest{Name: "old" + string(rune('a'+i))}, &p); code != 200 || len(p.Code) != 4 {
-			t.Errorf("POST %s: %d %+v, want 200", path, code, p)
-		}
-	}
-	if code := l.do("web", "GET", "/api/pair/nope", nil, nil); code != 422 {
-		t.Errorf("GET /api/pair/nope: %d, want 422", code)
-	}
-	// The executor's link and a remote ir: there, refused without a session's TOKEN, not missing.
-	for _, p := range [][2]string{{"GET", "/api/exec"}, {"POST", "/api/cli"}} {
-		if code := l.do("web", p[0], p[1], nil, nil); code == 404 {
-			t.Errorf("%s %s: 404", p[0], p[1])
+	for _, p := range [][2]string{{"POST", "/api/pair"}, {"GET", "/api/pair/nope"}, {"GET", "/api/exec"}, {"POST", "/api/cli"}} {
+		var raw string
+		if code := l.do("web", p[0], p[1], nil, &raw); code != http.StatusNotFound || strings.Contains(raw, "<html") {
+			t.Errorf("%s %s: %d, want 404", p[0], p[1], code)
 		}
 	}
 	// The catalogue went with 新建应用, and extensions was never a name here: no route.

@@ -498,13 +498,12 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 		}
 		m.change(l.ID, true, func(l *Link) {
 			l.Token, l.Pair, l.Back = st.Token, nil, st.Back
-			// B's own name (who allowed it there), not its address's host; one before v0.2.98
-			// says none. B an app here already keeps the name it has.
+			// B's own name (who allowed it there), not its address's host. B an app here already
+			// keeps the name it has.
 			if n := strings.TrimSpace(st.Name); n != "" && l.App == "" {
 				l.Name = n
 			}
-			// One of v0.2.97 said only the logins.
-			l.BackOwed = st.LinkBack || len(st.Back) > 0
+			l.BackOwed = st.LinkBack
 		})
 		m.changed()
 		if m.OnTokens != nil {

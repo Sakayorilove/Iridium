@@ -734,7 +734,7 @@ func (m *Machine) Grant(ctx context.Context, p wire.GrantParams) (wire.Grant, er
 	m.mu.Lock()
 	if m.conn == c && m.hello != nil {
 		hi := *m.hello
-		hi.Shell, hi.NoShell, hi.AgentShell, hi.Roots = &g.Shell, !g.Shell, g.Shell, g.Roots
+		hi.Shell, hi.Roots = &g.Shell, g.Roots
 		m.hello = &hi
 	}
 	m.mu.Unlock()

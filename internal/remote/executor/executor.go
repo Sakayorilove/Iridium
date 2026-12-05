@@ -337,8 +337,7 @@ func (e *Executor) hello() wire.Hello {
 		Protocol: wire.Protocol, Program: e.o.Program, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		Home: home, Sep: string(filepath.Separator), Scratch: filepath.Join(e.o.State, "scratch"),
 		Env: helloEnv(e.o.Env), Holds: holds, IRClient: e.o.IR != "",
-		// The older two said too, for an older Iridium.
-		Shell: &shell, NoShell: !shell, AgentShell: shell, Roots: roots,
+		Shell: &shell, Roots: roots,
 		MachineID: e.o.MachineID, Caps: caps,
 	}
 }

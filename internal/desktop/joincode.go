@@ -12,9 +12,6 @@ import (
 // (ir:joincode); the runtime pairs with it (Server.Code). Whether this computer joins that
 // Iridium at all is the switch here (授权操作), never the page's.
 
-// canJoinCode is what a page that hands join codes says in its hello.
-const canJoinCode = "joincode"
-
 // wantsCode: the join to s is on with nothing to come in by: no TOKEN kept here, no join code,
 // no card asked for.
 func wantsCode(s Server) bool {

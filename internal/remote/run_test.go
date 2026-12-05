@@ -88,7 +88,7 @@ func TestRun(t *testing.T) {
 		t.Fatal("no run in the caps")
 	}
 	hi, _ := m.Hello()
-	if !hi.ShellOn() || hi.Shell == nil || hi.NoShell || !hi.AgentShell {
+	if !hi.ShellOn() || hi.Shell == nil {
 		t.Errorf("the hello's shell: %+v", hi)
 	}
 
@@ -156,7 +156,7 @@ func TestRunShellOff(t *testing.T) {
 	})
 	m := r.machine()
 	hi, ok := m.Hello()
-	if !ok || hi.ShellOn() || !hi.NoShell || hi.AgentShell || hi.MachineID != self {
+	if !ok || hi.ShellOn() || hi.Shell == nil || hi.MachineID != self {
 		t.Fatalf("the hello: %+v", hi)
 	}
 	if _, err := m.Run(context.Background(), "id", "", nil); !wire.IsCode(err, wire.CodeDenied) {

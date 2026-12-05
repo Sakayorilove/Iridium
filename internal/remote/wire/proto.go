@@ -67,13 +67,9 @@ type Hello struct {
 	Holds   []HoldState `json:"holds"`
 	// Shell: command lines run there, a person's on the page ($) and agents' (ir sh); else it
 	// starts nothing but its agents (each hold.start's argv begins with one of theirs). Its
-	// owner's choice, off unless said (ir join --shell). nil from an older executor: NoShell and
-	// AgentShell say it (ShellOn).
+	// owner's choice, off unless said (ir join --shell). Every executor since v0.2.0 says it, the
+	// dsh plugin too; the older two switches (noShell, agentShell) are not read (v0.2.109).
 	Shell *bool `json:"shell,omitempty"`
-	// NoShell and AgentShell are the older two switches, still said for an older Iridium:
-	// NoShell, only its agents start there; AgentShell, agents may run command lines there too.
-	NoShell    bool `json:"noShell,omitempty"`
-	AgentShell bool `json:"agentShell,omitempty"`
 	// Roots: the folders it reads and writes files under (as given, its own paths); none: all but
 	// those it never serves. Said by one that has CapGrant; nil from an older one: not known.
 	Roots []string `json:"roots,omitempty"`
@@ -94,13 +90,8 @@ type Hello struct {
 	PID int `json:"pid,omitempty"`
 }
 
-// ShellOn: command lines run there (Shell; from an older executor, AgentShell without NoShell).
-func (h *Hello) ShellOn() bool {
-	if h.Shell != nil {
-		return *h.Shell
-	}
-	return h.AgentShell && !h.NoShell
-}
+// ShellOn: command lines run there (Shell; none said: off).
+func (h *Hello) ShellOn() bool { return h.Shell != nil && *h.Shell }
 
 // Caps an executor may say in Hello. CapRun: run, run.stop and the events run.out, run.exit (else
 // ir sh runs as a holder). CapAttach: it sends session.attach and takes the event session.button.

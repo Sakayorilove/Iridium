@@ -109,9 +109,9 @@ func TestCLIAtMachine(t *testing.T) {
 	if code, out, errs, exit := run(tok, "api", "channel.list"); code != 200 || exit != 0 || !strings.Contains(out, own[:8]) {
 		t.Fatalf("an agent's ir at the computer: %d %d %q %q", code, exit, out, errs)
 	}
-	for _, path := range []string{"/v1/internal/exec", "/api/exec"} {
+	for _, path := range []string{"/v1/internal/exec"} {
 		// The dsh plugin asks whether its TOKEN is refused (401 only) by a plain GET (422 here: not
-		// a WebSocket); an older one at /api/exec.
+		// a WebSocket).
 		if code := l.do(b.Token, "GET", path, nil, nil); code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusNotFound {
 			t.Errorf("GET %s with the computer's TOKEN: %d", path, code)
 

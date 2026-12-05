@@ -490,7 +490,7 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 	m.Arch, m.Program = truncRunes(m.Arch, 16), truncRunes(m.Program, 64)
 	m.Home, m.MachineID = truncRunes(strings.TrimSpace(m.Home), 1024), truncRunes(m.MachineID, 128)
 	if m.Shell == nil {
-		on := m.AgentShell && !m.NoShell // an older executor's two
+		on := m.AgentShell && !m.NoShell // the dsh plugin's two
 		m.Shell = &on
 	}
 	m.JoinCode = truncRunes(strings.TrimSpace(m.JoinCode), 64)

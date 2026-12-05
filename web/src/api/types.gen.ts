@@ -1410,7 +1410,7 @@ export interface NeedAnswer {
  * PairRequest is what an app says of itself asking to pair (POST /v1/internal/pair; no login): its name,
  * what it is shown as, and what it wants. An executor (ir join) says its machine too. Shell is
  * what it means to say in its hello (Computer's), so the card tells whether command lines would run
- * there; an older one says NoShell and AgentShell instead (shell: AgentShell without NoShell),
+ * there; the dsh plugin says NoShell and AgentShell instead (shell: AgentShell without NoShell),
  * which the Iridium turns into Shell. Home and MachineID, as its hello will say them: one on the
  * host (its MachineID the host's) carries no agents.
  */
