@@ -115,16 +115,24 @@ type Remember struct {
 	Text string `json:"text"`
 }
 
-// Recall asks what the records say of Q (POST internal/recall): the messages of the channels
-// the agent is in, its earlier contexts' channels, its memory. All: every channel it sees.
+// Recall asks what the records say of Q (POST internal/recall): an agent's memory, then the
+// messages of the channels it is in, every kind of them (a person's words, an agent's as it
+// went and its last, an ask, an error); All: every channel it sees. The page's search asks
+// the same (All: every channel its login sees). The latest first, Limit of them (at most
+// RecallMax); Before: the next page, those before the last hit's Key.
 type Recall struct {
-	Q     string `json:"q"`
-	All   bool   `json:"all,omitempty"`
-	Limit int    `json:"limit,omitempty"`
+	Q      string `json:"q"`
+	All    bool   `json:"all,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+	Before int64  `json:"before,omitempty"`
 }
 
+// RecallMax is the most hits a recall gives at a time.
+const RecallMax = 50
+
 // RecallHit is one thing found: Kind "message" (Channel, Seq: read it whole with Get) or
-// "memory" (ID). Head: its first words.
+// "memory" (ID). Head: its words around the first found, "…" where cut. Key: a message's place
+// among those found, newer higher (Recall.Before).
 type RecallHit struct {
 	Kind    string `json:"kind"`
 	Channel string `json:"channel,omitempty"`
@@ -135,6 +143,7 @@ type RecallHit struct {
 	At      int64  `json:"at"`
 	Head    string `json:"head"`
 	Get     string `json:"get,omitempty"`
+	Key     int64  `json:"key,omitempty"`
 }
 
 // MemberCard is a member looked up (GET internal/members/{who}): its card, the channels the

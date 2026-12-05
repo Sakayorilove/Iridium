@@ -130,6 +130,14 @@
 
 `message.list` 的 `_data.q`：有这些词的消息，最近的若干条。索引是 SQLite 的 FTS5；中文按单字和相邻两字切，不用词典。索引的是正文，加上 agent 改过的文件路径和跑过的程序名。
 
+跨频道（kumo，2026-12-06）：网页的搜索和 agent 的 `ir api internal/recall` 是同一个接口（`POST /v1/internal/recall`，网页带 `all`），结果一样。
+
+- 搜什么：调用方看得见的频道里每一种消息：人的话、agent 边做边说的和最后一句、提问、报错；不搜 Iridium 自己的行（加入、撤回这类）和撤回了的。最后一个词按前缀算，边打边搜。
+- 怎么搜：一条 SQL 走索引（`channel_fts`，按 rowid 从新到旧），频道表用 `json_each` 传进去，不按频道一个个查（`store.FindMessages`）。看得见的频道取推给网页的那份列表（hub 的 `list`），不每次重建。写入、改字、撤回、变成说话时索引随之更新，不扫全表。
+- 返回：从新到旧，`limit` 至多 50；每条带 `key`，下一页传 `before=<最后一条的 key>`。`head` 是找到的词前后的一段，被截处写“…”。
+- 实测（300 个频道、18000 条消息，`IR_SEARCH_SCALE=1 go test -run TestSearchScale ./internal/server`）：之前每个频道查一次、每个频道读一次状态，一次 0.6–5 秒；现在 2–13 毫秒。
+- 不搜 agent 的记录（思考、工具调用和输出）：说给频道的话都已在频道里；记录体量大、多是工具输出，又在各台电脑上，要增量建索引得跟着每份记录的写入，另做。
+
 ## 已读
 
 - 每个成员在每个频道有一个已读位置（读到第几条）。人：页面看到哪条就 `POST …/read {seq}`，按登录记（`channel_reads`），只进不退。agent：给过它的最后一条（`channel_members.seen`）。
@@ -193,7 +201,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `ir api GET internal/self` | 自己的卡、所在频道、之前的上下文、记忆 |
-| `ir api internal/recall q='词'` | 先搜记忆，再搜它所在的频道和清空前的上下文的消息；`all:=true` 搜它看得见的全部；每条带取全文的写法 |
+| `ir api internal/recall q='词'` | 先搜记忆，再搜它所在的频道的消息（每一种，见“搜索”）；`all:=true` 搜它看得见的全部，和网页的搜索一样；`before:=<key>` 下一页；每条带取全文的写法 |
 | `ir api GET internal/members/<称呼>` | 一个成员：卡、同在的频道、最近说的话 |
 
 
