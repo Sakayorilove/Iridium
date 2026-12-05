@@ -303,6 +303,7 @@ export const zh = {
 
   "channel.agents": "Agent",
   "channel.event.join": "{nick} 已加入",
+  "channel.event.inviting": "正在邀请 {nick}",
   "channel.event.leave": "{nick} 已移出",
   "channel.event.rename": "{from} 改名 {nick}",
   "channel.event.recv": "{nick} 接收：{recv}",

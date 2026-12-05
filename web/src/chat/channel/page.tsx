@@ -593,8 +593,8 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 <Compaction since={compactSince.current} />
               </div>
             )}
-            {/* One being added (joining.tsx): there at once, 连接中. */}
-            {!hold && <JoiningRows channel={id} />}
+            {/* One being added (joining.tsx): 正在邀请, till its 已加入 line is here. */}
+            {!hold && <JoiningRows channel={id} msgs={log.msgs} />}
           </div>
         </Stick>
         {bar(s)}

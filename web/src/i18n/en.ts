@@ -303,6 +303,7 @@ export const en: Dict = {
 
   "channel.agents": "Agents",
   "channel.event.join": "{nick} joined",
+  "channel.event.inviting": "Inviting {nick}",
   "channel.event.leave": "{nick} removed",
   "channel.event.rename": "{from} renamed {nick}",
   "channel.event.recv": "{nick} receives: {recv}",
