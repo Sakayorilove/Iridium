@@ -295,3 +295,54 @@ func TestFarAgentIr(t *testing.T) {
 		t.Fatal("A spoke as B's own agent")
 	}
 }
+
+// A turn of a session run here for another Iridium (B) is B's use: counted to B (the link, B
+// being no app here), whose call it was at B under it, both named; never "link", never this
+// one's own (docs/link.md "用量").
+func TestFarUsage(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	var srv *Server
+	s, cfg, work := setupWith(t, func(o *session.Options) {
+		o.Owner = func(id string) (string, string) { return srv.Owner(id) }
+	})
+	srv = s
+	a := serveLive(t, s, cfg, work, nil)
+	rm := pairLink(t, a, b)
+	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: b.work, Text: "first"})
+	b.waitReply("web", ch, "ok: first")
+	var ms api.ChannelMembers
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: "link", App: rm.App, Login: "helper"}, &ms)
+	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Iridium == rm.App })
+	if i < 0 {
+		t.Fatalf("members: %+v", ms.Members)
+	}
+	far, nick := ms.Members[i].Session, ms.Members[i].Nick
+	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
+	b.waitSaid("web", ch, "@"+nick, "ok:", "ping")
+	whose := a.s.drivenFor(far)
+	if ls := a.s.links.List(); len(ls) != 1 || whose != "link:"+ls[0].ID {
+		t.Fatalf("run for %q", whose)
+	}
+	var u api.Usage
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		a.want(200, "socket", "GET", "/v1/internal/usage", nil, &u)
+		if len(u.Rows) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no usage at A")
+		}
+	}
+	for _, r := range u.Rows {
+		if r.Via != whose || r.Terminal != whose+"/local" {
+			t.Fatalf("row: %+v", r)
+		}
+	}
+	if w := u.Terminals[whose]; w.Name != "Bee" || w.Type != linkAppType {
+		t.Fatalf("B: %+v", w)
+	}
+	if w := u.Terminals[whose+"/local"]; w.Name == "" || w.App != whose {
+		t.Fatalf("its caller: %+v", w)
+	}
+}

@@ -2525,7 +2525,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	if err != nil {
 		s.logf("server: channel %s: keeping the call of %s: %v", ch, to, err)
 	}
-	_, queued, err := s.ss.SendAs(ctx, to, id, in.String(), session.Call{Channel: ch, Seq: seq, From: from}, steer, images...)
+	_, queued, err := s.ss.SendAs(ctx, to, id, in.String(), s.callBy(session.Call{Channel: ch, Seq: seq, From: from}, origin), steer, images...)
 	if err != nil {
 		s.route.Drop(call)
 		s.unnoteInput(id)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/upgrade"
 )
 
@@ -26,6 +27,7 @@ var upgrades = []upgradeStep{
 	{"0.2.109-shares", (*Server).upgradeShares},
 	{"0.2.109-usage-machine", (*Server).upgradeUsageMachine},
 	{"0.2.109-models", (*Server).upgradeModels},
+	{"0.2.110-usage-link", (*Server).upgradeUsageLink},
 }
 
 // upgrade runs each step not yet done, in order.
@@ -140,6 +142,42 @@ func (s *Server) upgradeUsageMachine() error {
 	s.logf("server: upgrade: the usage of %d sessions placed", len(ids))
 	return nil
 }
+
+// upgradeUsageLink: the use of a session this Iridium ran for another (B) was counted to "link"
+// before 0.2.110, no app or login here (the usage page said 已删除). Each such row is B's: the one
+// its session is run for (drivenFor), or, that note gone (B done with it), the one Iridium
+// linked here if there is one alone. Who called it at B was not kept: B's own (Via none).
+func (s *Server) upgradeUsageLink() error {
+	ids, err := s.st.UsageSessionsBy(oldLinkUsage)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	only := ""
+	if s.links != nil {
+		if ls := s.links.List(); len(ls) == 1 {
+			only = linkPeer{s: s, l: serverlink.Link{ID: ls[0].ID, App: ls[0].App}}.whose()
+		}
+	}
+	var moved int64
+	lost := 0
+	for _, id := range ids {
+		whose := cmp.Or(s.drivenFor(id), only)
+		if whose == "" {
+			lost++
+			continue
+		}
+		n, err := s.st.RecountUsage(id, oldLinkUsage, whose)
+		if err != nil {
+			return err
+		}
+		moved += n
+	}
+	s.logf("server: upgrade: %d usage rows of %d sessions run for another Iridium counted to it; %d sessions not known whose", moved, len(ids)-lost, lost)
+	return nil
+}
+
+// oldLinkUsage is what the use of a session run for another Iridium was counted to before 0.2.110.
+const oldLinkUsage = "link"
 
 // upgradeModels: a model kept as an older Iridium named it, a session's or a role's, named as
 // now (harness.ModelNamer: dsh's of before 2026-11-08, of no provider).

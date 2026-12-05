@@ -6,12 +6,17 @@ import "encoding/json"
 // sessions.Sessions.SendAs): the Iridium the call came from (Ir: "" this one; on the Iridium that
 // runs the session for another, that link's ID), the channel there and its message's number, and
 // where the words come from (From, session.From's tag). The agent is told none of it but the
-// labels on its input; Iridium keeps it (docs/route.md).
+// labels on its input; Iridium keeps it (docs/route.md). Who, Name: whose the call is where it
+// was made (the ID its usage is counted to there, as Options.Owner has it) and that one's name,
+// so that another Iridium that runs the session counts its use to them, under this one
+// (docs/link.md "用量"); "" none known.
 type Call struct {
 	Ir      string `json:"ir,omitempty"`
 	Channel string `json:"channel,omitempty"`
 	Seq     int64  `json:"seq,omitempty"`
 	From    string `json:"from,omitempty"`
+	Who     string `json:"who,omitempty"`
+	Name    string `json:"name,omitempty"`
 }
 
 // FromTag is a Call of no channel: words from from alone.

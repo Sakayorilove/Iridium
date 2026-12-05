@@ -239,7 +239,7 @@ func (h *Hosted) writeLine(ctx context.Context, in store.Input, line assemble.In
 		return err
 	}
 	h.mu.Lock()
-	h.lastFrom, h.lastVia = in.Terminal, viaOf(in.Tag)
+	h.lastFrom, h.lastLogin, h.lastVia = in.Terminal, in.Login, viaOf(in.Tag)
 	// Given is activity to the idle reaper (not to the list's time): an agent idle nearly its
 	// idle reap that was given a message was stopped before it began the turn, the message lost
 	// with it (TestIdleReap under load: reaped 200 ms after it started, the first words given).

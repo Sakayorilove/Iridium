@@ -912,13 +912,13 @@ func (s *Store) SetInputState(id, state string) error {
 	return err
 }
 
-// Source is who sent input id, if Iridium wrote it: the terminal's ID and the tag the message was
-// prefixed with.
-func (s *Store) Source(id string) (terminal, tag string, ok bool) {
-	if s.db.QueryRow(`SELECT terminal, IIF(tag = '', terminal, tag) FROM inputs WHERE id = ?`, id).Scan(&terminal, &tag) != nil {
-		return "", "", false
+// Source is who sent input id, if Iridium wrote it: the terminal's ID, the login of it the input
+// came from (if one said), and the tag the message was prefixed with.
+func (s *Store) Source(id string) (terminal, login, tag string, ok bool) {
+	if s.db.QueryRow(`SELECT terminal, login, IIF(tag = '', terminal, tag) FROM inputs WHERE id = ?`, id).Scan(&terminal, &login, &tag) != nil {
+		return "", "", "", false
 	}
-	return terminal, tag, true
+	return terminal, login, tag, true
 }
 
 // Sender is Source for a transcript (transcript.Sources): the terminal with the login it came
@@ -1053,6 +1053,21 @@ func (s *Store) UsageSessionsUnplaced() ([]string, error) {
 func (s *Store) PlaceUsage(session, machine string) error {
 	_, err := s.db.Exec(`UPDATE usage SET machine = ? WHERE session = ? AND machine IS NULL`, machine, session)
 	return err
+}
+
+// UsageSessionsBy are the sessions of the usage rows counted to terminal.
+func (s *Store) UsageSessionsBy(terminal string) ([]string, error) {
+	return strs(s.db, `SELECT DISTINCT session FROM usage WHERE terminal = ?`, terminal)
+}
+
+// RecountUsage counts session's usage rows counted to from to terminal to, by no app (via ""):
+// how many.
+func (s *Store) RecountUsage(session, from, to string) (int64, error) {
+	r, err := s.db.Exec(`UPDATE usage SET terminal = ?, via = '' WHERE session = ? AND terminal = ?`, to, session, from)
+	if err != nil {
+		return 0, err
+	}
+	return r.RowsAffected()
 }
 
 // Price prices a row the agent gave no cost (or a cost of 0): false when it cannot.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -120,7 +121,49 @@ func (p linkPeer) Owns(id string) bool {
 	return strings.HasPrefix(p.s.st.Kept(session.DrivenKey+id), p.whose()+"/")
 }
 
-func (p linkPeer) From() string { return "link" }
+// From: B, as the app its words come by here (whose), with whose call c is at B (c.Who) the
+// login of it they came from: the turn's use is counted to that one, under B (session.payer),
+// its name kept for the usage page (keepUsageName). The agent sees the tag it always has:
+// "[link]".
+func (p linkPeer) From(c session.Call) string {
+	who := c.Who
+	if len(who) > 128 || strings.ContainsRune(who, '\x1f') {
+		who = ""
+	}
+	if who != "" {
+		name := []rune(c.Name)
+		p.s.keepUsageName(api.Sender(p.whose(), who), string(name[:min(len(name), 64)]))
+	}
+	return session.FromLogin(p.whose(), who, "link")
+}
+
+// callBy is call c for origin o (whose the turn it begins is here): its Who and Name, as another
+// Iridium that runs the session counts its use (session.Call; the ID as Owner has it here).
+func (s *Server) callBy(c session.Call, o *gate.Identity) session.Call {
+	if o == nil || o.Login == unknownOrigin {
+		return c
+	}
+	if !o.Web() && !o.Host() && o.Login != "" {
+		c.Who, c.Name = usageLogin(o.App, o.Login), cmp.Or(o.Name, o.Login)
+		return c
+	}
+	c.Who = o.ID()
+	c.Name = cmp.Or(s.Tag(c.Who), o.Name, c.Who)
+	return c
+}
+
+// drivenFor is whose session id is run for (linkPeer.whose: B as an app here, or the link where
+// B is none), "" none.
+func (s *Server) drivenFor(id string) string {
+	if s.st == nil {
+		return ""
+	}
+	whose, _, ok := strings.Cut(s.st.Kept(session.DrivenKey+id), "/")
+	if !ok {
+		return ""
+	}
+	return whose
+}
 
 // Ir: B as a call's Ir here (session.Call): the link's ID.
 func (p linkPeer) Ir() string { return p.l.ID }

@@ -717,8 +717,9 @@ func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req
 	if req.ID == "" {
 		req.ID = session.NewInputID()
 	}
-	s.noteInput(to, req.ID, s.originFor(c, via))
-	input, queued, err := s.ss.SendAs(ctx, to, req.ID, satori.ForwardWords(text), session.Call{Channel: ch, From: from}, true, images...)
+	origin := s.originFor(c, via)
+	s.noteInput(to, req.ID, origin)
+	input, queued, err := s.ss.SendAs(ctx, to, req.ID, satori.ForwardWords(text), s.callBy(session.Call{Channel: ch, From: from}, &origin), true, images...)
 	if err != nil {
 		s.unnoteInput(req.ID)
 		return api.SendReply{}, err

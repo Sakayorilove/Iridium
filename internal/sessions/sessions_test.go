@@ -115,8 +115,8 @@ func (p peer) Choices(ctx context.Context, login string) (api.AgentChoices, erro
 	}
 	return api.AgentChoices{Models: []api.Model{{Value: "opus"}}, Efforts: []string{"high"}}, nil
 }
-func (p peer) From() string { return "link" }
-func (p peer) Ir() string   { return "l1" }
+func (p peer) From(c session.Call) string { return session.FromLogin("app", c.Who, "link") }
+func (p peer) Ir() string                 { return "l1" }
 func (p peer) Greeted(h Hello) {
 	if p.greeted != nil {
 		p.greeted <- h
@@ -189,11 +189,11 @@ func TestRemote(t *testing.T) {
 	}
 	// Variadic and an Injection cross whole.
 	// The call crosses: its channel and message as B says, its source and Iridium as A names B.
-	call := session.Call{Ir: "forged", Channel: "c1", Seq: 7, From: "x"}
+	call := session.Call{Ir: "forged", Channel: "c1", Seq: 7, From: "x", Who: "u1", Name: "Ann"}
 	if in, q, err := r.SendAs(ctx, id, "i1", "hi", call, false, agent.Image{MediaType: "image/png", Data: []byte{1}}); err != nil || in != "i1" || !q || local.images != 1 {
 		t.Fatalf("send: %q %v %v %d", in, q, err, local.images)
 	}
-	if want := (session.Call{Ir: "l1", Channel: "c1", Seq: 7, From: "link"}); local.call != want {
+	if want := (session.Call{Ir: "l1", Channel: "c1", Seq: 7, From: session.FromLogin("app", "u1", "link"), Who: "u1", Name: "Ann"}); local.call != want {
 		t.Fatalf("call: %+v", local.call)
 	}
 	if ok, err := r.SendIfRunning(ctx, id, "i2", assemble.Input("line")); err != nil || !ok || local.line != "line" {

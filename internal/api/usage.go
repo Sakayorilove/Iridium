@@ -23,7 +23,9 @@ type UsageRow struct {
 	Terminal   string `json:"terminal"` // its ID; "" when who began the turns is not known
 	// Via: the app the turns came by, where not Iridium's own (kumo, 2026-12-03): a computer whose
 	// own TOKEN spoke as its owner (Terminal that login), an app whose login spoke (Terminal
-	// "<app>/<login>"); "" for ir_web's logins and the host. Named in Terminals too.
+	// "<app>/<login>"); another Iridium linked whose caller there is known (Terminal
+	// "<app>/<caller>", docs/link.md "用量"); "" for ir_web's logins and the host. Named in
+	// Terminals too.
 	Via        string `json:"via,omitempty"`
 	// Machine: the computer the turns ran at, an executor's ID (kumo, 2026-12-04); "" this one.
 	// Named in Terminals too.
@@ -48,6 +50,9 @@ type UsageWho struct {
 	Avatar string `json:"avatar,omitempty"`
 	Host   bool   `json:"host,omitempty"`
 	Named  bool   `json:"named,omitempty"` // the host with a name and face of its own (Me.Named)
+	// Type: an app's type (App.Type): "iridium" another Iridium linked here, its face Iridium's
+	// mark where it gave none.
+	Type string `json:"type,omitempty"`
 }
 
 // QuotaRefresh is POST /v1/internal/quota/refresh: read agent Agent's quota now, for one looking
