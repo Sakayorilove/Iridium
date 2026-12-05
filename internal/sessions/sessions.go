@@ -34,6 +34,10 @@ type Sessions interface {
 	// Quota is the account its agent runs under where it runs: its windows or balance as last
 	// read (refresh: read now first, at most 20 s); nil, none read.
 	Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error)
+	// Usage is the tokens used where its agent runs, as GET internal/usage has them, its days
+	// and buckets as ask says: there, those of the sessions run for the one it runs for
+	// (another Iridium: its own alone), else those at the computer it runs at.
+	Usage(ctx context.Context, id string, ask UsageAsk) (api.Usage, error)
 
 	// Speaking to it, its queue, its turn.
 	// SendAs gives it text under input id want ("": one is made) for call: the channel's message
@@ -69,6 +73,13 @@ type Sessions interface {
 
 	// Watch is told every notice of every session from now on, in order per session.
 	Watch(f func(session.Notice))
+}
+
+// UsageAsk is what Usage is asked for: the last Days days (1 to 366), By as GET internal/usage
+// takes it ("": by day; hour, weekhour).
+type UsageAsk struct {
+	Days int    `json:"days"`
+	By   string `json:"by,omitempty"`
 }
 
 // MaxFile is the most of a file File gives.

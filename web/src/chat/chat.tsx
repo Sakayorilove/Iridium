@@ -119,7 +119,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   const late = useRef(!s).current ? "g-fade" : "";
   const more = useRef<HTMLButtonElement>(null);
   const moreAhead = useAhead(() => (ChannelMenu.ahead(), termsAhead()), []);
-  const usageHere = () => openUsage(s?.machine);
+  const usageHere = () => openUsage({ machine: s?.machine });
   // A guest makes nothing and changes no channel (docs/api.md "身份"): no 新建, no 添加
   // Agent, no rename.
   const full = useManages();

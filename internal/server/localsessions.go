@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
@@ -13,6 +15,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // localSessions is this Iridium's own sessions as Sessions: the manager's, and the files their
@@ -97,4 +100,33 @@ func (l localSessions) Quota(ctx context.Context, id string, refresh bool) (*api
 		}
 	}
 	return out, nil
+}
+
+// Usage is the tokens used here where session id's agent runs: for one run for another Iridium
+// (session.DrivenKey), the turns of the sessions run here for that one and of none else (it
+// asks by a session of its own); else those at the computer it runs at.
+func (l localSessions) Usage(ctx context.Context, id string, ask sessions.UsageAsk) (api.Usage, error) {
+	at, ok := l.Where(id)
+	if !ok {
+		return api.Usage{}, session.ErrNotFound
+	}
+	if ask.Days < 1 || ask.Days > maxUsageDays || !slices.Contains([]string{"", "hour", "weekhour"}, ask.By) {
+		return api.Usage{}, fmt.Errorf("%w: days is 1 to %d, by hour or weekhour", session.ErrBadRequest, maxUsageDays)
+	}
+	s := l.s
+	var of store.UsageOf
+	if whose, _, _ := strings.Cut(s.st.Kept(session.DrivenKey+id), "/"); whose != "" {
+		runFor := map[string]bool{}
+		of.Sessions = func(x string) bool {
+			v, seen := runFor[x]
+			if !seen {
+				v = strings.HasPrefix(s.st.Kept(session.DrivenKey+x), whose+"/")
+				runFor[x] = v
+			}
+			return v
+		}
+	} else {
+		of.Keep = func(m string) bool { return m == at.Machine }
+	}
+	return s.usageOf(ask.Days, ask.By, of)
 }

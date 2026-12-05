@@ -30,8 +30,9 @@ import { LocalMark } from "./me";
 import { motion, reduced } from "./motion";
 import { errText } from "./toast";
 import { hueColor, useHues } from "./hues";
-import { keptQuery, useMachines } from "./data";
-import { useUsageMachine } from "./route";
+import { keptQuery, useApps } from "./data";
+import { useUsageAt, type UsageAt } from "./route";
+import { useList } from "./store";
 import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PopSurface, ServerFace, Tip, tokens } from "./ui";
 import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
@@ -42,15 +43,23 @@ export const dollars = (n: number) => (n >= 1000 ? `$${Math.round(n).toLocaleStr
 const RANGES = [1, 7, 30] as const;
 
 /** The last days' usage. The last answer stays while another range loads. */
-const usageQ = (days: number, machine = "") => ({ queryKey: ["usage", days, machine], staleTime: 30_000, ...keptQuery(`usage:${days}:${machine}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, machine || undefined)) });
-const useUsage = (days: number, machine: string) => useQuery({ ...usageQ(days, machine), placeholderData: keepPreviousData });
+const usageQ = (days: number, at: UsageAt = {}) => ({ queryKey: ["usage", days, at.machine ?? "", at.session ?? ""], staleTime: 30_000, ...keptQuery(`usage:${days}:${at.machine ?? ""}${at.session ? `:${at.session}` : ""}`, () => api.usage(days, undefined, days === 1 ? "hour" : undefined, at.machine, at.session)) });
+const useUsage = (days: number, at: UsageAt) => useQuery({ ...usageQ(days, at), placeholderData: keepPreviousData });
 /** The range the page opens on, days. */
 const FIRST_RANGE = 7;
 /** What the page first draws, asked for ahead of it as a key to it is pointed at or pressed
  *  (docs/前端设计规范.md "弹窗、页面打开时就是完整的"): everyone's, as that key asks. */
-export const usageAhead = () => void queryClient.prefetchQuery(usageQ(FIRST_RANGE));
+export const usageAhead = (at?: UsageAt) => void queryClient.prefetchQuery(usageQ(FIRST_RANGE, at));
 /** The last days' usage by weekday and hour: the heat map's. */
-const heatQ = (days: number, machine = "") => ({ queryKey: ["usage", days, machine, "weekhour"], queryFn: () => api.usage(days, undefined, "weekhour", machine || undefined), staleTime: 30_000 });
+const heatQ = (days: number, at: UsageAt = {}) => ({ queryKey: ["usage", days, at.machine ?? "", at.session ?? "", "weekhour"], queryFn: () => api.usage(days, undefined, "weekhour", at.machine, at.session), staleTime: 30_000 });
+/** The name of where the usage was asked for (route.ts UsageAt): the computer, or the Iridium
+ *  or computer the session runs at, as the apps name it; "" everyone's here. */
+export function usePlaceName(at: UsageAt): string {
+  const apps = useApps().data?.apps;
+  const row = useList()?.find((x) => x.id === at.session);
+  const id = at.machine || row?.iridium || row?.machine || "";
+  return id ? (apps?.find((a) => a.id === id)?.name ?? id) : "";
+}
 const rangeName = (days: number) => (days === 1 ? t("usage.last24h") : t("usage.lastDays", { n: days }));
 
 type Sum = { turns: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
@@ -313,10 +322,11 @@ export function UsagePage() {
   // The login whose models float out of its avatar: one at a time (the user, 2026-11-12: moved to
   // another, the last one stayed).
   const [peek, setPeek] = useState<string | null>(null);
-  // Asked for at a session at another computer: that computer's sessions only, its name by the title.
-  const machine = useUsageMachine();
-  const at = useMachines().find((x) => x.id === machine);
-  const q = useUsage(days, machine);
+  // Asked for at a session running elsewhere: where it runs, that computer's sessions only or
+  // another Iridium's (asked of it), its name by the title.
+  const where = useUsageAt();
+  const place = usePlaceName(where);
+  const q = useUsage(days, where);
   // What came by an app, a source of its own (usagevia.ts).
   const u = useMemo(() => byVia(q.data), [q.data]);
   const m = MEASURES[metric];
@@ -324,7 +334,7 @@ export function UsagePage() {
   // all at once, the bars rising (the user, 2026-11-08: not half the old and half the new).
   const range = u ? (hourly(u.days[0] ?? "") ? 1 : u.days.length) : days;
   const heat = view === "heat" && range > 1;
-  const hq = useQuery({ ...heatQ(range, machine), enabled: heat, placeholderData: keepPreviousData });
+  const hq = useQuery({ ...heatQ(range, where), enabled: heat, placeholderData: keepPreviousData });
   const hu = useMemo(() => byVia(hq.data), [hq.data]);
   // The other ranges asked for once this one is in: chosen, they are at hand.
   const qc = useQueryClient();
@@ -332,11 +342,11 @@ export function UsagePage() {
   useEffect(() => {
     if (!came) return;
     const id = setTimeout(() => {
-      RANGES.forEach((n) => void qc.prefetchQuery(usageQ(n, machine)));
-      if (view === "heat") RANGES.forEach((n) => n > 1 && void qc.prefetchQuery(heatQ(n, machine)));
+      RANGES.forEach((n) => void qc.prefetchQuery(usageQ(n, where)));
+      if (view === "heat") RANGES.forEach((n) => n > 1 && void qc.prefetchQuery(heatQ(n, where)));
     }, 300);
     return () => clearTimeout(id);
-  }, [came, qc, view, machine]);
+  }, [came, qc, view, where]);
   const rows = useMemo(() => (u?.rows ?? []).filter((r) => !hidden.has(r.agent)), [u, hidden]);
   const s = useMemo(() => summarize(rows, day, m.value), [rows, day, m]);
   // Colours from every login in the range, so a harness taken out recolours no one: each its
@@ -551,8 +561,8 @@ export function UsagePage() {
       <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
         {/* No title at its top left (kumo, 2026-11-27): the window says what it is; another
             computer's, its name in its place. */}
-        <Dialog.Title className="sr-only">{machine ? `${t("usage.title")} · ${at?.name ?? machine}` : t("usage.title")}</Dialog.Title>
-        <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{machine && (at?.name ?? machine)}</span>
+        <Dialog.Title className="sr-only">{place ? `${t("usage.title")} · ${place}` : t("usage.title")}</Dialog.Title>
+        <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{place}</span>
         {/* Only once it has been a moment: a quick answer shows no spinner flashing. */}
         {(q.isFetching || (heat && hq.isFetching)) && u && <span className="g-fade mr-1.5 grid [animation-delay:200ms]"><LoaderCircle size={14} className="animate-spin text-ink-4" /></span>}
         {wide && (

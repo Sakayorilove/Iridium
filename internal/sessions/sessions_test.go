@@ -92,6 +92,9 @@ func (f *fake) Interrupt(ctx context.Context, id string) error {
 func (f *fake) Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error) {
 	return &api.AgentQuota{Agent: api.AgentClaude, Account: "a", Live: refresh}, nil
 }
+func (f *fake) Usage(ctx context.Context, id string, ask UsageAsk) (api.Usage, error) {
+	return api.Usage{Days: make([]string, ask.Days), Rows: []api.UsageRow{{Day: ask.By, Terminal: id, Input: 7}}}, nil
+}
 func (f *fake) Watch(w func(session.Notice)) { f.watch = append(f.watch, w) }
 
 // none is this Iridium's own, with no session.
@@ -186,6 +189,10 @@ func TestRemote(t *testing.T) {
 	// Its account's quota is where it runs.
 	if q, err := r.Quota(ctx, id, true); err != nil || q == nil || q.Account != "a" || !q.Live {
 		t.Fatalf("quota: %+v %v", q, err)
+	}
+	// So is its usage: asked of it there, by what B names it, its days and buckets whole.
+	if u, err := r.Usage(ctx, id, UsageAsk{Days: 7, By: "hour"}); err != nil || len(u.Days) != 7 || len(u.Rows) != 1 || u.Rows[0].Day != "hour" || u.Rows[0].Terminal != id || u.Rows[0].Input != 7 {
+		t.Fatalf("usage: %+v %v", u, err)
 	}
 	// Variadic and an Injection cross whole.
 	// The call crosses: its channel and message as B says, its source and Iridium as A names B.

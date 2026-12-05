@@ -17,7 +17,7 @@ import { firstScreen, fresh, freshState, isWhole, stateAhead, type Sent } from "
 import { LOCAL_ME, useApps, useMe, useManages, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
 import { pushIn, pushing } from "../../motion";
-import { openUsage } from "../../route";
+import { openUsage, type UsageAt } from "../../route";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
 import { PULL } from "../../sheet";
@@ -658,7 +658,7 @@ function ChannelComposer({ composer, s, solo: sole, agents, people, quote, unquo
       cycleMode={solo ? mode.cycle : () => {}}
       openModel={() => solo && setModelOpen(true)}
       openMode={() => solo && setModeOpen(true)}
-      openUsage={() => openUsage((solo ?? s).machine)}
+      openUsage={() => openUsage(usageAt(solo ?? s))}
       openContext={() => false}
       tools={
         solo ? (
@@ -688,13 +688,18 @@ export function personWho(self: Parameters<typeof sourceOf>[2], terminals: Param
   };
 }
 
+/** Where a session's usage is asked for (route.ts UsageAt): another Iridium's, by the session
+ *  (asked of it, as its quota is); another computer's, by the computer. */
+export const usageAt = (st: { id: string; iridium?: string; machine?: string }): UsageAt => (st.iridium ? { session: st.id } : { machine: st.machine });
+
 /** An agent's usage after its model's name, a strip of its own as small as a phone's (the user,
  *  2026-11-13): its context's ring, its quota's bars; each pressed, its popover. */
 export function AgentBars({ a, st }: { a: AgentRow; st?: LiveSession }) {
+  const at = st ? usageAt(st) : {};
   return (
     <span className="flex shrink-0 items-center">
       <ContextRing session={a.session} summary={st?.context} tokens={st?.tokens} compact />
-      <QuotaBars agent={a.agent} machine={st?.machine} session={st?.iridium ? a.session : undefined} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact />
+      <QuotaBars agent={a.agent} machine={at.machine} session={at.session} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact />
     </span>
   );
 }

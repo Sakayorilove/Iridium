@@ -384,13 +384,16 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const opened = (o: boolean) => (o && refresh(), onOpenChange?.(o));
-  // Held down (a finger), or the right button: the usage, at the bars (the user, 2026-11-08).
+  // Held down (a finger), or the right button: the usage, at the bars (the user, 2026-11-08);
+  // where the agent runs, as its quota is (kumo, 2026-12-06: another Iridium's showed this one's).
   const toUsage = () => {
     onOpenChange?.(false);
-    openUsage(machine);
+    openUsage({ machine, session });
   };
   const lp = useLongPress(() => toUsage());
-  const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
+  // Pressed (a hold or the right button begins so): the usage it opens asked for ahead.
+  const usageAhead = () => void (quota && import("../usage").then((m) => m.usageAhead({ machine, session })).catch(() => {}));
+  const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), usageAhead(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
   const q: AgentQuota | undefined = session ? (far ?? undefined) : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
   const windows = (q?.windows ?? []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
