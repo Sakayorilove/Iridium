@@ -166,7 +166,7 @@ var all = []Info{
 const Link api.Agent = "link"
 
 var linkInfo = Info{
-	Agent: Link, Name: "Link", OwnRecord: true,
+	Agent: Link, Name: "Link", OwnRecord: true, ModelNamed: true,
 	New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
 		return far.New(far.Options{Emit: emit, Logf: logf})
 	},

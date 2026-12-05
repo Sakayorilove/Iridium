@@ -1086,6 +1086,10 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			if err := s.linkMember(req); err != nil {
 				return "", err
 			}
+			// Its face: what that Iridium shares it with (a role's).
+			if img, _, has, err := s.st.Avatar(loginAvatarKey(req.App, req.Login)); req.Avatar == "" && err == nil && has {
+				req.Avatar = "data:image/webp;base64," + base64.StdEncoding.EncodeToString(img)
+			}
 		}
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Machine: st.Machine, Model: req.Model, Mode: req.Mode,
 			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, ForChannel: true}
@@ -2750,7 +2754,14 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 		ca := assemble.ChannelAgent{Nick: a.Nick}
 		if st, err := s.m.State(a.Session); err == nil {
 			ca.Agent, ca.Model, ca.Effort = string(st.Agent), satori.ModelID(*st), cmp.Or(st.Effort, st.EffortNow)
-			if at := (place.Place{App: st.Machine, Path: st.Cwd}); homeOK && st.Cwd != "" && !samePlace(at, home) {
+			// Run by another Iridium: it works there, not in the channel's folder.
+			if l, ok := s.linkedOf(a.Session); ok && st.Agent == agents.Link {
+				info, _ := s.gate().Endpoint(l.App)
+				ca.Agent, ca.At = l.Login, "another Iridium ("+info.Name+"), its own folder there: no file of this channel's folder is at hand"
+				if a.Session == to {
+					cc.At = ca.At
+				}
+			} else if at := (place.Place{App: st.Machine, Path: st.Cwd}); homeOK && st.Cwd != "" && !samePlace(at, home) {
 				ca.At = s.placeWords(at)
 				if a.Session == to {
 					cc.At = ca.At
