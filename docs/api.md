@@ -13,7 +13,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 ## 请求
 
-会话的开、列、读、发、改名、归档、置顶、颜色、位置、拖出来，排队消息的修改和撤回，回答提问，都走 Satori（`docs/satori.md`：`channel.create`、`channel.list`、`message.list`、`message.get`、`message.create`、`channel.update`、`message.update`、`message.delete`、`/v1/internal/button`）；对应的旧路由 2026-11-11 删掉。
+会话列表是 `GET /v1/internal/sessions`（`Session[]`，频道是其中 `bare` 的行；2026-12-06 起 `channel.list` 只列频道）。会话的开、读记录（`block.list`）、改名、归档、置顶、颜色、位置、拖出来，排队消息的修改和撤回，回答提问，都走 Satori（`docs/satori.md`：`channel.create`、`channel.list`、`message.list`、`message.get`、`message.create`、`channel.update`、`message.update`、`message.delete`、`/v1/internal/button`）；对应的旧路由 2026-11-11 删掉。
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|

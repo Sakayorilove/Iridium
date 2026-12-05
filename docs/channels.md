@@ -4,7 +4,7 @@
 
 - 资料卡、角色、记忆见本文“资料”“角色”“记忆”“agent 知道的自己”。
 - 频道里的话怎么交给 agent、agent 的话怎么回到频道，从头到尾见 `relay.md`。
-- 会话不是频道（kumo，2026-12-05）：agent 的会话是频道的成员。会话没有自己的频道（`route.md`），不能往会话 ID 里加 agent。对会话的 ID 发话（`message.create`）：人的话说进为它建的频道（`own:<会话>` 记着的那个，它还在里面时；否则在它的文件夹里新建一个，把它加为成员、按建的人订阅），回执的 `_data.session` 是那个频道；agent 这样发回 403；它自己的命令（`/clear` 等）直接给它，不建频道。只被发现的会话（Iridium 之外跑的）被人说话时也是这样接进来的。
+- 会话不是频道（kumo，2026-12-05；2026-12-06 起会话 ID 在 Satori 和 `ir` 里一律不当频道，`route.md`）：agent 的会话是频道的成员，能做什么只看它是哪些频道的成员。往会话 ID 发话（`message.create`）422 `no_such_channel`，只有人的命令（`/clear` 等）直接给它。agent 不能自己进频道，要频道里的人加它；它说话、读、操作都只在它所在的频道。
 - 会话可以订阅别的频道（`channel_members` 一行：收、发、已读位置）。在那里它只看到说出来的话。agent 写的话发到最近一次叫它的频道，和聊天一样：谁在哪里叫它，就在哪里回（kumo，2026-11-17，取代回合结束时替它补说最后一句）。工具调用挂在它在频道里的那条话上（`work`），输出只在它的记录里。`ir api message.create` 用来去别的频道说话。
 - 无 agent 的频道（`channels` 表一行）：`channel.create` 不带 `_data.agent`。列在它的文件夹里（`Session.bare`），里面的 agent 都是订阅来的。
 - 临时文件夹（kumo，2026-12-03）：没选文件夹就开的（`channel.create`、`NewSession` 不带 `cwd`，调用者自己的会话也不在那台电脑；邀请时 `machine` 是别的电脑、不带 `cwd`，`host` 指 Iridium 这台；私聊）一律在那台电脑的 `~/Iridium`（Windows `%USERPROFILE%\Iridium`），第一次用时建（本机 mkdir，别的电脑经执行端 `fs.mkdir`）。它的组带 `scratch`，侧栏叫“临时”，不自动清理。

@@ -89,9 +89,8 @@ type AskSeer interface {
 	SeesAsk(c Caller, session string) bool
 }
 
-// Backend is what the protocol needs of Iridium; the server implements it. Errors go out as
-// Fault says.
-type Backend interface {
+// Identity is who calls: the apps, their logins and TOKENs, the people (docs/route.md "接缝").
+type Identity interface {
 	// Who is the app a request comes with (its TOKEN, through the gate) and the login it named, if
 	// approved (Satori-User-ID, checked before); ok false: not an app's TOKEN.
 	Who(r *http.Request) (c Caller, ok bool)
@@ -103,6 +102,13 @@ type Backend interface {
 	Track(r *http.Request, app string, closeFn func()) (untrack func())
 	// User is someone by ID: an app, a login of ir_web, the host.
 	User(id string) (User, bool)
+}
+
+// Backend is what the protocol needs of Iridium; the server implements it. Errors go out as
+// Fault says. Who calls is its Identity; the rest is still sessions and channels as one
+// (docs/route.md "接缝": Channels and Sessions apart next).
+type Backend interface {
+	Identity
 
 	// Sessions lists the sessions; Session is one (an error Fault calls not there, if not).
 	Sessions(ctx context.Context) ([]api.Session, error)
