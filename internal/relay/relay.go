@@ -31,6 +31,11 @@ type Log interface {
 	Of(session string) []string
 	In(ch, session string) bool
 	Nick(session string) string
+	// Named: a channel's members, each agent with its name and what calls it there; Shown, what
+	// an agent is shown as (its nick, else its name).
+	Named(ch string) ([]channel.Member, error)
+	Shown(session string) string
+	Call(ch, session string) string
 	Channel(id string) (store.Channel, bool)
 	Get(ch string, seq int64) (channel.Message, bool)
 	ByRef(ch, ref string) (channel.Message, bool)

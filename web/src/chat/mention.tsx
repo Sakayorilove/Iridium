@@ -26,7 +26,7 @@ import { AGENTS, agentName, cn, Logo, tilde, Tip, titleOf } from "../ui";
 import { Face, FaceStack } from "./channel/face";
 import { isMulti } from "./channel/lib";
 import { mentions, sessionIds, sessionLink, shortId, type Mention } from "./refs";
-import { boxed, MARK } from "./boxed";
+import { boxed, MARK, type Name } from "./boxed";
 import type { FwdRef } from "./fwdlink";
 
 /** How the composer names session to, among list: what a row dropped or picked after @ puts in. */
@@ -82,7 +82,7 @@ export const hasMention = (text: string) => mentions(text).some((p) => typeof p 
  *  may name), its @ faint, underlined with its name; no face after it, which would take room.
  *  Only colours and lines, never a width, so each letter lies under the caret's.
  *  Scrolls with the box. */
-export function MentionMarks({ text, box, className, names }: { text: string; box: RefObject<HTMLTextAreaElement | null>; className: string; names?: readonly string[] }) {
+export function MentionMarks({ text, box, className, names }: { text: string; box: RefObject<HTMLTextAreaElement | null>; className: string; names?: readonly Name[] }) {
   const back = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;

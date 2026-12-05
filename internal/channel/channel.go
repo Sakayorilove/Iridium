@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kumoSleeping/iridium/internal/activity"
+	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/cron"
 	"github.com/kumoSleeping/iridium/internal/deliver"
@@ -323,15 +324,22 @@ func (d Data) encode() string {
 	return string(b)
 }
 
-// Member is a member of a channel. Session: the agent's session, if it is one; Nick, what that
-// agent is called by, in every channel.
+// Member is a member of a channel. Session: the agent's session, if it is one; Nick, the nick
+// that agent chose, the same in every channel ("" none). Name, Call: the name Iridium gives it
+// and what calls it in the channel (deliver.Calls), as Named has them (Members leaves them
+// empty).
 type Member struct {
 	store.ChannelMember
 	Session string
 	Nick    string
+	Name    string
+	Call    string
 }
 
 func (m Member) Agent() bool { return m.Session != "" }
+
+// Shown is what an agent member is shown as: its nick, else its name (docs/channels.md "称呼").
+func (m Member) Shown() string { return cmp.Or(m.Nick, m.Name, "agent") }
 
 // On are an agent member's subscriptions.
 func (m Member) On() []api.Trigger { return TriggersOf(m.Triggers) }
@@ -349,9 +357,16 @@ type Service struct {
 	// changed them.
 	OnPeople func(channel string, before, after []string)
 
-	// Numbered: a nick given by default is the harness's name and a number (claude2), as the
-	// tests read them; else its name and four hex digits of its session (Claude-b134).
-	Numbered bool
+	// GiveNick, if set, gives an agent with no nick one as it joins (taken: another goes by
+	// that): for the tests, which call their agents by nicks (claude2). Iridium gives none: an
+	// agent goes by its name till it chooses one (docs/channels.md "称呼").
+	GiveNick func(session string, taken func(nick string) bool) string
+	// Far, if set, is session's last state as the other Iridium that runs it said it (nil: none
+	// yet), ok if one does: its nick and its role's name are that Iridium's (docs/link.md).
+	Far func(session string) (st *api.SessionState, ok bool)
+	// PersonNamed, if set: a person or an app of this Iridium goes by name (its login's or its
+	// app's name), which no agent may then take as its nick.
+	PersonNamed func(name string) bool
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex // a channel's message is changed by one at a time
@@ -445,11 +460,15 @@ func (s *Service) Subscribers() []Member {
 			if !ok || r.Triggers == "" || r.Triggers == "[]" {
 				continue
 			}
-			out = append(out, Member{ChannelMember: r, Session: id, Nick: ix.nicks[id]})
+			out = append(out, Member{ChannelMember: r, Session: id, Nick: s.Nick(id)})
 		}
 	}
 	return out
 }
+
+// Reread: the members (the nicks too) were written past the service (an upgrade): read them
+// again.
+func (s *Service) Reread() { s.changed() }
 
 // changed: the members were written; read them again.
 func (s *Service) changed() {
@@ -504,9 +523,88 @@ func (s *Service) In(channel, session string) bool {
 	return session != "" && slices.Contains(s.Of(session), channel)
 }
 
-// Nick is what session's agent is called by; "" if it has none yet (it is in no channel with
-// another agent).
-func (s *Service) Nick(session string) string { return s.members().nicks[session] }
+// Nick is the nick session's agent chose; "" if it has none (it goes by its name). One another
+// Iridium runs has the nick it has there.
+func (s *Service) Nick(session string) string {
+	if st, far := s.far(session); far {
+		if st == nil {
+			return ""
+		}
+		return st.Nick
+	}
+	return s.members().nicks[session]
+}
+
+// far is session's last state as the other Iridium that runs it said it, ok if one does.
+func (s *Service) far(session string) (*api.SessionState, bool) {
+	if s.Far == nil {
+		return nil, false
+	}
+	return s.Far(session)
+}
+
+// Name is the name Iridium gives session's agent (docs/channels.md "称呼"): its role's, if it
+// was started as one; else its model's (agents.ModelName). Two agents may have one name. One
+// another Iridium runs: as that one has its role.
+func (s *Service) Name(session string) string {
+	if st, far := s.far(session); far {
+		if st == nil {
+			return ""
+		}
+		return cmp.Or(st.RoleName, agents.ModelName(*st))
+	}
+	if n := s.st.RoleName(session); n != "" {
+		return n
+	}
+	if s.ss == nil {
+		return ""
+	}
+	st, err := s.ss.State(session)
+	if err != nil {
+		return ""
+	}
+	return agents.ModelName(*st)
+}
+
+// Shown is what session's agent is shown as: its nick, else its name.
+func (s *Service) Shown(session string) string {
+	return cmp.Or(s.Nick(session), s.Name(session), "agent")
+}
+
+// Named are channel's members (Members), each agent with its name and what calls it there
+// (deliver.Calls: its nick, its name where no other agent of the channel goes by it, else its
+// user id).
+func (s *Service) Named(channel string) ([]Member, error) {
+	ms, err := s.Members(channel)
+	if err != nil {
+		return nil, err
+	}
+	var ns []deliver.Named
+	var at []int
+	for i, m := range ms {
+		if m.Agent() {
+			ms[i].Name = s.Name(m.Session)
+			ns = append(ns, deliver.Named{Session: m.Session, Nick: m.Nick, Name: ms[i].Name})
+			at = append(at, i)
+		}
+	}
+	for j, c := range deliver.Calls(ns) {
+		ms[at[j]].Call = c
+	}
+	return ms, nil
+}
+
+// Call is what calls session's agent in channel ("@" and it; Named), its user id where it is
+// none of channel's.
+func (s *Service) Call(channel, session string) string {
+	ms, _ := s.Named(channel)
+	for _, m := range ms {
+		if m.Session == session {
+			return m.Call
+		}
+	}
+	return deliver.IDCall(session)
+}
 
 // Members are channel's members; ErrChannel if channel is none. One whose people nobody set
 // has everyone.
@@ -524,6 +622,9 @@ func (s *Service) Members(channel string) ([]Member, error) {
 		out[i] = Member{ChannelMember: r}
 		if id, ok := store.SessionOfMember(r.Member); ok {
 			out[i].Session, out[i].Nick = id, ix.nicks[id]
+			if _, far := s.far(id); far {
+				out[i].Nick = s.Nick(id)
+			}
 		}
 	}
 	return out, nil

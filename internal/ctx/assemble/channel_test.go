@@ -32,7 +32,7 @@ Rules:
 - Reply directly: text you write posts to this channel; tool calls stay private. Never repeat it with ` + "`ir api message.create`" + ` (other channels only).
 - Before tools: one short line of what you're about to do (work folds under it).
 - Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.
-- Mentions: ` + "`@Nick` calls an agent; `Nick` without `@` only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you." + `
+- Mentions: ` + "`@` and an agent as the list names it calls it (`@Nick`; one listed as `Name (agent:<id>)`, by `@agent:<id>`); without `@` it only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you." + `
 - Numbers: ` + "`#123` is message 123 of this channel. A GitHub pull request is `owner/repo#123` or its full address, never a bare `#123`." + `
 - Keep it tight: don't restate visible context, IDs, paths or states.
 - Interrupt: nothing to add (thanks/ack)? Write nothing and run ` + "`ir api POST internal/sessions/s-1/interrupt`" + `. If another agent here is clearly looping, off track or about to do harm (never one doing valid work), stop it with ` + "`ir api POST internal/sessions/<nick>/interrupt`" + ` and say why in one line.
@@ -72,7 +72,7 @@ claude: bash 7 (go 4, git 3), 1 failed · 2 files +123 −14 · read 2 · web 1 
 	}
 	// Nothing unseen: who is there, nothing else.
 	in, _ = ChannelTurn(Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "a", Agents: []ChannelAgent{{Nick: "a"}}}, 1, "hi", "")
-	if got := in.String(); got != "#1: hi\n\n<channel-context>\nChannel: \"Room\" | You: a\nAgents:\n- a\n\nRules:\n- Reply directly: text you write posts to this channel; tool calls stay private.\n- Before tools: one short line of what you're about to do (work folds under it).\n- Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.\n- Mentions: `@Nick` calls an agent; `Nick` without `@` only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you.\n- Numbers: `#123` is message 123 of this channel. A GitHub pull request is `owner/repo#123` or its full address, never a bare `#123`.\n- Keep it tight: don't restate visible context, IDs, paths or states.\n</channel-context>" {
+	if got := in.String(); got != "#1: hi\n\n<channel-context>\nChannel: \"Room\" | You: a\nAgents:\n- a\n\nRules:\n- Reply directly: text you write posts to this channel; tool calls stay private.\n- Before tools: one short line of what you're about to do (work folds under it).\n- Waiting on a subagent or background task with nothing written yet this turn: one line of progress before you end it; never end a turn with no text.\n- Mentions: `@` and an agent as the list names it calls it (`@Nick`; one listed as `Name (agent:<id>)`, by `@agent:<id>`); without `@` it only names it. Between agents, `@` only when you need an answer — drop `@` once done, don't bounce acks or nag while waiting, and end your turn after `@`ing someone: its answer comes here, and one that answers you calls you.\n- Numbers: `#123` is message 123 of this channel. A GitHub pull request is `owner/repo#123` or its full address, never a bare `#123`.\n- Keep it tight: don't restate visible context, IDs, paths or states.\n</channel-context>" {
 		t.Errorf("bare: %q", got)
 	}
 }
@@ -90,17 +90,17 @@ func TestChannelUntitled(t *testing.T) {
 		first, _, _ := strings.Cut(after, "\n")
 		return first
 	}
-	both := "To do now, before replying: this channel has no title and `Claude-1234` is a placeholder nick. Name both in one step, no need to ask: `ir api channel.update channel_id=ch-1 data.name=\"<title>\" && ir api PATCH internal/self nick=<name>` (title short, specific, in the user's language; nick one word of letters, digits, _ or -), then answer as yourself."
+	both := "To do now, before replying: this channel has no title and you have no nick yet. Give both in one step, no need to ask: `ir api channel.update channel_id=ch-1 data.name=\"<title>\" && ir api PATCH internal/self nick=<nick>` (title short, specific, in the user's language; nick one word of letters, digits, _ or -, not another agent's), then answer."
 	title := "To do now, before replying: this channel has no title. Name it, no need to ask: `ir api channel.update channel_id=ch-1 data.name=\"<title>\"` (short, specific, in the user's language)."
 	for _, c := range []struct {
 		c    Channel
 		want string
 	}{
-		{Channel{Session: "s-1", ID: "ch-1", You: "Claude-1234", Pull: true, Untitled: true, Rename: true}, both},
-		{Channel{Session: "s-1", ID: "ch-1", You: "Claude-1234", Pull: true, Untitled: true, Rename: true, Brief: true, SameChannel: true}, both},
+		{Channel{Session: "s-1", ID: "ch-1", You: "Opus 5.5 (agent:s-1)", Pull: true, Untitled: true, Rename: true}, both},
+		{Channel{Session: "s-1", ID: "ch-1", You: "Opus 5.5 (agent:s-1)", Pull: true, Untitled: true, Rename: true, Brief: true, SameChannel: true}, both},
 		{Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "kai", Pull: true, Untitled: true}, title},
 		{Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "kai", Pull: true, Untitled: true, Brief: true, SameChannel: true}, title},
-		{Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "Claude-1234", Pull: true, Rename: true}, "`Claude-1234` is a placeholder nick that makes members hard to tell apart. Before replying, pick a name you like — one word (letters, digits, _ or -), no need to ask — with `ir api PATCH internal/self nick=<name>`, then answer as yourself."},
+		{Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "Opus 5.5 (agent:s-1)", Pull: true, Rename: true}, "You have no nick yet: give yourself one first, no need to ask: `ir api PATCH internal/self nick=<nick>` (one word of letters, digits, _ or -; one another agent goes by is refused, pick another), then answer."},
 		{Channel{Session: "s-1", ID: "ch-1", Name: "Room", You: "kai", Pull: true}, `Channel: "Room" (ch-1) | You: kai`},
 	} {
 		if got := head(c.c); got != c.want {

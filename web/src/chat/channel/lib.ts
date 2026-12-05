@@ -211,7 +211,7 @@ export function msgOf(m: ChannelMessage): Msg | undefined {
   const b = blockOf({ id: m.id, content: m.content, created_at: m.created_at });
   const u = m.user;
   const script = scriptOfUser(u?.id, m._data?.script);
-  const author: Author = script ? { kind: "script", name: script } : u?.id.startsWith(AGENT) ? { kind: "agent", session: u.id.slice(AGENT.length), nick: u.nick ?? u.name ?? "", name: u._data?.runs ?? u.name ?? "" } : !u || u.id === "iridium" ? { kind: "iridium" } : { kind: "person", id: u.id, name: u.name ?? "", ...(m._data?.device ? { device: m._data.device } : {}) };
+  const author: Author = script ? { kind: "script", name: script } : u?.id.startsWith(AGENT) ? { kind: "agent", session: u.id.slice(AGENT.length), nick: u.nick || u.name || "", name: u._data?.runs ?? u.name ?? "" } : !u || u.id === "iridium" ? { kind: "iridium" } : { kind: "person", id: u.id, name: u.name ?? "", ...(m._data?.device ? { device: m._data.device } : {}) };
   // The message it answers: Satori's <quote id/> at its start.
   const q = /^<quote id="(\d+)"\s*\/>/.exec(m.content);
   const did = author.kind === "agent" ? didOf(m.content) : undefined;
@@ -410,24 +410,41 @@ export function insertWords(text: string, a: number, b: number, words: string): 
   return { text: `${before}${words} ${text.slice(b).replace(/^ /, "")}`, caret: before.length + words.length + 1 };
 }
 
-/** "@nick " put into text over [a, b), as insertWords. */
-export const insertNick = (text: string, a: number, b: number, nick: string) => insertWords(text, a, b, `@${nick}`);
+/** The words that call a member by what calls it (docs/channels.md "称呼"): "@" and it (an
+ *  agent's nick, its name where no other agent of the channel goes by it, a person's name); an
+ *  agent called by its user id ("agent:<session>": no nick, a name another has too) as Satori's
+ *  <at id="agent:…"/>. */
+export const atWords = (call: string) => (call.startsWith(AGENT) ? `<at id="${call}"/>` : `@${call}`);
 
-/** Whether text begins with @name, as a name standing by itself (case does not matter). */
-export const startsAt = (text: string, name: string) => nickSpans(text.trimStart(), [name]).some((s) => s.from === 0);
+/** What calls a member: an agent's call as the server gives it (ChannelMember.call), else what
+ *  it is shown as. */
+export const callOf = (r: Pick<AgentRow, "nick" | "call">) => r.call || r.nick;
 
-/** The name a quote of m puts at the composer's start (kumo, 2026-11-21: as QQ does): an agent's
- *  nick, a person's or an app's name; none for one's own words (mine), a script's, Iridium's. */
-export function quoteAt(m: Pick<Msg, "author">, mine: boolean): string | undefined {
+/** The words that call nick (atWords) put into text over [a, b), as insertWords. */
+export const insertNick = (text: string, a: number, b: number, nick: string) => insertWords(text, a, b, atWords(nick));
+
+/** Whether text begins with what calls name (atWords), as a name standing by itself (case does
+ *  not matter). */
+export const startsAt = (text: string, name: string) =>
+  name.startsWith(AGENT) ? text.trimStart().startsWith(atWords(name)) : nickSpans(text.trimStart(), [name]).some((s) => s.from === 0);
+
+/** What a quote of m calls at the composer's start (kumo, 2026-11-21: as QQ does): an agent by
+ *  what calls it in the channel (callOf, its row of agents), a person or an app by its name;
+ *  none for one's own words (mine), a script's, Iridium's. */
+export function quoteAt(m: Pick<Msg, "author">, mine: boolean, agents: Pick<AgentRow, "session" | "nick" | "call">[] = []): string | undefined {
   const a = m.author;
-  if (a.kind === "agent") return a.nick || undefined;
+  if (a.kind === "agent") {
+    const row = agents.find((x) => x.session === a.session);
+    return (row ? callOf(row) : a.nick) || undefined;
+  }
   if (a.kind === "person" && !mine) return a.name || undefined;
   return undefined;
 }
 
-/** A member as the @ list and the words that name it show it: an agent; or (person) a login or
- *  an app, its name as nick, its app (or 应用) as name, its avatar. */
-export type AgentRow = { session: string; member: string; agent: Agent; nick: string; name: string; status: Status; on: Trigger[]; avatar?: string; person?: boolean };
+/** A member as the @ list and the words that name it show it: an agent (nick: what it is shown
+ *  as, its nick else its name; call: what calls it in the channel, ChannelMember.call); or
+ *  (person) a login or an app, its name as nick, its app (or 应用) as name, its avatar. */
+export type AgentRow = { session: string; member: string; agent: Agent; nick: string; call?: string; name: string; status: Status; on: Trigger[]; avatar?: string; person?: boolean };
 
 /** Whether user (a Satori user id) may be talked to alone (docs/channels.md "私聊"): the host, or
  *  one of logins; not an app, nor an author that is no login (the server has no one to open the

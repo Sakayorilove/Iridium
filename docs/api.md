@@ -182,7 +182,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `POST /v1/internal/sessions/{id}/queue/{input}/steer` | → `{ok}` | 这一条马上发，并进正在跑的回合（没有就开新回合） |
 | `POST /v1/internal/sessions/{id}/continue` | → `{ok}` | 放开暂停的队列：没有回合在跑就马上发，否则等这个回合结束 |
 
-改这一条、删这一条：经频道里叫它的那条，Satori 的 `message.update`、`message.delete`（`channel_id` 是频道，`message_id` 是编号），还在队列里的副本跟着改、撤（2026-12-06：不再收会话 ID 加输入 ID）。频道里给 agent 的命令（`@称呼 /compact`）不是频道的消息，在队列里能插话，或 `message.delete` 撤下（`message_id` 是发它时回的 ID），不能改。`queue[]` 的 `channel`、`seq`：它是哪个频道的第几条（`seq` 没有：那个频道里说的命令），存在 `inputs` 表（迁移 67）；网页据此在自己那条的左下角画撤回键（`docs/前端设计规范.md`“撤回键”）。插话、继续仍是上面两条（网页不再用）。
+改这一条、删这一条：经频道里叫它的那条，Satori 的 `message.update`、`message.delete`（`channel_id` 是频道，`message_id` 是编号），还在队列里的副本跟着改、撤（2026-12-06：不再收会话 ID 加输入 ID）。频道里给 agent 的命令（`@<叫它的> /compact`）不是频道的消息，在队列里能插话，或 `message.delete` 撤下（`message_id` 是发它时回的 ID），不能改。`queue[]` 的 `channel`、`seq`：它是哪个频道的第几条（`seq` 没有：那个频道里说的命令），存在 `inputs` 表（迁移 67）；网页据此在自己那条的左下角画撤回键（`docs/前端设计规范.md`“撤回键”）。插话、继续仍是上面两条（网页不再用）。
 
 ## 命令
 
@@ -281,7 +281,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 | 接口 | 做什么 |
 | --- | --- |
-| `GET /v1/internal/channels/{id}/members` | `ChannelMembers {channel, members}`：成员（`member`、`session`、`agent`、`name`、`nick`、`on`、`seen`、`status`） |
+| `GET /v1/internal/channels/{id}/members` | `ChannelMembers {channel, members}`：成员（`member`、`session`、`agent`、`name`（在跑什么）、`nick`（自己起的，可空）、`shown`（称呼，没有是名字）、`call`（在这个频道叫它的：称呼、唯一的名字或 `agent:<会话>`；`channels.md`“称呼”）、`on`、`seen`、`status`） |
 | `POST /v1/internal/channels/{id}/members` | `NewMember {session? | agent, cwd?, machine?, model?, mode?, effort?, preset?, nick?, on?}`：邀请一个已有的会话（`session`，要能用它；已在里面 409 `member`），或新开一个会话再邀请（不给 `cwd` 就在频道的文件夹）。agent 只在 Iridium 这台开（kumo，2026-12-04）：`machine` 只收 `host`（频道的文件夹在别的电脑上时用，开在 Iridium 的临时文件夹），别的电脑 400。能起这个 agent 的调用方都行，频道里的 agent 也行。满 8 个回 409 `full` |
 | `GET`、`POST /v1/internal/channels/{id}/scripts`；`PATCH`、`DELETE …/scripts/{name}`；`GET …/scripts/{name}/runs`；`POST …/scripts/{name}/run {text?}` | 频道的脚本（`Script`、`NewScript`、`ScriptPatch`、`ScriptRun`），见 `docs/channels.md`“脚本”；频道里的人和 agent 都能改；携带状态 `scripts` 在脚本变了、跑了一次时加一 |
 | `GET`、`PUT`、`DELETE /v1/internal/channels/{id}/avatar` | 频道（会话）的头像，见 `docs/channels.md`“头像” |
@@ -295,7 +295,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `POST /v1/internal/channels/{id}/read` | `Read {seq}`：我读到这条了；只给人。读到的位置之前点到我的标记一并清掉 |
 | `GET /v1/internal/ats` | `ChannelAts`：`{频道ID: ChannelAt {seq, everyone}}`，各频道里第一条点到我、我还没读的消息（`docs/channels.md`“有人 @ 我”）；`everyone`：只是 `@全体成员`。agent 的 `ir` 得到空的 |
 | `PUT /v1/internal/channels/{id}/people` | `People {people}`：谁能在频道里说话，`["*"]` 或不给是所有人；只给人，要在群里 |
-| `PATCH /v1/internal/channels/{id}/members/{member}` | `MemberPatch {nick?, on?}`；称呼在所有频道都改，要用得了那个会话；`on` 是唤醒（整份替换，`docs/channels.md`“唤醒”），频道里任何成员都能改任何 agent 的；回答的 `warn` 是订阅连成的圈 |
+| `PATCH /v1/internal/channels/{id}/members/{member}` | `MemberPatch {nick?, on?}`；称呼在所有频道都改，要用得了那个会话；别的 agent 有了的、人或应用的名字 409 `nick_taken`，`""` 去掉，另一台 Iridium 跑的 422 `far_nick`；`on` 是唤醒（整份替换，`docs/channels.md`“唤醒”），频道里任何成员都能改任何 agent 的；回答的 `warn` 是订阅连成的圈 |
 | `DELETE /v1/internal/channels/{id}/members/{member}` | 移出（退订）一个 agent（`agent:<会话>`，别的 400），它的会话照旧；频道自己的 agent 移不出（422 `no_such_member`）；只给人 |
 | `GET /v1/internal/sessions/{id}/injections` | 频道给过这个 agent 什么，新的在前：`Injection {id, seq, input, at, record}` |
 

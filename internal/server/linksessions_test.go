@@ -128,7 +128,7 @@ func TestFarMember(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("members: %+v", ms.Members)
 	}
-	far, nick := ms.Members[i].Session, ms.Members[i].Nick
+	far, nick := ms.Members[i].Session, ms.Members[i].Call
 	if ms.Members[i].Iridium != rm.App {
 		t.Fatalf("not at A: %+v", ms.Members[i])
 	}
@@ -253,7 +253,7 @@ func TestFarAgentIr(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("members: %+v", ms.Members)
 	}
-	far, nick := ms.Members[i].Session, ms.Members[i].Nick
+	far, nick := ms.Members[i].Session, ms.Members[i].Call
 	// Out of a turn of B's: here, where B's channel is none.
 	a.wantSat(422, "agent-in:"+far, "message.create", map[string]any{"channel_id": ch, "content": "lost"}, nil)
 	b.send("web", ch, api.Send{Text: "@" + nick + " HOLD"})
@@ -267,7 +267,7 @@ func TestFarAgentIr(t *testing.T) {
 	}
 	var sent []map[string]any
 	a.wantSat(200, "agent-in:"+far, "message.create", map[string]any{"channel_id": ch, "content": "from its ir"}, &sent)
-	b.waitSaid("web", ch, "@"+nick, "from its ir")
+	b.waitSaid("web", ch, "@"+b.s.ch.Shown(far), "from its ir") // its model's name, as A tells it now
 	// What it reads is B's channel too.
 	var page struct {
 		Data []struct {
@@ -327,7 +327,7 @@ func TestFarUsageCounted(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("members: %+v", ms.Members)
 	}
-	far, nick := ms.Members[i].Session, ms.Members[i].Nick
+	far, nick := ms.Members[i].Session, ms.Members[i].Call
 	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
 	b.waitSaid("web", ch, "@"+nick, "ok:", "ping")
 	whose := a.s.drivenFor(far)

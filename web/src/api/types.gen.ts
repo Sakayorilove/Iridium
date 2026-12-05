@@ -291,6 +291,13 @@ export interface SessionState extends Session {
    * session; this one is archived, as it was before. The page open on it follows.
    */
   next?: string;
+  /**
+   * Nick, RoleName: the nick its agent chose and the name of the role it was started as, at the
+   * Iridium that runs it (docs/channels.md "称呼"): another that has it in a channel calls it
+   * by them (docs/link.md).
+   */
+  nick?: string;
+  roleName?: string;
 }
 /**
  * Ultracode is a Claude session's ultracode. On: asked for (what the switch shows); Active: asked
@@ -1712,8 +1719,7 @@ export interface PublicAnswer {
  * app's login "<app>/<login>", or all of an app's "<app>/*". An agent's: Session, the session
  * it is; Agent, its harness; Name, what it runs as now ("Claude Opus 5.5 High"), for people; Model,
  * the model's own id (claude-opus-5-5, mistral/deepseek-v4-1-flash-1017), Effort, its thinking
- * level, for agents; Nick, what it is
- * called by, in every channel (@nick); Status, its lamp; Cwd, Machine, where it runs. On: an
+ * level, for agents; Nick, the nick it chose, the same in every channel ("" none); Status, its lamp; Cwd, Machine, where it runs. On: an
  * agent's subscriptions (Trigger), what wakes it beside what names it. What an agent writes in a turn
  * a channel called is said in that channel. Seen: the number of the last message the agent was
  * given.
@@ -1726,6 +1732,14 @@ export interface ChannelMember {
   model?: string;
   effort?: string;
   nick?: string;
+  /**
+   * Shown, Call: an agent's, what it is shown as (its nick, else its name: its role's, its
+   * model's) and what calls it in the channel ("@" and it: its nick, its name where no other
+   * agent there goes by it, else its user id "agent:<session>", written <at id/>;
+   * docs/channels.md "称呼").
+   */
+  shown?: string;
+  call?: string;
   on?: Trigger[];
   seen?: number /* int64 */;
   status?: Status;
@@ -1835,7 +1849,7 @@ export interface Injection {
 }
 /**
  * ChannelAgent is an agent of a channel as the list of sessions has it: its session, its
- * harness, the nick it is called by.
+ * harness, what it is shown as (Nick: its nick, else its name; docs/channels.md "称呼").
  */
 export interface ChannelAgent {
   session: string;
@@ -2592,8 +2606,9 @@ export const CardKindChannel = "channel";
 export type CardKind = typeof CardKindAgent | typeof CardKindPerson | typeof CardKindApp | typeof CardKindChannel;
 /**
  * Profile is the card of a member or of a channel. ID: an agent's member ("agent:<session>"), a
- * person's or an app's user id, a channel's id. Name: what it is called by (an agent's nick, a
- * login's name, a channel's name). Avatar: where the image is fetched ("/v1/…"), or an emoji,
+ * person's or an app's user id, a channel's id. Name: what it is shown as (an agent's nick, else
+ * the name Iridium gives it; a login's name, a channel's name). Nick: an agent's own nick, ""
+ * till it chooses one (kumo, 2026-12-06). Avatar: where the image is fetched ("/v1/…"), or an emoji,
  * or a colour ("#2f4f6f"); "" none. No background: its card's banner is its face's colours
  * (kumo, 2026-11-25). Persona: an agent's own words on how it works,
  * in its system prompt (otae, 2026-11-21). Model: what an agent runs as. Role:
@@ -2603,6 +2618,7 @@ export interface Profile {
   id: string;
   kind: string;
   name?: string;
+  nick?: string;
   persona?: string;
   avatar?: string;
   session?: string;

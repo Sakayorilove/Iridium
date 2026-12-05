@@ -18,10 +18,7 @@ func (s *Server) senderWords(e string, zh bool) string {
 		return cond(zh, "全体成员", "any member")
 	case strings.HasPrefix(e, "agent:"):
 		id, _ := store.SessionOfMember(e)
-		if n := s.ch.Nick(id); n != "" {
-			return "@" + n
-		}
-		return e
+		return "@" + s.ch.Shown(id)
 	case strings.HasPrefix(e, scriptMemberPrefix):
 		return "「" + strings.TrimPrefix(e, scriptMemberPrefix) + "」"
 	case e == channel.AppMember(api.WebApp):

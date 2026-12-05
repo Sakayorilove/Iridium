@@ -38,6 +38,15 @@ describe("a mention put in", () => {
     expect(quoteAt({ author: { kind: "iridium" } }, false)).toBeUndefined();
     expect(quoteAt({ author: { kind: "agent", session: "s", nick: "", name: "Pi" } }, false)).toBeUndefined();
   });
+  test("an agent with no nick, its name another's too: called by its user id, as <at id/> (docs/channels.md 称呼)", () => {
+    const agent: Msg = { n: 1, text: "", files: [], author: { kind: "agent", session: "s1", nick: "Opus 5.5", name: "Opus 5.5 High" } };
+    const rows = [{ session: "s1", nick: "Opus 5.5", call: "agent:s1" }];
+    expect(quoteAt(agent, false, rows)).toBe("agent:s1");
+    expect(quoteAt(agent, false, [{ session: "s1", nick: "Opus 5.5", call: "Opus 5.5" }])).toBe("Opus 5.5");
+    expect(insertNick("look", 0, 0, "agent:s1").text).toBe('<at id="agent:s1"/> look');
+    expect(startsAt('<at id="agent:s1"/> look', "agent:s1")).toBe(true);
+    expect(insertNick("", 0, 0, "Opus 5.5").text).toBe("@Opus 5.5 ");
+  });
 });
 
 describe("members named in the composer's box", () => {
@@ -53,6 +62,17 @@ describe("members named in the composer's box", () => {
     // Not named without the list of names, nor as part of a longer word.
     expect(boxed("hi @pi", []).refs).toEqual([]);
     expect(boxed("hi @pix", names).refs).toEqual([]);
+  });
+  test("an agent called by its id is shown by its name, the tag sent underneath", () => {
+    const ids = [...names, { id: "agent:s1", shown: "Opus 5.5" }];
+    const words = '<at id="agent:s1"/> look';
+    const b = boxed(words, ids);
+    expect(b.value).toBe("@Opus 5.5 look");
+    expect(b.refs).toMatchObject([{ from: 0, to: 9, at: 0, end: 19, m: { kind: "nick", nick: "Opus 5.5" } }]);
+    expect(wordsAt(b, 10)).toBe(20);
+    // One Backspace takes it whole; letters typed after it stay after the tag.
+    expect(edited(words, "@Opus 5. look", 8, ids)).toEqual({ words: " look", caret: 0 });
+    expect(edited(words, "@Opus 5.5 lookx", 15, ids)).toEqual({ words: words + "x", caret: 15 });
   });
   test("an edit touching one takes it whole; a letter typed inside goes after it", () => {
     expect(edited("hi @pi x", "hi @p x", 5, names)).toEqual({ words: "hi  x", caret: 3 });

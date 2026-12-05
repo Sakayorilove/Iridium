@@ -440,10 +440,11 @@ var termWait = 10 * time.Second
 // termOpen opens a terminal of cols by rows at computer ("" Iridium's own) for c, running line
 // ("": a shell) in cwd ("": the home there). errNoTerm where none opens.
 func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd string, cols, rows int) (*term.Terminal, error) {
-	// Who opened it, as shown: an agent by its nick, not the login its turn is for.
+	// Who opened it, as shown: an agent as it is shown (its nick, else its name), not the login
+	// its turn is for.
 	by := c.Name
 	if c.session != "" && s.ch != nil {
-		by = cmp.Or(s.ch.Nick(c.session), by)
+		by = cmp.Or(s.ch.Shown(c.session), by)
 	}
 	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: c.ID(), Session: c.session}
 	// An agent's (its command line, its shell): nothing pages in it.

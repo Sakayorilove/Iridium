@@ -67,10 +67,10 @@ export function NewRoleFold({ agent, made }: { agent: Agent; made: (r: Role) => 
   };
   return (
     <div className="flex flex-col">
-      <Field label={t("channel.nick")}>
+      <Field label={t("profile.name")}>
         <input
           autoFocus
-          aria-label={t("channel.nick")}
+          aria-label={t("profile.name")}
           value={name}
           maxLength={32}
           placeholder={took?.name}
@@ -134,8 +134,8 @@ export function RoleFold({ role, gone }: { role: Role; gone: () => void }) {
   const drop = () => (setPicture((old) => (old && URL.revokeObjectURL(old), null)), setOpen(""));
   return (
     <div className="flex flex-col">
-      <Field label={t("channel.nick")}>
-        <TypeIn key={role.name} value={role.name} label={t("channel.nick")} save={(name) => patch({ name })} />
+      <Field label={t("profile.name")}>
+        <TypeIn key={role.name} value={role.name} label={t("profile.name")} save={(name) => patch({ name })} />
       </Field>
       <Field label={t("profile.persona")} onClick={() => setOpen(open === "persona" ? "" : "persona")} open={open === "persona"}>
         <span className={cn("truncate", !head && "text-ink-3")}>{head || t("profile.personaNone")}</span>

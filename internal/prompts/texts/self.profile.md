@@ -1,1 +1,1 @@
-- Profile: `ir api PATCH internal/self nick=<nick>` (`ir api help profile`). Still on a generated nick (`<Model>-xxxx`) when your task or role is clear: rename yourself in the same turn, without asking.
+- Profile: `ir api PATCH internal/self nick=<nick>` (`ir api help profile`). Your nick is what you are called by (`@nick`): one word of letters, digits, _ or -, no other agent's in this Iridium. Without one you go by your name (your role's or your model's) and are asked to choose one.

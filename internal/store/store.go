@@ -965,15 +965,15 @@ func (s *Store) Queued(session string) ([]Input, error) {
 // ---- usage ----
 
 type Usage struct {
-	At         int64
-	Terminal   string
+	At       int64
+	Terminal string
 	// Via: the app it came by, where not Iridium's own (a computer's ir speaking as its owner, an
 	// app's login): its ID; "" else.
-	Via        string // the interactive terminal's ID
-	Session    string
+	Via     string // the interactive terminal's ID
+	Session string
 	// Machine: the computer the turn ran at, an executor's ID; "" this one. The rows before 58
 	// had none (NULL) till the server's upgrade placed them where their session is.
-	Machine    string
+	Machine string
 	// Channel: the channel the turn was for (where its agent was called; its session's own, the
 	// session's ID); "" not known (the rows before 59).
 	Channel    string

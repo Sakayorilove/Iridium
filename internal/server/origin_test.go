@@ -73,7 +73,7 @@ func (r *restartRig) up() (*live, func()) {
 		t.Fatal(err)
 	}
 	srv = New(r.cfg, m, h, t.Logf)
-	srv.ch.Numbered = true
+	srv.ch.GiveNick = testNicks(srv)
 	tcp, unix, err := srv.Listen()
 	if err != nil {
 		t.Fatal(err)

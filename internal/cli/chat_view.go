@@ -367,7 +367,7 @@ func (c *chat) status(w int) tui.Line {
 			continue
 		}
 		uid := "agent:" + a.Session
-		nick := tui.S(cmpStr(a.Nick, string(a.Agent)), tui.Bold|authorColor(uid))
+		nick := tui.S(cmpStr(a.Shown, a.Nick, string(a.Agent)), tui.Bold|authorColor(uid))
 		switch {
 		case st.Status == api.StatusWaiting:
 			l = append(l, tui.S("   ● ", tui.Accent), nick, tui.S(" 等你确认", 0))
@@ -523,7 +523,7 @@ func (c *chat) askLines(w int) []tui.Line {
 		for _, q := range c.states[a.Session].Asks {
 			if q.Card != nil {
 				asks = append(asks, q)
-				who = append(who, cmpStr(a.Nick, string(a.Agent)))
+				who = append(who, cmpStr(a.Shown, a.Nick, string(a.Agent)))
 			}
 		}
 	}

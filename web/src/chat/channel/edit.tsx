@@ -148,9 +148,11 @@ export function EditBody({ editing, back, done }: { editing: Editing; back?: () 
           </div>
           <Field
             label={t(agent ? "channel.nick" : "profile.name")}
-            value={name}
+            // An agent's own nick, none till it chooses one: its name meanwhile, as it is shown.
+            value={agent ? (p.nick ?? "") : name}
+            placeholder={agent ? name : undefined}
             max={agent ? 32 : 80}
-            bad={(v) => (!v.trim() ? " " : agent && !validNick(v) ? t("channel.nickBad") : "")}
+            bad={(v) => (agent ? (v && !validNick(v) ? t("channel.nickBad") : "") : !v.trim() ? " " : "")}
             save={(v) => save(agent ? { nick: v } : { name: v.trim() })}
             explain={memberError}
           />

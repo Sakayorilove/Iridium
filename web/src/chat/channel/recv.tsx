@@ -70,7 +70,7 @@ export function useRecvGroups(channel: string, skip?: string): RecvGroups {
     const agent = m.agent ?? "claude";
     main.push({
       entry: m.member,
-      label: `@${m.nick || agentName(agent)}`,
+      label: `@${m.shown || m.nick || agentName(agent)}`,
       face: (
         <span className="grid size-4 shrink-0 place-items-center rounded-full bg-fill">
           <Face id={m.session} agent={agent} size={16} logo={10} />
@@ -110,7 +110,7 @@ export function useRecvOptions(channel: string, skip?: string): RecvOption[] {
     const agent = m.agent ?? "claude";
     out.push({
       entry: m.member,
-      label: `@${m.nick || agentName(agent)}`,
+      label: `@${m.shown || m.nick || agentName(agent)}`,
       face: (
         <span className="grid size-4 shrink-0 place-items-center rounded-full bg-fill">
           <Face id={m.session} agent={agent} size={16} logo={10} />
@@ -130,7 +130,7 @@ export function useRecvName(channel: string): (entry: string) => string {
     if (entry === "*") return t("channel.recvEveryone");
     if (entry.startsWith("agent:")) {
       const m = members?.members.find((x) => x.member === entry);
-      return `@${m?.nick || (m?.agent ? agentName(m.agent) : entry.slice(6, 14))}`;
+      return `@${m?.shown || m?.nick || (m?.agent ? agentName(m.agent) : entry.slice(6, 14))}`;
     }
     return personName(entry, apps, d?.logins ?? []);
   };

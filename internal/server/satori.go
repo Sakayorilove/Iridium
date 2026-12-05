@@ -16,6 +16,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
@@ -529,14 +530,16 @@ func (b satoriBackend) Member(c satori.Caller, id string) bool {
 	return b.s.named(callerAs(c), id)
 }
 
-// Named are the names words may call in session id (satori.Namer): its agents by their nicks
-// there, the logins that see it by their names (ats.go persons).
+// Named are the names words may call in session id (satori.Namer): its agents by what calls
+// them there (channel.Service.Call; one called by its user id needs no name), the logins that
+// see it by their names (ats.go persons).
 func (b satoriBackend) Named(id string) []satori.Mention {
 	var out []satori.Mention
 	if b.s.ch != nil {
-		for _, a := range b.s.ch.Agents(id) {
-			if n := b.s.ch.Nick(a); n != "" {
-				out = append(out, satori.Mention{Name: n, ID: store.AgentMember(a)})
+		ms, _ := b.s.ch.Named(id)
+		for _, m := range ms {
+			if m.Agent() && m.Call != deliver.IDCall(m.Session) {
+				out = append(out, satori.Mention{Name: m.Call, ID: m.Member})
 			}
 		}
 	}

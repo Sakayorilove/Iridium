@@ -732,7 +732,7 @@ func (c *chat) choices(lv string) []item {
 			if only != nil && !only(st) {
 				continue
 			}
-			its = append(its, then(a.Session, cmpStr(a.Nick, string(a.Agent))))
+			its = append(its, then(a.Session, cmpStr(a.Shown, a.Nick, string(a.Agent))))
 		}
 	}
 	switch cmd {
@@ -790,7 +790,7 @@ func (c *chat) choices(lv string) []item {
 			if m.Session == "" {
 				continue
 			}
-			nick := cmpStr(m.Nick, string(m.Agent))
+			nick := cmpStr(m.Shown, m.Nick, string(m.Agent))
 			st := c.states[m.Session]
 			its = append(its, item{label: nick, desc: strings.TrimSpace(statusWord(st.Status) + "   " + c.modelTag("agent:"+m.Session)), level: "member@" + m.Session})
 		}
@@ -814,9 +814,9 @@ func (c *chat) choices(lv string) []item {
 				mem = m
 			}
 		}
-		nick := cmpStr(mem.Nick, string(mem.Agent))
+		nick := cmpStr(mem.Shown, mem.Nick, string(mem.Agent))
 		st := c.states[sid]
-		its = append(its, item{label: "@ " + nick, desc: "提及", run: func() { c.ed.Insert("@" + nick + " ") }})
+		its = append(its, item{label: "@ " + nick, desc: "提及", run: func() { c.ed.Insert(atWords(cmpStr(mem.Call, nick)) + " ") }})
 		if busy(st.Status) || st.Status == api.StatusWaiting {
 			its = append(its, item{label: "停止", run: func() { c.stop(sid) }})
 		}
@@ -903,30 +903,31 @@ func (c *chat) mentionItems() []item {
 	}
 	seen := map[string]bool{}
 	var its []item
-	put := func(name, desc string) {
+	put := func(name, words, desc string) {
 		if name == "" || seen[name] {
 			return
 		}
 		seen[name] = true
 		its = append(its, item{label: name, desc: desc, run: func() {
 			rs := []rune(c.ed.Text())
-			ins := []rune("@" + name + " ")
+			ins := []rune(words + " ")
 			out := append(append(append([]rune{}, rs[:at]...), ins...), rs[c.ed.Cursor():]...)
 			c.ed.Set(string(out))
 			c.ed.SetCursor(at + len(ins))
 		}})
 	}
 	for _, m := range c.agents() {
-		put(cmpStr(m.Nick, string(m.Agent)), strings.TrimSpace(statusWord(c.states[m.Session].Status)+"   "+c.modelTag("agent:"+m.Session)))
+		name := cmpStr(m.Shown, m.Nick, string(m.Agent))
+		put(name, atWords(cmpStr(m.Call, name)), strings.TrimSpace(statusWord(c.states[m.Session].Status)+"   "+c.modelTag("agent:"+m.Session)))
 	}
 	for _, m := range c.members.Members {
 		if m.Session == "" && !strings.HasPrefix(m.Member, "agent:") && !strings.HasSuffix(m.Member, "/*") && m.Member != c.members.Me {
-			put(m.Name, "成员")
+			put(m.Name, "@"+m.Name, "成员")
 		}
 	}
 	for _, v := range c.viewers {
 		if v.Member != c.members.Me {
-			put(v.Name, "正在看")
+			put(v.Name, "@"+v.Name, "正在看")
 		}
 	}
 	return filter(its, q)
@@ -961,7 +962,7 @@ func (c *chat) levelName(lv string) string {
 	if sid != "" && (len(c.agents()) > 1 || cmd == "member" || cmd == "remove") {
 		for _, a := range c.agents() {
 			if a.Session == sid {
-				name += " › " + cmpStr(a.Nick, string(a.Agent))
+				name += " › " + cmpStr(a.Shown, a.Nick, string(a.Agent))
 			}
 		}
 	}

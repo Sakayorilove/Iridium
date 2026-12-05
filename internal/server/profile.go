@@ -266,7 +266,7 @@ func persona(v string) (string, error) {
 func (s *Server) agentProfile(id string) api.Profile {
 	key := store.ChannelProfileKey(id)
 	p := s.st.Profile(key)
-	out := api.Profile{ID: store.AgentMember(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Nick(id), Persona: p.Persona, Role: s.st.RoleOf(id)}
+	out := api.Profile{ID: store.AgentMember(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Shown(id), Nick: s.ch.Nick(id), Persona: p.Persona, Role: s.st.RoleOf(id)}
 	st, err := s.ss.State(id)
 	if err == nil {
 		out.Agent, out.Status = st.Agent, st.Status
@@ -363,7 +363,7 @@ func (s *Server) profileNote(c caller, ch, member, nick string, what []string) {
 	}
 	ev := channel.Event{Type: "profile", Member: member, Nick: nick, What: what, By: s.satoriUser(c).Name}
 	if c.session != "" {
-		ev.By = cmp.Or(s.ch.Nick(c.session), ev.By)
+		ev.By = cmp.Or(s.ch.Shown(c.session), ev.By)
 	}
 	// The line before, if it is of the same card by the same one and nothing came after: one line.
 	if end := s.ch.End(ch); end > 0 {
@@ -415,14 +415,15 @@ func (s *Server) patchAgent(c caller, id, in string, p api.ProfilePatch) error {
 	}
 	var what []string
 	nick := cmp.Or(p.Nick, p.Name)
-	was := s.ch.Nick(id)
+	was, wasShown := s.ch.Nick(id), s.ch.Shown(id)
 	if nick != nil && *nick != was {
-		if !deliver.ValidNick(*nick) {
+		if *nick != "" && !deliver.ValidNick(*nick) {
 			return channel.ErrNick
 		}
 		if err := s.ch.SetNick(id, *nick); err != nil {
 			return err
 		}
+		s.m.Refresh([]string{id}) // its state carries its nick (another Iridium reads it)
 		what = append(what, "nick")
 	}
 	key := store.ChannelProfileKey(id)
@@ -457,14 +458,15 @@ func (s *Server) patchAgent(c caller, id, in string, p api.ProfilePatch) error {
 	if c.session != "" {
 		s.toldNow(c.session, store.AgentMember(id), what...)
 	}
-	if slices.Contains(what, "nick") && was != "" {
+	if slices.Contains(what, "nick") {
+		now := s.ch.Shown(id)
 		for _, ch := range s.noteChannels(c, id, in) {
-			s.tellMembers(c, ch, fmt.Sprintf("@%s 改名为 @%s", was, *nick), channel.Event{Type: "rename", Member: store.AgentMember(id), Nick: *nick, From: was})
+			s.tellMembers(c, ch, fmt.Sprintf("@%s 改名为 @%s", wasShown, now), channel.Event{Type: "rename", Member: store.AgentMember(id), Nick: now, From: wasShown})
 		}
 		what = slices.DeleteFunc(what, func(w string) bool { return w == "nick" })
 	}
 	for _, ch := range s.noteChannels(c, id, in) {
-		s.profileNote(c, ch, store.AgentMember(id), s.ch.Nick(id), what)
+		s.profileNote(c, ch, store.AgentMember(id), s.ch.Shown(id), what)
 	}
 	s.cardsChanged(len(faces) > 0)
 	return nil
@@ -570,7 +572,7 @@ func (s *Server) selfPatch(w http.ResponseWriter, r *http.Request) {
 // profileFault answers with an error of a card's change.
 func (s *Server) profileFault(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, channel.ErrNick), errors.Is(err, store.ErrNickTaken):
+	case errors.Is(err, channel.ErrNick), errors.Is(err, channel.ErrNickTaken), errors.Is(err, channel.ErrFarNick):
 		s.memberFault(w, err)
 	default:
 		s.error(w, err)
@@ -1052,7 +1054,7 @@ func (s *Server) cardOf(key, name string) card {
 func (s *Server) cardsIn(ch string) map[string]card {
 	out := map[string]card{"channel:" + ch: s.cardOf(store.ChannelProfileKey(ch), s.channelName(ch))}
 	for _, id := range s.ch.Agents(ch) {
-		out[store.AgentMember(id)] = s.cardOf(store.ChannelProfileKey(id), s.ch.Nick(id))
+		out[store.AgentMember(id)] = s.cardOf(store.ChannelProfileKey(id), s.ch.Shown(id))
 	}
 	return out
 }

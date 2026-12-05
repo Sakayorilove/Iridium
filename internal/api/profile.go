@@ -11,8 +11,9 @@ const (
 )
 
 // Profile is the card of a member or of a channel. ID: an agent's member ("agent:<session>"), a
-// person's or an app's user id, a channel's id. Name: what it is called by (an agent's nick, a
-// login's name, a channel's name). Avatar: where the image is fetched ("/v1/…"), or an emoji,
+// person's or an app's user id, a channel's id. Name: what it is shown as (an agent's nick, else
+// the name Iridium gives it; a login's name, a channel's name). Nick: an agent's own nick, ""
+// till it chooses one (kumo, 2026-12-06). Avatar: where the image is fetched ("/v1/…"), or an emoji,
 // or a colour ("#2f4f6f"); "" none. No background: its card's banner is its face's colours
 // (kumo, 2026-11-25). Persona: an agent's own words on how it works,
 // in its system prompt (otae, 2026-11-21). Model: what an agent runs as. Role:
@@ -21,6 +22,7 @@ type Profile struct {
 	ID      string `json:"id"`
 	Kind    string `json:"kind"`
 	Name    string `json:"name,omitempty"`
+	Nick    string `json:"nick,omitempty"`
 	Persona string `json:"persona,omitempty"`
 	Avatar  string `json:"avatar,omitempty"`
 	Session string `json:"session,omitempty"`

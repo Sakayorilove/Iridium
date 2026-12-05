@@ -58,14 +58,15 @@ func TestSendJoinsTurn(t *testing.T) {
 		t.Fatalf("join: %+v", r)
 	}
 	t.Setenv("IRIDIUM_SESSION", other)
+	// What calls it there: two agents of one name and no nick, so its user id (agent:<session>).
 	nick := ""
-	for _, l := range strings.Split(ir("api", "GET", "internal/channels/"+ch+"/members", "--pick", "members.session,members.nick").out, "\n") {
+	for _, l := range strings.Split(ir("api", "GET", "internal/channels/"+ch+"/members", "--pick", "members.session,members.call").out, "\n") {
 		if c := strings.Split(l, "\t"); len(c) == 2 && c[0] == sid {
 			nick = c[1]
 		}
 	}
-	if nick == "" {
-		t.Fatal("the channel's agent has no nick")
+	if nick != "agent:"+sid {
+		t.Fatalf("the channel's agent is called by %q", nick)
 	}
 	if r := person(t, "api", "message.create", "channel_id="+ch, "_data.text=@"+nick+" seven HOLD"); r.code != 0 {
 		t.Fatalf("a person's: %+v", r)

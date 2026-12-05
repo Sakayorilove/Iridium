@@ -94,9 +94,10 @@ func TestCreateWithAgentIsAChannel(t *testing.T) {
 	}
 }
 
-// One an agent starts with words and a name (channel.create data.name): called by the name
-// (kumo, 2026-11-16: not claude2), the words said to it in the new channel by the agent that
-// started it, its answer said there.
+// One an agent starts with words and a name (channel.create data.name): the name is the
+// session's, not a nick (a nick is the agent's own choice, kumo 2026-12-06); the words said to
+// it in the new channel by the agent that started it, as it is called there, its answer said
+// there.
 func TestStartedIsSpokenToInItsChannel(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -113,10 +114,10 @@ func TestStartedIsSpokenToInItsChannel(t *testing.T) {
 	if len(ids) != 2 || ids[1] != starter {
 		t.Fatalf("its agents: %v", ids)
 	}
-	if nick := l.s.ch.Nick(ids[0]); nick != "子会话helper" {
+	if nick := l.s.ch.Nick(ids[0]); strings.Contains(nick, "helper") {
 		t.Errorf("its nick: %q", nick)
 	}
-	l.waitSaid("web", id, "@子会话helper say hi")
+	l.waitSaid("web", id, "@"+l.s.ch.Call(id, ids[0])+" say hi")
 	l.waitSaid("web", id, "ok: #", "say hi")
 	for _, w := range l.said("web", parent) {
 		if strings.Contains(w, "say hi") {

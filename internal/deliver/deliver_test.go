@@ -31,10 +31,48 @@ func TestMentions(t *testing.T) {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
 	}
+	// A name has what a nick may not (a space, a dot; an agent's user id, a colon): the longest
+	// that fits is named.
+	names := []string{"Opus 5.5", "Opus", "agent:s-1"}
+	for text, want := range map[string]string{
+		"@Opus 5.5 look":       "Opus 5.5",
+		"@opus look":           "Opus",
+		"@Opus 5.55":           "Opus",
+		"ask @agent:s-1, then": "agent:s-1",
+		"@agent:s-12":          "",
+	} {
+		if got := strings.Join(Mentions(text, names), " "); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
 	for n, ok := range map[string]bool{"claude2": true, "审稿": true, "a b": false, "": false, "a@b": false, "x-y_z": true} {
 		if ValidNick(n) != ok {
 			t.Errorf("ValidNick(%q) != %v", n, ok)
 		}
+	}
+}
+
+// What calls each agent of a channel: its nick; else its name, where no other goes by it; else
+// its user id. Names are not unique; a nick that is two agents' (one another Iridium's) is
+// neither's.
+func TestCalls(t *testing.T) {
+	got := Calls([]Named{
+		{Session: "a", Nick: "Rin", Name: "Opus 5.5"},
+		{Session: "b", Name: "Opus 5.5"},
+		{Session: "c", Name: "Opus 5.5"},
+		{Session: "d", Name: "克劳德大小姐"},
+		{Session: "e", Name: "rin"},
+		{Session: "f", Nick: "Mio", Name: "Haiku"},
+		{Session: "g", Nick: "mio", Name: "Sonnet"},
+		{Session: "h", Name: "全体成员"},
+	})
+	want := []string{"Rin", "agent:b", "agent:c", "克劳德大小姐", "agent:e", "Haiku", "Sonnet", "agent:h"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("%q, want %q", got, want)
+	}
+	agents := []Agent{{Session: "a", Call: "Rin"}, {Session: "b", Call: "agent:b"}, {Session: "d", Call: "克劳德大小姐"}}
+	if got := strings.Join(Called("@rin @agent:b, @克劳德大小姐 and @agent:a", agents), " "); got != "a b d" {
+		t.Errorf("called: %q", got)
 	}
 }
 
@@ -92,7 +130,7 @@ func TestRoute(t *testing.T) {
 // A reaction goes to whom a message that names nobody would: those whose receive set has its
 // author; an agent's only to those subscribed to it, never to itself.
 func TestReacts(t *testing.T) {
-	agents := []Agent{{Session: "a", Nick: "a", On: of("*")}, {Session: "b", Nick: "b", On: nil}, {Session: "c", Nick: "c", On: of("agent:a", "ir_web/kumo")}}
+	agents := []Agent{{Session: "a", Call: "a", On: of("*")}, {Session: "b", Call: "b", On: nil}, {Session: "c", Call: "c", On: of("agent:a", "ir_web/kumo")}}
 	for _, tc := range []struct {
 		from From
 		want string

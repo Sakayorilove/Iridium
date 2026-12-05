@@ -638,8 +638,12 @@ func (s *Store) Nicks() (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// SetNick makes nick session's; ErrNickTaken if another session has it.
+// SetNick makes nick session's ("": it has none); ErrNickTaken if another session has it.
 func (s *Store) SetNick(session, nick string) error {
+	if nick == "" {
+		_, err := s.db.Exec(`DELETE FROM agent_nicks WHERE session = ?`, session)
+		return err
+	}
 	var other string
 	err := s.db.QueryRow(`SELECT session FROM agent_nicks WHERE nick = ? COLLATE NOCASE AND session != ?`, nick, session).Scan(&other)
 	if err == nil {

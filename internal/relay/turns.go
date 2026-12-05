@@ -153,7 +153,7 @@ func (r *Relay) closeCalls(id string, over []route.Call) {
 			continue
 		}
 		done[c.Channel] = true
-		nick := r.log.Nick(id)
+		nick := r.log.Shown(id)
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
 		// (kumo, 2026-11-15: not a bare 无回复), as its agent told it, or its record has it.
 		why, words := cmp.Or(errorWords(r.host.Mask(r.halts.why(id))), r.turnError(id)), ""
@@ -174,7 +174,7 @@ func (r *Relay) closeCalls(id string, over []route.Call) {
 		}
 		r.out.Note(c.Channel, "@"+nick+" "+words, "", &ev)
 		// Started by another agent for this channel: that one is told too, unless it stopped it.
-		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && ev.By == "@"+cmp.Or(r.log.Nick(sp.By), sp.By)) {
+		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && ev.By == "@"+r.log.Shown(sp.By)) {
 			r.tellSilent(sp.By, id, nick, c)
 		}
 	}

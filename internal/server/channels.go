@@ -81,7 +81,7 @@ func (s *Server) channelOf(id string) (agents []api.ChannelAgent, in []string) {
 		ms, _ := s.ch.Members(id)
 		for _, m := range ms {
 			if m.Agent() {
-				agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: m.Nick})
+				agents = append(agents, api.ChannelAgent{Session: m.Session, Nick: s.ch.Shown(m.Session)})
 			}
 		}
 	}
@@ -193,15 +193,6 @@ func memberOf(c caller) string {
 	return channel.PersonMember(c.App, c.Login)
 }
 
-// harnessOf names session's harness, for a nick.
-func (s *Server) harnessOf(id string) string {
-	st, err := s.ss.State(id)
-	if err != nil {
-		return ""
-	}
-	return string(st.Agent)
-}
-
 // seeingChannel is the channel ch names (its id, the start of it, or self: the caller's own) if
 // c sees it.
 func (s *Server) seeingChannel(c caller, ch string) (string, *api.SessionState, error) {
@@ -221,7 +212,7 @@ func (s *Server) seeingChannel(c caller, ch string) (string, *api.SessionState, 
 
 // membersOf are channel ch's members as the API gives them.
 func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
-	ms, err := s.ch.Members(ch)
+	ms, err := s.ch.Named(ch)
 	if err != nil {
 		return api.ChannelMembers{}, err
 	}
@@ -229,7 +220,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 	for _, m := range ms {
 		am := api.ChannelMember{Member: m.Member, Session: m.Session, Nick: m.Nick, Seen: m.Seen}
 		if m.Agent() {
-			am.On = m.On()
+			am.On, am.Shown, am.Call = m.On(), m.Shown(), m.Call
 			if st, err := s.ss.State(m.Session); err == nil {
 				am.Agent, am.Status, am.Cwd, am.Machine, am.Iridium = st.Agent, st.Status, st.Cwd, st.Machine, st.Iridium
 				s.keepChoices(st)
@@ -267,6 +258,10 @@ func (s *Server) memberFault(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "bad_on", err.Error())
 	case errors.Is(err, channel.ErrNick), errors.Is(err, channel.ErrPeople):
 		refuse(w, http.StatusBadRequest, "bad_request", err.Error())
+	case errors.Is(err, channel.ErrNickTaken):
+		refuse(w, http.StatusConflict, "nick_taken", err.Error())
+	case errors.Is(err, channel.ErrFarNick):
+		refuse(w, http.StatusUnprocessableEntity, "far_nick", err.Error())
 	case errors.Is(err, channel.ErrNoMember):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_member", err.Error())
 	case errors.Is(err, channel.ErrMember):
@@ -312,14 +307,15 @@ func (s *Server) memberAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m, ok := s.memberRow(ch, store.AgentMember(id)); ok {
-		seq := s.tellMembers(c, ch, fmt.Sprintf("@%s 加入了频道", m.Nick), channel.Event{Type: "join", Member: m.Member, Nick: m.Nick, Name: s.agentName(id)})
+		shown := s.ch.Shown(id)
+		seq := s.tellMembers(c, ch, fmt.Sprintf("@%s 加入了频道", shown), channel.Event{Type: "join", Member: m.Member, Nick: shown, Name: s.agentName(id)})
 		switch {
 		case strings.TrimSpace(req.Text) != "":
 			// Invited with words (an agent bringing one in to work with: kumo, 2026-11-16): said
 			// by the one inviting, calling it, as any message there is.
-			if _, err := s.sendAs(ctx, c, s.fromOf(c, ""), ch, api.Send{Text: "@" + m.Nick + " " + req.Text}); err != nil {
+			if _, err := s.sendAs(ctx, c, s.fromOf(c, ""), ch, api.Send{Text: callWords(s.ch.Call(ch, id)) + " " + req.Text}); err != nil {
 				// It is in all the same; the words were not said (409 behind: read, then say them).
-				s.logf("server: channel %s: the words for @%s: %v", ch, m.Nick, err)
+				s.logf("server: channel %s: the words for @%s: %v", ch, shown, err)
 				s.membersChanged()
 				s.memberFault(w, err)
 				return
@@ -395,7 +391,11 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 	// Its nick with the joining: one that does not join keeps the nick it had.
 	m, err := channel.Member{}, s.ring(ch, store.AgentMember(id), req.On)
 	if err == nil {
-		m, err = s.ch.Join(ch, id, req.On, req.Nick, s.harnessOf)
+		nick := req.Nick
+		if _, far := s.farOf(id); far {
+			nick = "" // its nick is the other Iridium's: asked for there (farMember)
+		}
+		m, err = s.ch.Join(ch, id, req.On, nick)
 	}
 	if err != nil {
 		if started {
@@ -411,7 +411,7 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		}
 		return "", err
 	}
-	s.logf("server: channel %s: %s joined as @%s (%s)", ch, id, m.Nick, m.Triggers)
+	s.logf("server: channel %s: %s joined as @%s (%s)", ch, id, s.ch.Call(ch, id), m.Triggers)
 	s.m.Refresh([]string{ch, id})
 	return id, nil
 }
@@ -483,7 +483,7 @@ func (s *Server) lastSaid(m channel.Message) *api.LastSaid {
 	}
 	last := &api.LastSaid{Role: "user", Text: head(text, 200), From: m.Name, At: m.At}
 	if id, agent := store.SessionOfMember(m.Author); agent {
-		last.Role, last.From, last.Nick = "assistant", "", cmp.Or(s.ch.Nick(id), m.Name)
+		last.Role, last.From, last.Nick = "assistant", "", s.ch.Shown(id)
 	} else if app, login, ok := strings.Cut(m.Author, "/"); ok {
 		last.FromTerminal = botUser(app, login) // another app's login: "<app>/<login>" (kumo #270)
 	} else {
@@ -555,10 +555,10 @@ func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession
 	// Made by an agent's ir: that agent is in it, as whoever makes a group is (kumo, 2026-12-04);
 	// an agent speaks only where it is a member (kumo, 2026-12-06).
 	if st, e := s.ss.State(c.session); c.session != "" && e == nil && !st.Archived && !st.Subagent && !st.Channel {
-		if m, e := s.ch.Join(id, c.session, nil, "", s.harnessOf); e != nil {
+		if _, e := s.ch.Join(id, c.session, nil, ""); e != nil {
 			s.logf("server: channel %s: %s, which made it, is not in it: %v", id, c.session, e)
 		} else {
-			s.logf("server: channel %s: %s, which made it, is in it as @%s", id, c.session, m.Nick)
+			s.logf("server: channel %s: %s, which made it, is in it", id, c.session)
 			s.membersChanged()
 		}
 	}
@@ -1012,11 +1012,9 @@ func (s *Server) agentName(id string) string {
 // those that only read words) with ev, which c did.
 func (s *Server) tellMembers(c caller, ch, text string, ev channel.Event) int64 {
 	ev.By = s.satoriUser(c).Name
-	// An agent's ir: the agent, by its nick (not the app its session was opened from).
+	// An agent's ir: the agent, as it is shown (not the app its session was opened from).
 	if c.session != "" {
-		if nick := s.ch.Nick(c.session); nick != "" {
-			ev.By = nick
-		}
+		ev.By = s.ch.Shown(c.session)
 	}
 	return s.sat.Note(ch, text, c.ID(), &ev)
 }
@@ -1115,13 +1113,16 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 		s.memberFault(w, err)
 		return
 	}
-	if was.Nick != "" && now.Nick != was.Nick {
-		s.tellMembers(c, ch, fmt.Sprintf("@%s 改名为 @%s", was.Nick, now.Nick), channel.Event{Type: "rename", Member: now.Member, Nick: now.Nick, From: was.Nick})
+	if now.Agent() && now.Nick != was.Nick {
+		s.m.Refresh([]string{now.Session}) // its state carries its nick (another Iridium reads it)
+		from, to := cmp.Or(was.Nick, s.ch.Name(now.Session)), s.ch.Shown(now.Session)
+		s.tellMembers(c, ch, fmt.Sprintf("@%s 改名为 @%s", from, to), channel.Event{Type: "rename", Member: now.Member, Nick: to, From: from})
 	}
 	var warn []string
 	if now.Agent() && was.Triggers != now.Triggers {
 		on := now.On()
-		s.tellMembers(c, ch, fmt.Sprintf("@%s 唤醒：%s", now.Nick, s.onWords(on)), channel.Event{Type: "wake", Member: now.Member, Nick: now.Nick, On: on})
+		shown := s.ch.Shown(now.Session)
+		s.tellMembers(c, ch, fmt.Sprintf("@%s 唤醒：%s", shown, s.onWords(on)), channel.Event{Type: "wake", Member: now.Member, Nick: shown, On: on})
 		s.readsChanged(ch) // the channel's own agent: how far it has read depends on it
 		warn = s.loops(ch, now.Member)
 	}
@@ -1345,7 +1346,7 @@ func (s *Server) readsOf(ch string) api.ChannelReads {
 		if !m.Agent() {
 			continue
 		}
-		rd := api.Reader{Member: m.Member, Nick: m.Nick, Seq: m.Seen}
+		rd := api.Reader{Member: m.Member, Nick: s.ch.Shown(m.Session), Seq: m.Seen}
 		if st, err := s.ss.State(m.Session); err == nil {
 			rd.Agent, rd.Name = st.Agent, s.sessionName(st)
 		}
@@ -1856,4 +1857,13 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	s.membersChanged()
 	reply(w, http.StatusOK, out)
+}
+
+// callWords are the words that call an agent whose call in a channel is call (channel.Service.
+// Call): "@" and it; its user id as Satori's <at id="agent:<session>"/>.
+func callWords(call string) string {
+	if strings.HasPrefix(call, "agent:") {
+		return `<at id="` + call + `"/>`
+	}
+	return "@" + call
 }

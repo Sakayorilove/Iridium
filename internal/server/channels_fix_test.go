@@ -955,8 +955,8 @@ func TestPeopleGatheredNotRemoved(t *testing.T) {
 	}
 }
 
-// An agent as a Satori user: its name is what it is called by (its nick, Claude-1b31 till it
-// gives itself one), what it runs as in _data.runs, never in its name (kumo, 2026-12-04).
+// An agent as a Satori user: its name is the one Iridium gives it, its nick the one it chose
+// (kumo, 2026-12-06), what it runs as in _data.runs (kumo, 2026-12-04).
 func TestAgentUserName(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -965,11 +965,12 @@ func TestAgentUserName(t *testing.T) {
 	agent := l.agentOf(ch)
 	var u satori.User
 	l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + agent}, &u)
-	if u.Name == "" || u.Name != u.Nick || u.XData == nil || u.XData.Runs == "" || u.XData.Runs == u.Name {
+	name := l.s.ch.Name(agent)
+	if u.Name == "" || u.Name != name || u.Nick != l.s.ch.Nick(agent) || u.XData == nil || u.XData.Runs == "" {
 		t.Fatalf("the agent as a user: %+v %+v", u, u.XData)
 	}
 	l.want(200, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+agent, api.MemberPatch{Nick: ptr("tester")}, nil)
-	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + agent}, &u); u.Name != "tester" || u.Nick != "tester" {
+	if l.wantSat(200, "web", "user.get", map[string]any{"user_id": "agent:" + agent}, &u); u.Name != name || u.Nick != "tester" {
 		t.Fatalf("named: %+v", u)
 	}
 }

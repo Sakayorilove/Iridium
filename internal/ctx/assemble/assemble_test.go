@@ -219,19 +219,20 @@ func TestPolicy(t *testing.T) {
 	}
 }
 
-// A typical agent's first time, for reviewers to read whole: Claude with ir at the host, a
-// default nick, called in a channel of two agents (testdata/typical.*.golden).
+// A typical agent's first time, for reviewers to read whole: Claude with ir at the host, no
+// nick yet (it goes by its model's name), called in a channel of two agents
+// (testdata/typical.*.golden).
 func TestTypicalGolden(t *testing.T) {
 	t.Parallel()
-	self := &Self{Nick: "Claude-1234", IR: true, Memory: []SelfMemory{{At: 1764000000000, From: "#12", Text: "kumo wants short UI copy"}},
-		Channels: []SelfChannel{{ID: "ch-uuid", Name: "ir 问题", At: 1764000000000, With: []string{"Codex-5678"}, Last: "build fixed"}}}
+	self := &Self{Name: "Opus 5.5", IR: true, Memory: []SelfMemory{{At: 1764000000000, From: "#12", Text: "kumo wants short UI copy"}},
+		Channels: []SelfChannel{{ID: "ch-uuid", Name: "ir 问题", At: 1764000000000, With: []string{"Haku"}, Last: "build fixed"}}}
 	in, err := System(Where{Session: "s-1", IR: true, Lang: "zh", Self: self, Auto: true, Folder: "/home/k/ir", OS: "linux"})
 	golden(t, "typical.system", in, err)
 	var p strategy.Plan
 	p.Full = []strategy.Full{{Msg: strategy.Msg{Seq: 2, Who: "kumo", Text: "CI is red since this morning", At: 3600_000}}}
-	in, err = ChannelTurn(Channel{Session: "s-1", Rename: true, ID: "ch-uuid", Name: "ir 问题", You: "Claude-1234", Pull: true,
-		Agents: []ChannelAgent{{Nick: "Claude-1234", Agent: "claude", Model: "opus"}, {Nick: "Codex-5678", Agent: "codex", Model: "gpt-5", Effort: "low", Recv: "every message"}},
-		Plan:   p}, 3, "@Claude-1234 why does the build fail?", "in-3")
+	in, err = ChannelTurn(Channel{Session: "s-1", Rename: true, ID: "ch-uuid", Name: "ir 问题", You: "Opus 5.5", Pull: true,
+		Agents: []ChannelAgent{{Nick: "Opus 5.5", Agent: "claude", Model: "opus"}, {Nick: "Haku", Agent: "codex", Model: "gpt-5", Effort: "low", Recv: "every message"}},
+		Plan:   p}, 3, "@Opus 5.5 why does the build fail?", "in-3")
 	golden(t, "typical.channel", in, err)
 }
 

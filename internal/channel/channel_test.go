@@ -31,7 +31,7 @@ func (r *records) State(id string) (*api.SessionState, error) {
 	if _, ok := r.blocks[id]; !ok {
 		return nil, errors.New("no such session")
 	}
-	return &api.SessionState{Session: api.Session{ID: id}}, nil
+	return &api.SessionState{Session: api.Session{ID: id, Agent: api.AgentClaude}, Model: "Opus 5.5"}, nil
 }
 
 func (r *records) Messages(id string, before, after int64) (api.MessagePage, error) {
@@ -58,7 +58,6 @@ func rig(t *testing.T) (*Service, *records, *store.Store) {
 	t.Cleanup(func() { st.Close() })
 	r := &records{blocks: map[string][]api.Block{}}
 	s := New(st, r, t.Logf)
-	s.Numbered = true // the nicks as the tests read them (claude2); TestDefaultNick has the others
 	return s, r, st
 }
 
@@ -184,11 +183,12 @@ func TestSearch(t *testing.T) {
 }
 
 // A session is a member of channels by subscription: its nick is its own and the same in each,
-// no two agents' alike. A session is no channel: none joins one, none is a member of one, and a
-// channel has no agent until one joins (kumo, 2026-12-06).
+// no two agents' alike; it has none till it chooses one, and goes by its name, called by it
+// where no other agent of the channel goes by it, else by its user id (kumo, 2026-12-06). A
+// session is no channel: none joins one, none is a member of one, and a channel has no agent
+// until one joins (kumo, 2026-12-06).
 func TestSubscriptions(t *testing.T) {
 	s, r, st := rig(t)
-	base := func(string) string { return "Claude" }
 	for _, id := range []string{"a", "b", "c"} {
 		r.blocks[id] = nil
 	}
@@ -203,39 +203,72 @@ func TestSubscriptions(t *testing.T) {
 	if ms, err := s.Members("a"); !errors.Is(err, ErrChannel) || ms != nil {
 		t.Errorf("a session's members: %+v %v", ms, err)
 	}
-	if _, err := s.Join("a", "b", nil, "", base); !errors.Is(err, ErrChannel) {
+	if _, err := s.Join("a", "b", nil, ""); !errors.Is(err, ErrChannel) {
 		t.Errorf("joining a session: %v", err)
 	}
-	m, err := s.Join("x", "b", nil, "", base)
-	if err != nil || m.Nick != "claude" || m.Triggers != "[]" {
+	m, err := s.Join("x", "b", nil, "")
+	if err != nil || m.Nick != "" || m.Triggers != "[]" {
 		t.Fatalf("join: %+v %v", m, err)
 	}
-	if _, err := s.Join("x", "b", nil, "", base); !errors.Is(err, ErrMember) {
+	if ms, _ := s.Named("x"); ms[1].Name != "Opus 5.5" || ms[1].Call != "Opus 5.5" || ms[1].Shown() != "Opus 5.5" {
+		t.Errorf("named alone: %+v", ms[1])
+	}
+	if _, err := s.Join("x", "b", nil, ""); !errors.Is(err, ErrMember) {
 		t.Errorf("joining twice: %v", err)
 	}
-	if _, err := s.Join("x", "a", nil, "", base); err != nil {
+	if _, err := s.Join("x", "a", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	ms, _ := s.Members("x")
-	if len(ms) != 3 || ms[0].Member != Everyone || ms[1].Session != "b" || ms[2].Nick != "claude2" || ms[2].Session != "a" {
+	ms, _ := s.Named("x")
+	if len(ms) != 3 || ms[0].Member != Everyone || ms[1].Session != "b" || ms[2].Nick != "" || ms[2].Session != "a" {
 		t.Fatalf("members: %+v", ms)
 	}
-	// The same nick in another channel; a third agent's is its own.
-	if m, err := s.Join("y", "b", EveryoneOn, "", base); err != nil || m.Nick != "claude" {
-		t.Fatalf("join another: %+v %v", m, err)
+	// Two of one name: each called by its user id, no digits made up.
+	if ms[1].Call != "agent:b" || ms[2].Call != "agent:a" || ms[2].Shown() != "Opus 5.5" {
+		t.Errorf("one name twice: %+v", ms)
 	}
-	if _, err := s.Join("y", "c", nil, "", base); err != nil {
+	// A nick chosen: the same in another channel; no two agents' alike, whatever the case.
+	if err := s.SetNick("b", "Rin"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Nick("c") != "claude3" || fmt.Sprint(s.Of("b")) != "[x y]" || !s.In("y", "b") {
+	if ms, _ := s.Named("x"); ms[1].Call != "Rin" || ms[2].Call != "Opus 5.5" {
+		t.Errorf("a nick chosen: %+v", ms)
+	}
+	if m, err := s.Join("y", "b", EveryoneOn, ""); err != nil || m.Nick != "Rin" {
+		t.Fatalf("join another: %+v %v", m, err)
+	}
+	if _, err := s.Join("y", "c", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.Nick("c") != "" || fmt.Sprint(s.Of("b")) != "[x y]" || !s.In("y", "b") {
 		t.Errorf("nicks and channels: %q %v", s.Nick("c"), s.Of("b"))
 	}
-	if err := s.SetNick("c", "CLAUDE"); !errors.Is(err, ErrNick) {
+	if err := s.SetNick("c", "RIN"); !errors.Is(err, ErrNickTaken) || !strings.Contains(err.Error(), "choose another") {
 		t.Errorf("another's nick, in other case: %v", err)
+	}
+	if _, err := s.Join("x", "c", nil, "rin"); !errors.Is(err, ErrNickTaken) || s.In("x", "c") {
+		t.Errorf("joining as another's nick: %v", err)
 	}
 	if err := s.SetNick("c", "lead"); err != nil || s.Nick("c") != "lead" {
 		t.Errorf("a new nick: %v %q", err, s.Nick("c"))
 	}
+	if err := s.SetNick("c", ""); err != nil || s.Nick("c") != "" || s.Shown("c") != "Opus 5.5" {
+		t.Errorf("no nick again: %v %q", err, s.Nick("c"))
+	}
+	// One another Iridium runs: its nick is that one's; none is set here.
+	s.Far = func(id string) (*api.SessionState, bool) {
+		if id != "c" {
+			return nil, false
+		}
+		return &api.SessionState{Session: api.Session{ID: "c"}, Nick: "Mio", RoleName: "克劳德大小姐"}, true
+	}
+	if ms, _ := s.Named("y"); s.Nick("c") != "Mio" || s.Name("c") != "克劳德大小姐" || ms[len(ms)-1].Call != "Mio" {
+		t.Errorf("another Iridium's: %q %q %+v", s.Nick("c"), s.Name("c"), ms)
+	}
+	if err := s.SetNick("c", "Kai"); !errors.Is(err, ErrFarNick) {
+		t.Errorf("set here: %v", err)
+	}
+	s.Far = nil
 	// Any agent leaves, the one it was started for too.
 	if err := s.Leave("x", store.AgentMember("b")); err != nil || s.In("x", "b") {
 		t.Errorf("leave: %v", err)
@@ -254,7 +287,7 @@ func TestSubscriptions(t *testing.T) {
 	if ms, _ := s.Members("room"); len(ms) != 1 || ms[0].Member != Everyone || len(s.Agents("room")) != 0 {
 		t.Errorf("a new channel's members: %+v", ms)
 	}
-	if _, err := s.Join("room", "a", nil, "", base); err != nil || fmt.Sprint(s.Agents("room")) != "[a]" {
+	if _, err := s.Join("room", "a", nil, ""); err != nil || fmt.Sprint(s.Agents("room")) != "[a]" {
 		t.Errorf("joining a channel: %v %v", err, s.Agents("room"))
 	}
 	if _, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "web", Kind: KindUser, Text: "hi"}}); err != nil || s.End("room") != 1 {
@@ -271,40 +304,8 @@ func TestSubscriptions(t *testing.T) {
 	}
 	// Reading the store anew gives the same.
 	s2 := New(st, r, t.Logf)
-	s2.Numbered = true
-	if s2.Nick("b") != "claude" || fmt.Sprint(s2.Of("b")) != "[y]" {
+	if s2.Nick("b") != "Rin" || fmt.Sprint(s2.Of("b")) != "[y]" {
 		t.Errorf("read anew: %q %v", s2.Nick("b"), s2.Of("b"))
-	}
-}
-
-// A nick given by default: the harness's name and four hex digits of the session, more while
-// taken (kumo, 2026-11-16: not claude2); one so made is told apart from one chosen.
-func TestDefaultNick(t *testing.T) {
-	taken := map[string]bool{"Claude-b134": true}
-	if n := DefaultNick("claude", "b134e2f0-aaaa", func(n string) bool { return taken[n] }); n != "Claude-b134e" {
-		t.Errorf("taken: %q", n)
-	}
-	if n := DefaultNick("dsh", "session-c54bdf12", func(string) bool { return false }); n != "DeepSeek-c54b" {
-		t.Errorf("dsh: %q", n)
-	}
-	if n := NickWithID("克劳德大小姐", "e4446f91-bd02", func(string) bool { return false }); n != "克劳德大小姐-e444" {
-		t.Errorf("a role's name taken: %q", n)
-	}
-	if n := NickWithID(strings.Repeat("长", 32), "e4446f91", func(string) bool { return false }); len([]rune(n)) != 32 || !strings.HasSuffix(n, "长-e444") {
-		t.Errorf("a long name taken: %q", n)
-	}
-	few := func(n string) bool { return n == "tester-ab12" }
-	if n := NickWithID("tester", "xyz-ab12", few); len(n) != len("tester-0000") || !strings.HasPrefix(n, "tester-") || n == "tester-ab12" || strings.Trim(n[7:], "0123456789abcdef") != "" {
-		t.Errorf("an id of few digits, all taken: %q", n)
-	}
-	if IsDefaultNick("Fable-fd54") {
-		t.Error("a role's name with digits after it taken for one of Iridium's")
-	}
-	if !IsDefaultNick(DefaultNick("agy", "d04a1234", func(string) bool { return false })) || !IsDefaultNick("Neon-d04a") || !IsDefaultNick("Hydrogen-a13e") {
-		t.Error("agy's default nicks")
-	}
-	if !IsDefaultNick("Claude-b134") || IsDefaultNick("大肥鱼") || IsDefaultNick("claude2") {
-		t.Error("IsDefaultNick")
 	}
 }
 

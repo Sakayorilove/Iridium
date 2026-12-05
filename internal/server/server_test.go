@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -79,8 +80,8 @@ func setupWith(t *testing.T, edit func(*session.Options)) (*Server, config.Confi
 	// Its home in the test's directory: the scratch folder made there, never in the user's.
 	srv.Home = filepath.Join(root, "home")
 	os.MkdirAll(srv.Home, 0o700)
-	// The tests call agents by the numbered nicks (claude2); TestDefaultNick has the others.
-	srv.ch.Numbered = true
+	// The tests call agents by numbered nicks (claude2): Iridium gives none (testNicks).
+	srv.ch.GiveNick = testNicks(srv)
 	t.Cleanup(srv.Close)
 	return srv, cfg, work
 }
@@ -360,3 +361,23 @@ func TestTurnOverHTTP(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// testNicks gives an agent a nick as it joins, for the tests to call it by: its harness's name
+// and a number where another has that (claude, claude2). Iridium gives none (docs/channels.md
+// "称呼"); TestNoNickTillChosen has that.
+func testNicks(s *Server) func(string, func(string) bool) string {
+	return func(id string, taken func(string) bool) string {
+		if s.st.RoleName(id) != "" {
+			return "" // a role's session goes by its role's name
+		}
+		stem := "agent"
+		if st, err := s.ss.State(id); err == nil && st.Agent != "" {
+			stem = string(st.Agent)
+		}
+		nick := stem
+		for i := 2; taken(nick); i++ {
+			nick = fmt.Sprintf("%s%d", stem, i)
+		}
+		return nick
+	}
+}
