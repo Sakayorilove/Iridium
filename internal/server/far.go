@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
@@ -30,6 +29,10 @@ type farRow struct {
 	App   string    `json:"app"`
 	Login string    `json:"login"`
 	Kind  api.Agent `json:"kind,omitempty"`
+	// Pending: that Iridium is yet to be asked to carry it on (Open with it as Resume), as the
+	// next time it connects: one this Iridium had before (revived, or of the kind it had for
+	// another Iridium's agent before 0.2.108).
+	Pending bool `json:"pending,omitempty"`
 }
 
 // farSaved: when each one's state was last kept (farKeepEvery apart at most).
@@ -59,6 +62,69 @@ func (s *Server) loadFar() {
 			s.far.Remote(r.App).Seed(st)
 		}
 		s.far.Put(id, r.App)
+	}
+}
+
+// migrateLegacy keeps each session of the kind this Iridium had for another Iridium's agent
+// before 0.2.108 as that Iridium's, to be carried on there the next time it connects; its
+// directory here put aside.
+func (s *Server) migrateLegacy() {
+	for _, lg := range s.m.Legacies() {
+		var old struct {
+			App   string `json:"app"`
+			Login string `json:"login"`
+		}
+		if v := s.st.Kept("link:" + lg.ID); v == "" || json.Unmarshal([]byte(v), &old) != nil || old.App == "" {
+			s.logf("server: session %s of another Iridium: whose it is not known; left as it is", lg.ID)
+			continue
+		}
+		kind := lg.Kind
+		if kind == "" {
+			kind = api.Agent(old.Login)
+		}
+		if err := s.keepFar(lg.ID, farRow{App: old.App, Login: old.Login, Kind: kind, Pending: true}); err != nil {
+			s.logf("server: session %s of another Iridium: %v", lg.ID, err)
+			continue
+		}
+		s.far.Remote(old.App).Seed(api.SessionState{Session: api.Session{ID: lg.ID, Agent: kind}})
+		_ = s.st.Keep("link:"+lg.ID, "")
+		go func() {
+			if err := s.m.Release(lg.ID); err != nil {
+				s.logf("server: session %s of another Iridium: %v", lg.ID, err)
+			}
+		}()
+		s.logf("server: session %s is another Iridium's (app %s) now", lg.ID, old.App)
+	}
+}
+
+// openPending asks rm's Iridium, connected, to carry on each session of its this one has yet to
+// ask it of (farRow.Pending).
+func (s *Server) openPending(rm *sessions.Remote) {
+	rows, err := s.st.KeptUnder(farPrefix)
+	if err != nil {
+		return
+	}
+	for k, v := range rows {
+		var r farRow
+		id := strings.TrimPrefix(k, farPrefix)
+		if json.Unmarshal([]byte(v), &r) != nil || r.App != rm.App || !r.Pending {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		got, err := rm.Open(ctx, sessions.Open{Login: r.Login, Resume: id, Only: true})
+		cancel()
+		switch {
+		case err != nil:
+			s.logf("server: session %s at app %s: not carried on there: %v", id, rm.App, err)
+		case got != id:
+			s.logf("server: session %s at app %s: carried on as %s there", id, rm.App, got)
+		default:
+			r.Pending = false
+			if err := s.keepFar(id, r); err != nil {
+				s.logf("server: session %s: %v", id, err)
+			}
+			s.logf("server: session %s carried on by app %s's Iridium", id, rm.App)
+		}
 	}
 }
 
@@ -173,5 +239,3 @@ func (s *Server) linkMember(req api.NewMember) error {
 	}
 	return nil
 }
-
-var _ = gate.HostID

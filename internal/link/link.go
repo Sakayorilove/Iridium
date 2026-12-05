@@ -591,7 +591,6 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 		}
 	}
 	m.state(id, func(st *status) { st.connected, st.err = true, "" })
-	go m.drive(sctx, id)
 	go m.driveSessions(sctx, id)
 	// Its offered logins asked for (B approves a new one once), then again while they wait.
 	ask := make(chan struct{}, 1)

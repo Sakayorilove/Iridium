@@ -102,6 +102,7 @@ func (p peer) Open(ctx context.Context, o Open) (string, error) {
 }
 func (p peer) Close(ctx context.Context, id string) error { return nil }
 func (p peer) From() string                               { return "link" }
+func (p peer) Alias(id string) string                     { return id }
 
 func TestRemote(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

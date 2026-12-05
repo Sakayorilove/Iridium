@@ -202,8 +202,7 @@ GET internal/github/pull/{owner}/{repo}/{number} - -> GitHubPull  a pull request
 # apps (admin)
 GET internal/me - -> Me  the caller: app, login, host, web, guest
 PUT internal/me/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  own name, avatar (base64); the host's too: unset it is Iridium
-GET internal/link/agents - -> WebSocket  an Iridium linked drives its agents that are members of channels here (agent link); another Iridium's own TOKEN only
-GET internal/link/pipe/{session} - -> WebSocket  the process of a session whose agent another Iridium runs (iridium link-agent); this computer's socket only
+GET internal/link/sessions - -> WebSocket  an Iridium linked serves the sessions it runs for this one (members of channels here, agent link): this one's calls of them, what happens in them; another Iridium's own TOKEN only
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
 PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; not a guest (a computer's: its owner too)
 PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); not a guest

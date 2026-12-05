@@ -252,25 +252,6 @@ type (
 		// output: recorded even where the output read so far was recorded already.
 		Sent bool
 	}
-	// RecordLines: whole lines the agent's record grew by, at the Iridium that runs it, for the
-	// cache of it that the Iridium whose channel it is a member of reads (docs/link.md "记录缓存";
-	// agent/far). At: where they begin in that record; Len: how long they are there (Data is
-	// masked there, and may be another length); Head: the hash of the record's first 4096 bytes
-	// (or as many as it has up to At+Len): another start is another record. Reset: the cache
-	// begins again (At is 0). Kind: the agent's own kind, whose format the record is in.
-	RecordLines struct {
-		At, Len int64
-		Head    string
-		Data    string
-		Reset   bool
-		Kind    api.Agent
-	}
-	// Offered: what the agent another Iridium runs is, as that Iridium says it as it is opened for
-	// this one (agent/far): its kind (whose efforts it takes) and the models it offers there.
-	Offered struct {
-		Kind   api.Agent
-		Models []Model
-	}
 	// GiveUp: the process can do nothing for the session (Codex could not open its thread): the host
 	// stops it, and Why is the session's error.
 	GiveUp struct{ Why string }
@@ -299,8 +280,6 @@ func (QuotaHit) event()       {}
 func (Compacted) event()      {}
 func (ProtocolError) event()  {}
 func (Record) event()         {}
-func (RecordLines) event()    {}
-func (Offered) event()        {}
 func (GiveUp) event()         {}
 
 // Model is a model the agent offers. Resolved: the full id Value runs (Claude's resolvedModel);

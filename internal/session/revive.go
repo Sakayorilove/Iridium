@@ -1,20 +1,23 @@
 package session
 
-// revive (internal/revive): sessions that ran at another computer, made ones that computer's
-// own Iridium runs over a link. Delete with that package.
+// Sessions this Iridium no longer hosts, as another Iridium runs them now (docs/link.md "会话接口"):
+// those that ran at another computer's executor, which that computer's own Iridium carries on
+// (revive, internal/revive), and those of the kind this one had for another Iridium's agent
+// before 0.2.108 ("link"). Each is let go of here (Release); the server keeps it as that
+// Iridium's. Delete with internal/revive once every instance is past 0.2.108.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"io"
+	"context"
 	"os"
 	"path/filepath"
+	"time"
 
-	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 )
+
+// legacyLink is the kind of the sessions this Iridium had for another Iridium's agent before
+// 0.2.108: its driver forwarded to that Iridium.
+const legacyLink api.Agent = "link"
 
 // Ran is a session that ran at another computer: its ID, its agent's kind, the computer (its
 // app ID).
@@ -30,122 +33,88 @@ func (m *Manager) RanElsewhere() []Ran {
 	defer m.mu.Unlock()
 	var out []Ran
 	for id, h := range m.hosted {
-		if h.meta.Machine != "" && h.meta.Agent != agents.Link {
+		if h.meta.Machine != "" {
 			out = append(out, Ran{ID: id, Agent: h.meta.Agent, Machine: h.meta.Machine})
 		}
 	}
 	return out
 }
 
-// Relink makes session id, which ran at another computer, one whose agent another Iridium runs
-// (agents.Link), here: the same session, its record as it was mirrored here now the start of
-// its record cache (farrecord.go), the computer's Iridium carrying it on from there.
-func (m *Manager) Relink(id string) error {
-	h, err := m.get(id)
-	if err != nil {
-		return err
+// Legacy is a session of the kind this Iridium had for another Iridium's agent before 0.2.108:
+// its ID, that agent's kind as it was last told. Not hosted: Load leaves it.
+type Legacy struct {
+	ID   string
+	Kind api.Agent
+}
+
+// Legacies are the sessions of that kind Load found, till each is let go of (Release).
+func (m *Manager) Legacies() []Legacy {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]Legacy(nil), m.legacy...)
+}
+
+// legacyOf is what Load keeps of session mt, of that kind, in dir.
+func legacyOf(mt meta, dir string) Legacy {
+	var far struct {
+		Kind api.Agent `json:"kind"`
 	}
-	h.startMu.Lock() // no start meanwhile
-	defer h.startMu.Unlock()
-	h.mu.Lock()
-	mt := h.meta
-	live := h.live || h.starting
-	h.mu.Unlock()
-	if mt.Machine == "" || mt.Agent == agents.Link {
-		return fmt.Errorf("%s did not run at another computer", id)
+	_ = readJSONFile(filepath.Join(dir, "far-record.json"), &far)
+	return Legacy{ID: mt.ID, Kind: far.Kind}
+}
+
+// Release lets go of session id here, another Iridium's now: its agent here stopped, its
+// directory put aside (released/, beside the hold directories), no more a session of this one's.
+func (m *Manager) Release(id string) error {
+	m.mu.Lock()
+	h := m.hosted[id]
+	legacy := -1
+	for i, l := range m.legacy {
+		if l.ID == id {
+			legacy = i
+		}
 	}
-	if live {
-		return fmt.Errorf("%s runs", id)
+	if legacy >= 0 {
+		m.legacy = append(m.legacy[:legacy], m.legacy[legacy+1:]...)
 	}
-	mirror := h.mirroredTranscript()
-	h.recMu.Lock()
-	err = func() error {
-		if mirror == "" {
-			return nil
-		}
-		dst := filepath.Join(h.dir, fileFarRecord)
-		if err := copyFile(mirror, dst); err != nil {
-			return err
-		}
-		f, err := os.Open(dst)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		fi, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		sum := sha256.New()
-		if _, err := io.CopyN(sum, f, min(HeadSize, fi.Size())); err != nil && err != io.EOF {
-			return err
-		}
-		b, _ := json.Marshal(farMeta{At: fi.Size(), Head: hex.EncodeToString(sum.Sum(nil)), Kind: mt.Agent})
-		return os.WriteFile(filepath.Join(h.dir, fileFarMeta), b, 0o600)
-	}()
-	h.recMu.Unlock()
-	if err != nil {
-		return err
+	m.mu.Unlock()
+	if h == nil && legacy < 0 {
+		return ErrNotFound
 	}
-	h.mu.Lock()
-	mt = h.meta
-	mt0Agent := mt.Agent
-	mt.Agent, mt.Machine = agents.Link, ""
-	if err := writeJSON(filepath.Join(h.dir, fileMeta), mt); err != nil {
-		h.mu.Unlock()
-		return err
+	if h != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_ = m.Stop(ctx, id)
+		cancel()
+		m.mu.Lock()
+		delete(m.hosted, id)
+		m.mu.Unlock()
 	}
-	h.meta = mt
-	h.farKind = mt0Agent
-	h.drv = h.m.newDriver(agents.Link, h.onEvent) // no process: nothing holds the old one
-	h.file, h.end, h.said = nil, 0, cached{}
-	h.mu.Unlock()
-	h.carryMarker(mt0Agent)
-	h.logf("revive: run by the Iridium of the computer it ran at, over a link")
-	h.readTranscript()
-	h.publish()
+	m.putAside(id, h == nil || h.meta.Machine == "")
+	m.publishList()
 	return nil
 }
 
-// carryMarker gives h, relinked, the shown marker it had as a session of kind was: the marker is
-// kept by kind and session, and without it h is archived, and in no channel's turns.
-func (h *Hosted) carryMarker(was api.Agent) {
-	if was == "" || was == agents.Link {
+// putAside moves session id's directory aside, its holder here stopped first if it has one.
+func (m *Manager) putAside(id string, here bool) {
+	unit := m.o.UnitPrefix + id
+	dir := filepath.Join(m.holdRoot(), id)
+	if l := m.o.Launcher; l != nil && here {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = l.Stop(ctx, unit)
+		for ctx.Err() == nil {
+			if st, err := l.State(ctx, unit); err != nil || !st.Exists {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		cancel()
+	}
+	aside := filepath.Join(filepath.Dir(m.holdRoot()), "released")
+	if err := os.MkdirAll(aside, 0o700); err != nil {
+		m.o.Logf("session %s: putting it aside: %v", id, err)
 		return
 	}
-	st := h.m.o.Store
-	for _, k := range h.keys() {
-		if _, ok, err := st.ShownRow(string(agents.Link), k); err != nil || ok {
-			continue
-		}
-		r, ok, err := st.ShownRow(string(was), k)
-		if err != nil || !ok {
-			continue
-		}
-		if r.Shown {
-			_, err = st.Show(string(agents.Link), k)
-		} else {
-			err = st.Hide(string(agents.Link), k, r.Size, r.QuietUntil)
-		}
-		if err != nil {
-			h.logf("revive: its shown marker: %v", err)
-		}
+	if err := os.Rename(dir, filepath.Join(aside, id)); err != nil && !os.IsNotExist(err) {
+		m.o.Logf("session %s: putting it aside: %v", id, err)
 	}
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }

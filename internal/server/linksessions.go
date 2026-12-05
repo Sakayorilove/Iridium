@@ -29,6 +29,7 @@ func (s *Server) wireSessions() {
 	s.far = sessions.NewRouter(local)
 	s.far.OnRemote = func(rm *sessions.Remote) {
 		rm.Here = s.farHere
+		rm.OnConnect = func() { s.openPending(rm) }
 		rm.OnState = func(key string, v json.RawMessage) {
 			s.hub.Set(key, v)
 			var st api.SessionState
@@ -63,6 +64,10 @@ func (s *Server) wireSessions() {
 	}
 }
 
+func (s *Server) sessionsRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/internal/link/sessions", s.linkSessions) // sessions.Path
+}
+
 // linkSessions is GET /v1/internal/link/sessions: another Iridium (A) that runs sessions for
 // this one, by its own TOKEN alone, serving its calls of them till it hangs up.
 func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +83,9 @@ func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(64 << 20)
+	if machine := r.Header.Get(revive.MachineHeader); machine != "" { // revive
+		go s.reviveAt(c.App, machine)
+	}
 	rm := s.far.Remote(c.App)
 	if err := rm.Attach(r.Context(), &sessions.WS{C: ws}); err != nil && r.Context().Err() == nil {
 		s.logf("server: sessions of app %s: %v", c.App, err)
@@ -112,6 +120,14 @@ func (p linkPeer) Owns(id string) bool {
 
 func (p linkPeer) From() string { return "link" }
 
+// Alias: a session B named by its own ID before 0.2.108 is the one made here for it then.
+func (p linkPeer) Alias(id string) string {
+	if here := p.s.st.Kept(drivesKey(p.whose(), id)); here != "" {
+		return here
+	}
+	return id
+}
+
 // Open makes a session of what B is shared as o.Login, in no channel here, or finds again the
 // one it asks to carry on: one driven for it before (by B's own ID for it, before 0.2.108), or
 // one that ran at this computer's executor for it (revive).
@@ -126,10 +142,10 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		switch {
 		case p.Owns(o.Resume):
 			here = o.Resume
-		case s.st.Kept(drivesKey(app, o.Resume)) != "":
-			here = s.st.Kept(drivesKey(app, o.Resume))
+		case p.Owns(p.Alias(o.Resume)):
+			return o.Resume, nil // B's own ID for it: it goes on by that (Alias)
 		case revive.RanFor(p.l.URL, o.Resume):
-			if h, ok := s.reviveDrive(app, o.Resume, off, serverlink.Open{Resume: o.Resume}); ok {
+			if h, ok := s.reviveDrive(app, o.Resume, off, o.Resume); ok {
 				here = h
 			}
 		}
@@ -138,6 +154,9 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 				here = ""
 			}
 		}
+	}
+	if here == "" && o.Only {
+		return "", fmt.Errorf("%w: %s is no session run for it here", session.ErrNotFound, o.Resume)
 	}
 	if here == "" {
 		host := caller{Identity: gate.HostIdentity}
@@ -160,7 +179,7 @@ func (p linkPeer) Open(ctx context.Context, o sessions.Open) (string, error) {
 		}
 		s.logf("server: session %s here runs for app %s", here, app)
 	}
-	s.setAsB(ctx, here, serverlink.Open{Model: o.Model, Effort: o.Effort})
+	s.setAsB(ctx, here, o.Model, o.Effort)
 	return here, nil
 }
 
@@ -174,3 +193,31 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 
 var _ sessions.Peer = linkPeer{}
 var _ serverlink.SessionsServer = linkLocal{}
+
+// drivesKey is how a session this Iridium ran for B's session id (B's own ID for it, before
+// 0.2.108) was kept: its ID here.
+func drivesKey(app, id string) string { return "drives:" + app + "/" + id }
+
+// setAsB sets on session here the model and effort B has set for it: B's to choose (kumo,
+// 2026-12-05), as for a session of B's own.
+func (s *Server) setAsB(ctx context.Context, here, model, effort string) {
+	st, err := s.ss.State(here)
+	if err != nil {
+		return
+	}
+	if model != "" && model != st.Pick {
+		if err := s.ss.SetModel(ctx, here, model); err != nil {
+			s.logf("server: session %s run for another Iridium: its model %q: %v", here, model, err)
+		}
+	}
+	if effort != "" && effort != st.Effort {
+		if err := s.ss.SetEffort(ctx, here, effort); err != nil {
+			s.logf("server: session %s run for another Iridium: its effort %q: %v", here, effort, err)
+		}
+	}
+}
+
+var (
+	errBadLink = errors.New("bad request")
+	errLinkOld = errors.New("that Iridium is not connected, or too old for its agents to be added here")
+)

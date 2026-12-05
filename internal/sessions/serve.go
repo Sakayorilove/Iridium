@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,8 @@ var PeerMay = map[string]bool{
 type Open struct {
 	Login  string `json:"login"`
 	Resume string `json:"resume,omitempty"`
+	// Only: Resume or nothing (ErrNotFound), never one made anew.
+	Only   bool   `json:"only,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	// Channel, Nick: where it is a member there, as what (this Iridium's list of what it runs
@@ -51,6 +54,9 @@ type Peer interface {
 	// From is where what it gives its sessions comes from here (session.From): its words are
 	// its own, whoever said them there.
 	From() string
+	// Alias is the session here that id, as it names it, is: id, or, for one it named by an ID
+	// of its own before 0.2.108, the one this Iridium made for it.
+	Alias(id string) string
 }
 
 var (
@@ -117,14 +123,15 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		return err
 	}
 	var mu sync.Mutex
-	watched := map[string]bool{}
+	watched := map[string]string{} // here: as it names it
 	stopTap := feed.tap(func(n session.Notice) {
 		mu.Lock()
-		w := watched[n.Session]
+		as, w := watched[n.Session]
 		mu.Unlock()
 		if w && n.Kind != session.NoticeWriting { // the words as they come go as drafts
 			n := n
-			if err := c.Write(ctx, Msg{S: n.Session, Notice: &n}); err != nil {
+			n.Session = as
+			if err := c.Write(ctx, Msg{S: as, Notice: &n}); err != nil {
 				cancel()
 			}
 		}
@@ -138,11 +145,11 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	}()
 	watch := func(ids []string) {
 		var keys []string
-		w := map[string]bool{}
+		w := map[string]string{}
 		for _, id := range ids {
-			if p.Owns(id) {
-				w[id] = true
-				keys = append(keys, "session:"+id, "context:"+id)
+			if here := p.Alias(id); p.Owns(here) {
+				w[here] = id
+				keys = append(keys, "session:"+here, "context:"+here)
 			}
 		}
 		mu.Lock()
@@ -153,6 +160,11 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 		}
 		sub = h.Subscribe(keys)
 		s := sub
+		as := func(here string) string {
+			mu.Lock()
+			defer mu.Unlock()
+			return watched[here]
+		}
 		go func() {
 			_ = s.Run(ctx, func(event string, data []byte) error {
 				switch event {
@@ -161,13 +173,15 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 					if json.Unmarshal(data, &st) != nil {
 						return nil
 					}
-					_, id, _ := strings.Cut(st.Key, ":")
-					return c.Write(ctx, Msg{S: id, State: data})
+					_, here, _ := strings.Cut(st.Key, ":")
+					id := as(here)
+					return c.Write(ctx, Msg{S: id, State: renamed(data, here, id)})
 				case "draft":
 					var d api.DraftEvent
 					if json.Unmarshal(data, &d) != nil {
 						return nil
 					}
+					d.Session = as(d.Session)
 					return c.Write(ctx, Msg{S: d.Session, Draft: &d})
 				}
 				return nil
@@ -228,13 +242,29 @@ func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	if !p.Owns(id) {
+	here := p.Alias(id)
+	if !p.Owns(here) {
 		return nil, session.ErrNotFound // none of its: as if there were none
+	}
+	for i := range m.A {
+		m.A[i] = renamed(m.A[i], id, here)
 	}
 	if (m.M == "SendAs") && len(m.A) > 3 {
 		m.A[3], _ = json.Marshal(p.From())
 	}
-	return Call(ctx, local, m.M, m.A)
+	r, err := Call(ctx, local, m.M, m.A)
+	for i := range r {
+		r[i] = renamed(r[i], here, id)
+	}
+	return r, err
+}
+
+// renamed is JSON b with session from named to (an ID is no other's: each of its places is it).
+func renamed(b []byte, from, to string) []byte {
+	if from == to || from == "" {
+		return b
+	}
+	return bytes.ReplaceAll(b, []byte(from), []byte(to))
 }
 
 // sessionOf is the session call m is of: its first argument, or the one its card names.

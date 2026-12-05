@@ -90,8 +90,7 @@ var accessTable = map[string]accessRow{
 	"DELETE internal/channels/{id}/members/{member}": {who: "HT"},
 	"POST internal/channels/{id}/archived/{member}":  {who: "HT"},
 	"PUT internal/channels/{id}/people":              {who: "HT", body: `{"people":["*"]}`},
-	"GET internal/link/agents":                       {who: ""}, // another Iridium's own TOKEN only
-	"GET internal/link/pipe/{session}":               {who: "H", nf: true},
+	"GET internal/link/sessions":                     {who: ""},                               // another Iridium's own TOKEN only
 	"GET internal/channels/{id}/avatar":              {who: "HTBAP", nf: true, agents: "BAP"}, // an agent of A: its face
 	"PUT internal/channels/{id}/avatar":              {who: "HT"},
 	"DELETE internal/channels/{id}/avatar":           {who: "HT"},

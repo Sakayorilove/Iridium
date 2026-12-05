@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,5 +144,43 @@ func TestFarMember(t *testing.T) {
 	}
 	if a.s.st.Kept("driven:"+far) != "" {
 		t.Fatal("A still runs it for B")
+	}
+}
+
+// A session B named by its own ID before 0.2.108 goes on by that ID: B asks A to carry it on
+// (pending), and A takes the ID for the one it made for it then, both ways.
+func TestFarAlias(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	rm := pairLink(t, a, b)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	y, err := rm.Open(ctx, sessions.Open{Login: "helper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	whose, _, _ := strings.Cut(a.s.st.Kept(session.DrivenKey+y), "/")
+	const x = "0a0a0a0a-1111-2222-3333-444444444444"
+	a.s.st.Keep(drivesKey(whose, x), y)
+	a.s.st.Keep(session.DrivenKey+y, whose+"/"+x)
+	if err := b.s.keepFar(x, farRow{App: rm.App, Login: "helper", Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	b.s.openPending(rm)
+	if r, _ := b.s.farOf(x); r.Pending {
+		t.Fatal("still pending")
+	}
+	if err := b.s.ss.SetEffort(ctx, x, "max"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := a.s.ss.State(y); st.Effort != "max" {
+		t.Fatalf("at A: %q", st.Effort)
+	}
+	if st, err := b.s.ss.State(x); err != nil || st.ID != x || st.Effort != "max" {
+		t.Fatalf("at B: %+v %v", st, err)
+	}
+	// One A never ran for it is not carried on anew.
+	if _, err := rm.Open(ctx, sessions.Open{Login: "helper", Resume: "nope", Only: true}); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("made anew: %v", err)
 	}
 }

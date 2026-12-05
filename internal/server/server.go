@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
-	"github.com/kumoSleeping/iridium/internal/agent/far"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -184,8 +183,7 @@ type Server struct {
 	// stopList stops giving Satori the session list (its channel events).
 	stopList func()
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
-	links  *serverlink.Manager
-	direct direct // direct.go
+	links *serverlink.Manager
 
 	// The channels' voice (routes_voice.go); voiceNow is the state "voice": the members of each
 	// room with someone in it.
@@ -219,6 +217,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
 	s.ch = channel.New(s.st, s.ss, logf)
 	s.loadFar()
+	s.migrateLegacy()
 	// Known to have a message taken back before it is written: an agent given something between
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
@@ -349,10 +348,10 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.updateRoutes(mux)
 	s.settingsRoutes(mux)
 	s.sessionRoutes(mux)
-	s.channelRoutes(mux) // channels.go
-	s.linkRoutes(mux)    // links.go
-	s.directRoutes(mux)  // direct.go
-	s.joinedRoutes(mux)  // joined.go
+	s.channelRoutes(mux)  // channels.go
+	s.linkRoutes(mux)     // links.go
+	s.sessionsRoutes(mux) // linksessions.go
+	s.joinedRoutes(mux)   // joined.go
 	s.voiceRoutes(mux)
 	s.termRoutes(mux) // terms.go
 	if s.Remote != nil {
@@ -388,7 +387,6 @@ func (s *Server) Listen() (tcp, unix net.Listener, err error) {
 		}
 	}
 	path := s.cfg.SocketPath()
-	far.Socket = path
 	if unix = handoff.Take("unix"); unix == nil {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			tcp.Close()

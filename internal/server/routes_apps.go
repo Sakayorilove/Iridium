@@ -293,7 +293,7 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
 		}
 		if app.Type == linkAppType {
-			app.Far, app.Shares = s.direct.drives(e.ID), s.sharesOf(e.ID)
+			app.Far, app.Shares = s.far.Remote(e.ID).Online(), s.sharesOf(e.ID)
 		}
 		apps = append(apps, app)
 	}

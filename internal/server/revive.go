@@ -39,29 +39,29 @@ func (s *Server) reviveAt(app, machine string) {
 		if !there[r.Machine] || !shared[string(r.Agent)] {
 			continue
 		}
-		b, _ := json.Marshal(linked{App: app, Login: string(r.Agent), Resume: r.ID})
-		if err := s.st.Keep(linkedKey(r.ID), string(b)); err != nil {
+		if err := s.keepFar(r.ID, farRow{App: app, Login: string(r.Agent), Kind: r.Agent, Pending: true}); err != nil {
 			s.logf("server: revive %s: %v", r.ID, err)
 			continue
 		}
-		if err := s.m.Relink(r.ID); err != nil {
-			_ = s.st.Keep(linkedKey(r.ID), "")
+		if err := s.m.Release(r.ID); err != nil {
 			s.logf("server: revive %s: %v", r.ID, err)
-			continue
 		}
 		s.logf("server: revive: %s is run by app %s's Iridium now", r.ID, app)
 		done = append(done, r.ID)
 	}
 	if len(done) > 0 {
 		s.m.Refresh(done)
+		if rm := s.far.Remote(app); rm.Online() {
+			s.openPending(rm)
+		}
 	}
 }
 
 // reviveDrive (A): B's session id asks to be this computer's session open.Resume, which ran
 // here for B (link.Serve has checked that, revive.RanFor), of the kind offer o is: that session,
 // driven for B from now on, unless something else drives it.
-func (s *Server) reviveDrive(app, id string, o serverlink.Offer, open serverlink.Open) (string, bool) {
-	here := open.Resume
+func (s *Server) reviveDrive(app, id string, o serverlink.Offer, resume string) (string, bool) {
+	here := resume
 	if here == "" {
 		return "", false
 	}

@@ -15,7 +15,6 @@ import (
 	"github.com/kumoSleeping/iridium/internal/agent/claude"
 	"github.com/kumoSleeping/iridium/internal/agent/codex"
 	"github.com/kumoSleeping/iridium/internal/agent/dsh"
-	"github.com/kumoSleeping/iridium/internal/agent/far"
 	"github.com/kumoSleeping/iridium/internal/agent/pi"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/transcript"
@@ -161,32 +160,12 @@ var all = []Info{
 	},
 }
 
-// Link is the kind of a session whose agent another Iridium runs (docs/link.md "无转发"): no
-// agent of this computer, so not among All's rows nor described; Get gives its row.
+// Link is what a channel's member asked for as another Iridium's agent is of (api.NewMember):
+// no agent of this computer, no row; its session is that Iridium's (internal/sessions).
 const Link api.Agent = "link"
-
-var linkInfo = Info{
-	Agent: Link, Name: "Link", ModelNamed: true,
-	New: func(emit func(agent.Event), logf func(string, ...any)) agent.Driver {
-		return far.New(far.Options{Emit: emit, Logf: logf})
-	},
-	Find: func(w Where) (string, error) {
-		if w.Record == "" {
-			return "", nil
-		}
-		if _, err := os.Stat(w.Record); err != nil {
-			return "", nil
-		}
-		return w.Record, nil
-	},
-	Format: transcript.Own,
-}
 
 // Get is agent a's row.
 func Get(a api.Agent) (Info, bool) {
-	if a == Link {
-		return linkInfo, true
-	}
 	i := slices.IndexFunc(all, func(x Info) bool { return x.Agent == a })
 	if i < 0 {
 		return Info{}, false

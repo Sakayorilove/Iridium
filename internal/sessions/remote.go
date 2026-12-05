@@ -30,6 +30,8 @@ type Remote struct {
 	Notify  func(session.Notice)
 	OnState func(key string, value json.RawMessage)
 	OnDraft func(api.DraftEvent)
+	// OnConnect is told each time that Iridium connects, its hello had.
+	OnConnect func()
 	// Here makes a state of that Iridium's this one's: what this one keeps of the session itself
 	// (its name, group, channels here), over that one's. nil: its Machine alone.
 	Here func(st *api.SessionState)
@@ -80,6 +82,9 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	}()
 	if err := c.Write(ctx, Msg{Sub: &watched}); err != nil {
 		return err
+	}
+	if r.OnConnect != nil {
+		go r.OnConnect()
 	}
 	for {
 		m, err := c.Read(ctx)

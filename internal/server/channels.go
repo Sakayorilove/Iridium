@@ -2755,9 +2755,9 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 		if st, err := s.ss.State(a.Session); err == nil {
 			ca.Agent, ca.Model, ca.Effort = string(st.Agent), satori.ModelID(*st), cmp.Or(st.Effort, st.EffortNow)
 			// Run by another Iridium: it works there, not in the channel's folder.
-			if l, ok := s.linkedOf(a.Session); ok && st.Agent == agents.Link {
-				info, _ := s.gate().Endpoint(l.App)
-				ca.Agent, ca.At = l.Login, info.Name+", another Iridium"
+			if r, ok := s.farOf(a.Session); ok {
+				info, _ := s.gate().Endpoint(r.App)
+				ca.At = info.Name + ", another Iridium"
 				if a.Session == to {
 					cc.Linked, cc.Here = info.Name, s.ownName()
 				}
