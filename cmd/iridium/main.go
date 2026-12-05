@@ -28,6 +28,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/hold"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/join"
+	"github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/machineid"
 	"github.com/kumoSleeping/iridium/internal/platform"
 	"github.com/kumoSleeping/iridium/internal/pricing"
@@ -87,6 +88,8 @@ func main() {
 		os.Exit(public.RunCloudflared(args[1:]))
 	case "hold":
 		os.Exit(hold.Main(args[1:]))
+	case "link-agent":
+		os.Exit(link.PipeMain(args[1:]))
 	case "ir":
 		os.Exit(irMain(args[1:]))
 	case "install":

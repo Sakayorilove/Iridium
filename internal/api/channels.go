@@ -64,6 +64,10 @@ type NewMember struct {
 	Attach  string    `json:"attach,omitempty"`
 	Nick    string    `json:"nick,omitempty"`
 	On      []Trigger `json:"on,omitempty"`
+	// App, Login: with agent "link", an agent another Iridium runs (docs/link.md "无转发"): that
+	// Iridium as an app here, and the login it shares.
+	App   string `json:"app,omitempty"`
+	Login string `json:"login,omitempty"`
 	// Role: start it as this role (its id or name): the role's agent, model, preset and card,
 	// where the fields above say nothing; its effort and mode are these fields' or the agent's
 	// own. Persona, Avatar: its card (ProfilePatch).

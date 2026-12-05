@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
+	"github.com/kumoSleeping/iridium/internal/agent/far"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -177,7 +178,8 @@ type Server struct {
 	// stopList stops giving Satori the session list (its channel events).
 	stopList func()
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
-	links *serverlink.Manager
+	links  *serverlink.Manager
+	direct direct // direct.go
 
 	// The channels' voice (routes_voice.go); voiceNow is the state "voice": the members of each
 	// room with someone in it.
@@ -341,6 +343,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.channelRoutes(mux) // channels.go
 	s.linkRoutes(mux)    // links.go
 	s.farRoutes(mux)     // far.go
+	s.directRoutes(mux)  // direct.go
 	s.joinedRoutes(mux)  // joined.go
 	s.voiceRoutes(mux)
 	s.termRoutes(mux) // terms.go
@@ -377,6 +380,7 @@ func (s *Server) Listen() (tcp, unix net.Listener, err error) {
 		}
 	}
 	path := s.cfg.SocketPath()
+	far.Socket = path
 	if unix = handoff.Take("unix"); unix == nil {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			tcp.Close()

@@ -95,6 +95,7 @@ var (
 
 type Manager struct {
 	o      Options
+	watch  watchers // who else hears a session's agent (watch.go)
 	att    attachments // what is attached to sessions' pages (attach.go)
 	hints  hints       // Iridium's lines waiting for an agent's next message (hints.go)
 	shell  shells      // command lines run at sessions' machines (shell.go)
@@ -358,7 +359,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 	if req.Machine != "" {
 		return "", fmt.Errorf("%w: agents run on Iridium's own computer", ErrBadRequest)
 	}
-	if m.Missing(req.Agent) {
+	if req.Agent != agents.Link && m.Missing(req.Agent) {
 		// Not installed: say so at once, not after the wait for an agent updating itself (start).
 		return "", fmt.Errorf("%w: %s (%s is not on PATH)", ErrNotInstalled, info.Name, m.program(req.Agent))
 	}

@@ -780,6 +780,9 @@ func (h *Hosted) onEvent(e agent.Event) {
 	if f := h.m.o.OnEvent; f != nil && !replay {
 		f(h.id, e)
 	}
+	if !replay {
+		h.m.watch.tell(h.id, e)
+	}
 	h.noteMu.Lock()
 	defer h.noteMu.Unlock()
 	var notes []Notice

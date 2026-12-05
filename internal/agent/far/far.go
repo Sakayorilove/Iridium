@@ -40,21 +40,24 @@ func New(o Options) *Driver {
 	return &Driver{o: o, state: agent.State("idle")}
 }
 
+// Socket is the daemon's socket, which link-agent dials: set once by the daemon as it starts.
+var Socket string
+
 // ErrDetached: nothing carries the session's lines now.
 var ErrDetached = errors.New("the Iridium that runs this agent is not connected")
 
 // Spawn is the process that carries the session's lines: this binary as link-agent. Which
 // Iridium and what of it the session is of, the daemon knows by the session's id.
 func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
-	self := o.Program
-	if self == "" {
-		p, err := os.Executable()
-		if err != nil {
-			return hold.Spec{}, err
-		}
-		self = p
+	self, err := os.Executable()
+	if err != nil {
+		return hold.Spec{}, err
 	}
-	return hold.Spec{Argv: []string{self, "link-agent", o.Session}, Env: o.Env, Cwd: o.Cwd}, nil
+	env := o.Env
+	if Socket != "" {
+		env = agent.SetEnv(env, "IRIDIUM_SOCKET", Socket)
+	}
+	return hold.Spec{Argv: []string{self, "link-agent", o.Session}, Env: env, Cwd: o.Cwd}, nil
 }
 
 func (d *Driver) Attach(w agent.Writer, proc int) {
@@ -113,8 +116,13 @@ func (d *Driver) SetModel(ctx context.Context, model string) error {
 func (d *Driver) SetMode(ctx context.Context, mode string) error {
 	return errors.New("its approval mode is set at the Iridium that runs it")
 }
-func (d *Driver) Context(ctx context.Context) (*api.Context, error) { return nil, nil }
-func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error)   { return nil, nil }
+
+// Context, Quota: its own Iridium's to say; what comes with its events (TurnUsage, QuotaHit) is
+// all that is known here.
+func (d *Driver) Context(ctx context.Context) (*api.Context, error) {
+	return nil, errors.New("its context is told at the Iridium that runs it")
+}
+func (d *Driver) Quota(ctx context.Context) (*agent.Usage, error) { return &agent.Usage{}, nil }
 func (d *Driver) State() agent.State {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -3,7 +3,11 @@ package link
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"sync"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/agent/wire"
@@ -131,6 +135,67 @@ func Serve(ctx context.Context, c Conn, l Link, d Driven, logf func(string, ...a
 			if err != nil {
 				logf("link %s: telling %s: %v", l.ID, r.here, err)
 			}
+		}
+	}
+}
+
+// WS is Conn over a WebSocket, a frame a text message.
+type WS struct {
+	C  *websocket.Conn
+	mu sync.Mutex
+}
+
+func (w *WS) Read(ctx context.Context) (Frame, error) {
+	var f Frame
+	_, b, err := w.C.Read(ctx)
+	if err != nil {
+		return f, err
+	}
+	return f, json.Unmarshal(b, &f)
+}
+
+func (w *WS) Write(ctx context.Context, f Frame) error {
+	b, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return w.C.Write(ctx, websocket.MessageText, b)
+}
+
+// AgentsPath is where A dials B for the connection.
+const AgentsPath = "/v1/internal/link/agents"
+
+// drive keeps the connection of link id to B up till ctx ends (the link's stream is down): B's
+// sessions of this Iridium's agents are driven over it. A B with no such route (older) is asked
+// again now and then.
+func (m *Manager) drive(ctx context.Context, id string) {
+	d, ok := m.local.(Driven)
+	if !ok {
+		return
+	}
+	for wait := time.Second; ctx.Err() == nil; wait = min(wait*2, time.Minute) {
+		l, ok := m.get(id)
+		if !ok {
+			return
+		}
+		ws, _, err := websocket.Dial(ctx, wsURL(l.URL)+AgentsPath, &websocket.DialOptions{
+			HTTPClient: m.hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}}})
+		if err == nil {
+			ws.SetReadLimit(64 << 20)
+			wait = time.Second
+			err = Serve(ctx, &WS{C: ws}, l, d, m.logf)
+			ws.CloseNow()
+		}
+		if ctx.Err() == nil && err != nil {
+			m.logf("link %s: driving agents for B: %v", id, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
 		}
 	}
 }

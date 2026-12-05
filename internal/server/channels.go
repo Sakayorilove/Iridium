@@ -1082,6 +1082,11 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
 	} else {
+		if req.Agent == agents.Link {
+			if err := s.linkMember(req); err != nil {
+				return "", err
+			}
+		}
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Machine: st.Machine, Model: req.Model, Mode: req.Mode,
 			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, ForChannel: true}
 		if req.Cwd != "" {
@@ -1099,6 +1104,12 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			return "", err
 		}
 		started = true
+		if req.Agent == agents.Link {
+			b, _ := json.Marshal(linked{App: req.App, Login: req.Login})
+			if err := s.st.Keep(linkedKey(id), string(b)); err != nil {
+				return "", err
+			}
+		}
 		defer s.joining.Delete(id)
 		s.keepSpawned(id, api.Spawned{By: c.session, Channel: ch})
 	}
