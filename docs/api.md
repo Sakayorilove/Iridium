@@ -343,7 +343,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 | `GET /v1/internal/usage?channel=<ID>`、`?by=channel` | → `Usage` | 回合记下了在哪台机器跑的（`rows.machine`，空是本机）和替哪个频道干的（2026-12-04 起）。`channel=`：只算替这个频道干的回合；`by=channel`：每行的 `day` 是频道 ID（空是之前没记的），名字在 `channels` |
 | `POST /v1/internal/quota/refresh` | `{agent}` → `Quota` | 现在读一次这个 agent 的额度，至多等 20 秒，答的是读完后的 `Quota`。管理权 |
 | `POST /v1/internal/usage/reassign` | `{from: [ID], to, opener?}` → `{moved}` | 把记在 `from`（记录里的 ID：`local` 本机、`""` 来源不明、`Iridium`、已删除的）名下的用量改记到 `to`（ID、名字或 `me`）；`opener`：会话是某个登录开的，记给那个登录。只有管理的人，agent 的 `ir` 不行；不能撤回 |
-| `GET /v1/internal/quota` | → `Quota` | 按 agent + 账号（Claude：邮箱和套餐）的额度窗口或余额（dsh）、读到的时间 `at`、`live`（有进程在跑）。能读到的：Claude 5 小时、7 天和单个模型的窗口；Codex 各窗口；agy 按模型组；dsh 余额；pi 没有。不推送：网页每分钟取一次，取不到就显示上次读到是多久前（kumo，2026-11-24）。管理权 |
+| `GET /v1/internal/quota` | → `Quota` | 按 agent + 账号（Claude：邮箱和套餐）的额度窗口或余额（dsh）、读到的时间 `at`、`live`（有进程在跑）。能读到的：Claude 5 小时、7 天和单个模型的窗口；Codex 各窗口；agy 按模型组；dsh 余额；pi 没有。每个窗口有读到的时间 `at`；Claude 一次只读到部分窗口时（应答没有 `limits`），缺的沿用上次的，标 `cached`，过了重置时间 `percent` 为 0；套餐（`planType`，即 `get_usage` 的 `subscription_type`，没有时比 `plan`）变了就不沿用；套餐不知道时只沿用到重置时间或读到后 6 小时。不推送：网页每分钟取一次，取不到就显示上次读到是多久前（kumo，2026-11-24）。管理权 |
 
 ## 配对
 

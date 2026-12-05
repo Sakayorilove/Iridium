@@ -1,0 +1,1 @@
+{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":25,"resets_at":"2026-11-24T11:00:00.000Z"},"seven_day":{"utilization":61,"resets_at":"2026-11-26T11:00:00.000Z"},"model_scoped":[{"display_name":"Fable","utilization":41,"resets_at":"2026-11-26T11:00:00.000Z"}]}}

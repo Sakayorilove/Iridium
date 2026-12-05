@@ -386,6 +386,11 @@ export interface AgentQuota {
   agent: Agent;
   account?: string; // the login the agent reports (Claude: e-mail)
   plan?: string; // Claude: subscriptionType
+  /**
+   * PlanType: the plan as the quota read itself says it (Claude: get_usage's subscription_type,
+   * max, pro…), read with each read; what tells that the plan changed (agent.MergeQuota).
+   */
+  planType?: string;
   windows: QuotaWindow[];
   balance?: Balance[]; // dsh: the DeepSeek account's money, by currency
   at: number /* int64 */; // when they were read
@@ -406,6 +411,16 @@ export interface QuotaWindow {
   model?: string; // the one model it is for, if any
   percent: number /* float64 */;
   resetsAt?: number /* int64 */;
+  /**
+   * At: when this window was read (ms).
+   */
+  at?: number /* int64 */;
+  /**
+   * Cached: not as the last read says it, which lacked it (Claude's reads now and then carry
+   * only some of the windows) or had an older value of the same span: it is as read at At, kept
+   * (agent.MergeQuota). Its reset time passed, Percent is 0.
+   */
+  cached?: boolean;
 }
 /**
  * Block is a piece of a conversation as the page shows it (Rhodium §7.7): the server reads each

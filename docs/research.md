@@ -52,7 +52,8 @@ Iridium 读 `/proc/<pid>/environ`，按下表认出“谁拉起了这个会话�
 - 旧字段 `rate_limits.five_hour`、`seven_day`：`utilization`、`resets_at`。
 - `rate_limits.extra_usage`：`is_enabled`、`used_credits`、`monthly_limit`、`utilization`、`currency`、`decimal_places`。
 - `session`：`total_cost_usd`、`model_usage.<模型>` 的 `inputTokens`、`outputTokens`、`cacheReadInputTokens`、`cacheCreationInputTokens`、`costUSD`、`contextWindow`。
-- 还有 `subscription_type`、`rate_limits_available`。API key 登录时 `rate_limits` 为 null。
+- 还有 `subscription_type`（`max`、`pro`…）、`rate_limits_available`。API key 登录时 `rate_limits` 为 null。
+- 窗口时有时无（2.1.337 程序和主实例 2 万多次应答，2026-12-06）：额度接口失败（常是 429）时，CLI 改用上一次回答的限额响应头答，只有头里带的窗口（`five_hour`、`seven_day`，模型的在 `model_scoped`），不带 `limits`；或用它自己存的旧快照，也不带 `limits`。带 `limits` 的应答每次都是全部三个窗口。`rate_limits_available` 为 false 见于登录失效的老进程，同一账号别的进程照常读到，不算“没有窗口”。Iridium 的做法见 `internal/agent/quota.go`。
 - 不在文档里，CLI 回 `Unsupported control request subtype` 时当作没有。
 
 ## 4. Codex

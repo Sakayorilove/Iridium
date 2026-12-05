@@ -575,6 +575,8 @@ export const zh = {
   "quota.title": "额度",
   "quota.resets": "{time} 重置",
   "quota.read": "{ago}读取",
+  "quota.readAt": "{time} 读取",
+  "quota.wasReset": "已重置",
   "quota.idle": "没有进程在跑",
   "quota.none": "暂无额度数据",
   "quota.balance": "余额",

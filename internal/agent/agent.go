@@ -335,6 +335,12 @@ type Usage struct {
 	CostUSD float64               `json:"costUsd"`
 	Models  map[string]ModelUsage `json:"models"`
 	Windows []api.QuotaWindow     `json:"windows,omitempty"`
+	// Partial: Windows may be fewer than the account has (Claude: get_usage answered from its
+	// last reply's rate-limit headers or a snapshot, without its list of limits); one missing is
+	// kept as last read (MergeQuota). Else one missing is not there.
+	Partial bool `json:"partial,omitempty"`
+	// Plan: the plan as the read says it (Claude: subscription_type); "" not said.
+	Plan string `json:"plan,omitempty"`
 }
 
 // Since is what was used between before and u, by model; before may be nil (nothing yet).

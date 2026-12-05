@@ -510,7 +510,7 @@ func (h *Hosted) attached(ready chan struct{}) {
 	}
 	h.mu.Unlock()
 	if len(u.Windows) > 0 {
-		h.setQuota(u.Windows, nil)
+		h.setQuota(u, nil)
 	}
 }
 

@@ -1036,7 +1036,15 @@ func askOf(id string, raw json.RawMessage) (api.Ask, bool) {
 }
 
 // parseUsage reads get_usage's answer: rate_limits.limits (group, percent, resets_at, a model's
-// scope), or an older CLI's five_hour and seven_day; and session's running totals.
+// scope), or without it five_hour, seven_day and model_scoped; subscription_type; and session's
+// running totals.
+//
+// The list of limits is the usage endpoint's own answer: every window the account has. When the
+// endpoint fails (it is rate-limited), the CLI answers from the rate-limit headers of its last
+// reply (only the windows they carried: five_hour, seven_day, the per-model one in model_scoped)
+// or from a snapshot it kept, the list left out (2.1.337): such a read is Partial. So is an older
+// CLI's, which never had the list. rate_limits null, or rate_limits_available false (seen in a
+// process whose login went stale while others of the same account read on), reads no windows.
 func parseUsage(raw json.RawMessage) (*agent.Usage, error) {
 	type window struct {
 		Utilization *float64 `json:"utilization"`
@@ -1047,7 +1055,8 @@ func parseUsage(raw json.RawMessage) (*agent.Usage, error) {
 			TotalCostUSD float64               `json:"total_cost_usd"`
 			ModelUsage   map[string]modelUsage `json:"model_usage"`
 		} `json:"session"`
-		RateLimits *struct {
+		SubscriptionType string `json:"subscription_type"`
+		RateLimits       *struct {
 			Limits []struct {
 				Group    string   `json:"group"`
 				Percent  *float64 `json:"percent"`
@@ -1058,14 +1067,18 @@ func parseUsage(raw json.RawMessage) (*agent.Usage, error) {
 					} `json:"model"`
 				} `json:"scope"`
 			} `json:"limits"`
-			FiveHour *window `json:"five_hour"`
-			SevenDay *window `json:"seven_day"`
+			FiveHour    *window `json:"five_hour"`
+			SevenDay    *window `json:"seven_day"`
+			ModelScoped []struct {
+				DisplayName string `json:"display_name"`
+				window
+			} `json:"model_scoped"`
 		} `json:"rate_limits"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("claude: get_usage: %w", err)
 	}
-	u := &agent.Usage{Models: map[string]agent.ModelUsage{}}
+	u := &agent.Usage{Models: map[string]agent.ModelUsage{}, Plan: body.SubscriptionType}
 	if s := body.Session; s != nil {
 		u.CostUSD = s.TotalCostUSD
 		for name, m := range s.ModelUsage {
@@ -1091,12 +1104,20 @@ func parseUsage(raw json.RawMessage) (*agent.Usage, error) {
 			u.Windows = append(u.Windows, w)
 		}
 		if rl.Limits == nil {
-			for group, w := range map[string]*window{"session": rl.FiveHour, "weekly": rl.SevenDay} {
-				if w != nil && w.Utilization != nil {
-					u.Windows = append(u.Windows, api.QuotaWindow{Group: group, Percent: *w.Utilization, ResetsAt: at(w.ResetsAt)})
+			u.Partial = true
+			for _, g := range []struct {
+				group string
+				w     *window
+			}{{"session", rl.FiveHour}, {"weekly", rl.SevenDay}} {
+				if g.w != nil && g.w.Utilization != nil {
+					u.Windows = append(u.Windows, api.QuotaWindow{Group: g.group, Percent: *g.w.Utilization, ResetsAt: at(g.w.ResetsAt)})
 				}
 			}
-			slices.SortFunc(u.Windows, func(a, b api.QuotaWindow) int { return strings.Compare(a.Group, b.Group) })
+			for _, m := range rl.ModelScoped {
+				if m.DisplayName != "" && m.Utilization != nil {
+					u.Windows = append(u.Windows, api.QuotaWindow{Group: "weekly", Model: m.DisplayName, Percent: *m.Utilization, ResetsAt: at(m.ResetsAt)})
+				}
+			}
 		}
 	}
 	return u, nil
