@@ -45,6 +45,31 @@ type farSaved struct {
 
 const farKeepEvery = 10 * time.Second
 
+// farPending are the apps with a session kept as pending (farRow.Pending), so that a connect of
+// any other reads nothing.
+type farPending struct {
+	mu   sync.Mutex
+	apps map[string]bool
+}
+
+func (p *farPending) mark(app string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.apps == nil {
+		p.apps = map[string]bool{}
+	}
+	p.apps[app] = true
+}
+
+// take: app had one pending; it is unmarked, to be marked again for each still pending.
+func (p *farPending) take(app string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	had := p.apps[app]
+	delete(p.apps, app)
+	return had
+}
+
 // loadFar has the router know each kept one, its last state said while its Iridium is not
 // connected.
 func (s *Server) loadFar() {
@@ -64,14 +89,21 @@ func (s *Server) loadFar() {
 			s.far.Remote(r.App).Seed(st)
 		}
 		s.far.Put(id, r.App)
+		if r.Pending {
+			s.farPending.mark(r.App)
+		}
 	}
 }
 
 // openPending asks rm's Iridium, connected, to carry on each session of its this one has yet to
-// ask it of (farRow.Pending).
+// ask it of (farRow.Pending). Nothing is read where none is.
 func (s *Server) openPending(rm *sessions.Remote) {
+	if !s.farPending.take(rm.App) {
+		return
+	}
 	rows, err := s.st.KeptUnder(farPrefix)
 	if err != nil {
+		s.farPending.mark(rm.App)
 		return
 	}
 	for k, v := range rows {
@@ -87,9 +119,6 @@ func (s *Server) openPending(rm *sessions.Remote) {
 		case errors.Is(err, session.ErrNotFound):
 			// None there to carry on: asked once, not again (its last state stays, offline).
 			r.Pending = false
-			if err := s.keepFar(id, r); err != nil {
-				s.logf("server: session %s: %v", id, err)
-			}
 			s.logf("server: session %s at app %s: none there; not asked again", id, rm.App)
 		case err != nil:
 			s.logf("server: session %s at app %s: not carried on there: %v", id, rm.App, err)
@@ -97,10 +126,11 @@ func (s *Server) openPending(rm *sessions.Remote) {
 			s.logf("server: session %s at app %s: carried on as %s there", id, rm.App, got)
 		default:
 			r.Pending = false
-			if err := s.keepFar(id, r); err != nil {
-				s.logf("server: session %s: %v", id, err)
-			}
 			s.logf("server: session %s carried on by app %s's Iridium", id, rm.App)
+		}
+		if err := s.keepFar(id, r); err != nil {
+			s.logf("server: session %s: %v", id, err)
+			s.farPending.mark(rm.App)
 		}
 	}
 }
@@ -170,6 +200,9 @@ func (s *Server) keepFar(id string, r farRow) error {
 		return err
 	}
 	s.far.Put(id, r.App)
+	if r.Pending {
+		s.farPending.mark(r.App)
+	}
 	return nil
 }
 

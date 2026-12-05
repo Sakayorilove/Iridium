@@ -64,11 +64,12 @@ type Server struct {
 	m   *session.Manager // this Iridium's own: its list, its agents, what is no one session's
 	// ss: every operation on one session, wherever it is (internal/sessions): far, which says
 	// where; feed, this Iridium's sessions' notices for the Iridiums it runs sessions for.
-	ss       sessions.Sessions
-	far      *sessions.Router
-	feed     *sessions.Feed
-	farSaved farSaved
-	hub      *hub.Hub
+	ss         sessions.Sessions
+	far        *sessions.Router
+	feed       *sessions.Feed
+	farSaved   farSaved
+	farPending farPending
+	hub        *hub.Hub
 
 	turns  origins    // whose turn each session runs (origin.go)
 	guests guestCache // who is not a guest, as read from the store (perms.go)
