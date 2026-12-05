@@ -855,6 +855,15 @@ func (m *Manager) showFaces(ctx context.Context, id string, peer bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	// Its own name, as it is now: B calls it by it (one linked under a person's name before is
+	// renamed as it connects).
+	if n, ok := m.local.(interface{ Name() string }); ok && n.Name() != "" && m.faceNew(id+" name", []byte(n.Name())) {
+		body, _ := json.Marshal(map[string]string{"name": n.Name()})
+		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {
+			m.faceLost(id + " name")
+			m.logf("link %s: this Iridium's name at B: %v", id, err)
+		}
+	}
 	if img := m.local.Face(); len(img) > 0 && m.faceNew(id+" own", img) {
 		body, _ := json.Marshal(map[string]string{"avatar": base64.StdEncoding.EncodeToString(img)})
 		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {

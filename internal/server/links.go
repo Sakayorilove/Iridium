@@ -51,7 +51,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			// It pairs at B, by this Iridium's name there: the one given, else its own.
 			// Its own: who makes the link (kumo, 2026-12-05: an Iridium is named as a person is,
 			// never by its address); nobody named (the host's ir), its address's host.
-			l.As = appName(cmp.Or(l.As, personName(callerOf(r).Name), s.ownName()))
+			l.As = appName(cmp.Or(l.As, s.ownName()))
 		}
 		v, err := s.links.Add(l)
 		if err != nil {
@@ -87,19 +87,15 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 	}))
 }
 
-// ownName is what this Iridium is called at another where no person is named (the host's ir, its
-// own window): this machine's name, never its address (kumo, 2026-12-05).
+// serverNameKey keeps this Iridium's own name, if it was given one.
+const serverNameKey = "server:name"
+
+// ownName is what this Iridium is called at another: its own name, else this machine's. Never
+// its address, nor the name of the person who linked it: two Iridiums of one person were both
+// that person (kumo, 2026-12-05).
 func (s *Server) ownName() string {
 	h, _ := os.Hostname()
-	return cmp.Or(h, "Iridium")
-}
-
-// personName is name unless it is the host's, which names no person.
-func personName(name string) string {
-	if name == gate.HostName {
-		return ""
-	}
-	return name
+	return cmp.Or(strings.TrimSpace(s.st.Kept(serverNameKey)), h, "Iridium")
 }
 
 // checkOffers: each offer is a kept role here, or a kind of agent this Iridium runs.
@@ -244,6 +240,9 @@ func (x linkLocal) Back(app, name string, logins []api.PairLogin) (string, strin
 	s.terminalsChanged()
 	return app, tok, nil
 }
+
+// Name is this Iridium's own name (ownName), as an app's name may be.
+func (x linkLocal) Name() string { return appName(x.s.ownName()) }
 
 func (x linkLocal) Face() []byte {
 	img, _, ok, err := x.s.st.Avatar(serverFaceKey)

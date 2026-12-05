@@ -74,7 +74,9 @@ func TestServerLinkPairs(t *testing.T) {
 	}
 	var apps api.Apps
 	b.want(200, "socket", "GET", "/v1/internal/apps", nil, &apps)
-	if !slices.ContainsFunc(apps.Apps, func(x api.App) bool { return x.Name == "east" && x.Type == "iridium" }) {
+	// Paired as "east"; once connected it goes by its own name (this machine's), which it sends.
+	own := appName(a.s.ownName())
+	if !slices.ContainsFunc(apps.Apps, func(x api.App) bool { return (x.Name == "east" || x.Name == own) && x.Type == "iridium" }) {
 		t.Fatalf("B's apps: %+v", apps.Apps)
 	}
 	// The TOKEN is kept, never listed.
