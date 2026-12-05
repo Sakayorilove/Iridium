@@ -2019,6 +2019,13 @@ export interface Queued {
   fromDevice?: Device; // a browser's device (Block.FromDevice)
   paused?: boolean;
   at: number /* int64 */;
+  /**
+   * Channel, Seq: the channel it was said in and the number of its message there, which a page
+   * draws as waiting and may take back (message.delete); Seq 0: a command said there
+   * ("@nick /compact"), no message of the channel, taken back by the id message.create gave it.
+   */
+  channel?: string;
+  seq?: number /* int64 */;
 }
 /**
  * ContextSummary is how full a session's context window was, without the parts.

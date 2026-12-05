@@ -9,7 +9,7 @@ import { LongWords } from "./longwords";
 import { Forwards } from "./forwardcard";
 import { fwdFileRefs, msgWords, splitForwards } from "./forward";
 import { linesOf } from "./channel/folds";
-import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, Reply, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Bot, BotMessageSquare, ChartColumn, ChevronRight, CircleStop, CircleX, Clock, CloudDownload, CloudUpload, Cpu, Earth, FileCode, FileDiff, FilePen, Files as FilesIcon, FileText, FlaskConical, FolderGit2, FolderOpen, Folders, FoldVertical, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, Hammer, History, Hourglass, KeyRound, Laptop, Link2, List, ListChecks, LoaderCircle, LockKeyhole, MessageCircleQuestionMark, MessageSquarePlus, Monitor, MonitorSmartphone, MousePointerClick, Network, Package, PencilLine, Plug, Reply, RotateCcw, RotateCw, Search, Send, ServerCog, SlidersHorizontal, Smartphone, SquareTerminal, Terminal, Trash2, type LucideIcon, Undo2, UserRound, Workflow as WorkflowIcon, Wrench, X } from "lucide-react";
 import { Copyable } from "./copyable";
 import { Dispatch, Sent as SentTo, TaskBack } from "./dispatched";
 import { handBack, toldOf } from "./dispatch";
@@ -378,6 +378,42 @@ function SendState({ state }: { state: Going }) {
   );
 }
 
+/** A message of yours given to agents that none has taken yet (it waits in a queue): a small key
+ *  where the mark is (SendState), which takes it back (kumo, 2026-12-06: 发成功但没接收，加一个撤回
+ *  按钮，小小的一个就够了). on: it waits now; once taken it fades out, as it faded in, the bubble
+ *  never moving. Made only once it has waited: not with every bubble of a conversation. */
+export type Withdraw = { on: boolean; press: () => Promise<unknown> };
+function WithdrawKey({ on, press }: Withdraw) {
+  const ever = useEver(on);
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // Drawn hidden first, then shown: it fades in.
+  useEffect(() => {
+    if (!ever) return;
+    const f = requestAnimationFrame(() => setShown(on));
+    return () => cancelAnimationFrame(f);
+  }, [ever, on]);
+  if (!ever) return null;
+  const label = t("msg.takeBack");
+  const live = on && shown;
+  return (
+    <Tip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-hidden={!on || undefined}
+        tabIndex={on ? undefined : -1}
+        disabled={!on || busy}
+        data-on={live ? "" : undefined}
+        onClick={() => (setBusy(true), void press().catch((e) => toast(t("err.action"), { error: true, description: errText(e) })).finally(() => setBusy(false)))}
+        className="g-press absolute bottom-1 -left-[22px] grid size-5 scale-75 place-items-center rounded-full text-ink-3 opacity-0 transition-[opacity,scale] duration-(--dur-2) ease-(--ease-out) hover:text-ink pointer-coarse:bottom-0 pointer-coarse:-left-[26px] pointer-coarse:size-7 disabled:pointer-events-none data-[on]:scale-100 data-[on]:opacity-100"
+      >
+        {busy ? <LoaderCircle size={11} className="animate-spin" /> : <Undo2 size={12} strokeWidth={2.25} />}
+      </button>
+    </Tip>
+  );
+}
+
 /** A message its sender changed once it was said (kumo, 2026-12-01): a quiet word after its words. */
 export function EditedMark() {
   return <span data-nopick className="ml-1.5 text-xs whitespace-nowrap text-ink-4">{t("msg.edited")}</span>;
@@ -404,7 +440,8 @@ export function QuoteLine({ who, words, icon: Icon = Reply }: { who?: ReactNode;
 const any = (children: ReactNode) => Children.toArray(children).length > 0;
 
 /** words: the text drawn another way than Worded's (a channel's, its nicks too: chat/channel). */
-export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; failed?: boolean; children?: ReactNode; time?: number; n?: number; going?: Going; words?: ReactNode; left?: boolean; card?: ReactNode; menu?: FaceMenu; quote?: ReactNode; under?: ReactNode; bare?: boolean; flow?: ReactNode; foot?: ReactNode }>(function YouBubble({ text, who, failed, children, time, n, going, words, left, card, menu, quote, under, bare, flow, foot }, ref) {
+/** withdraw: a message of yours still waiting for its agents, taken back by a key at its mark's place (WithdrawKey). */
+export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; failed?: boolean; children?: ReactNode; time?: number; n?: number; going?: Going; withdraw?: Withdraw; words?: ReactNode; left?: boolean; card?: ReactNode; menu?: FaceMenu; quote?: ReactNode; under?: ReactNode; bare?: boolean; flow?: ReactNode; foot?: ReactNode }>(function YouBubble({ text, who, failed, children, time, n, going, withdraw, words, left, card, menu, quote, under, bare, flow, foot }, ref) {
   // What the words name, where they name it (Worded); the files under the bubble, a picture as
   // large as an agent's (kumo, 2026-11-17: one small in the bubble could not be made out).
   const files = any(children);
@@ -418,6 +455,7 @@ export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; fa
       {bubble && (
         <div className="relative max-w-[min(560px,100%)] px-3.5 py-2">
           {going && <SendState state={going} />}
+          {withdraw && <WithdrawKey {...withdraw} />}
           <span data-bubble-bg className={cn("absolute inset-0 rounded-xl bg-fill", left ? "rounded-tl-sm" : "rounded-tr-sm", failed && "shadow-[inset_0_0_0_1px_var(--err)]")} aria-hidden />
           {quote && <span data-nopick className="relative mb-1 block">{quote}</span>}
           {text && (
@@ -427,7 +465,7 @@ export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; fa
           )}
         </div>
       )}
-      {files && <Sent left={left} going={bubble ? undefined : going}>{children}</Sent>}
+      {files && <Sent left={left} going={bubble ? undefined : going} withdraw={bubble ? undefined : withdraw}>{children}</Sent>}
       {foot && <div className="max-w-full min-w-0 self-stretch">{foot}</div>}
     </Sender>
   );
@@ -435,10 +473,11 @@ export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; fa
 
 /** A message's files under its bubble, as an agent's are (files.tsx Files): a column as wide as
  *  a picture, on the sender's side. going: where it is, when there are no words to mark. */
-function Sent({ left, going, children }: { left?: boolean; going?: Going; children: ReactNode }) {
+function Sent({ left, going, withdraw, children }: { left?: boolean; going?: Going; withdraw?: Withdraw; children: ReactNode }) {
   return (
     <div className={cn("relative flex w-[340px] max-w-full flex-col gap-2", left ? "items-start" : "items-end")}>
       {going && <SendState state={going} />}
+      {withdraw && <WithdrawKey {...withdraw} />}
       {children}
     </div>
   );
@@ -457,7 +496,9 @@ export function Attached({ session, f }: { session: string; f: FileRef }) {
  *  nothing"). bare: under the head of the one before it, its own not drawn. */
 /** quote: the message it answers, over its words in the bubble, there from its
  *  first frame: it came only with the landed one, which jumped as it did (kumo, 2026-11-25). */
-export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare, quote }: { s: Sent; who: You; retry: () => Promise<void>; drop: () => void; takeBack?: () => Promise<unknown>; bubbleRef?: (el: HTMLDivElement | null) => void; words?: ReactNode; bare?: boolean; quote?: ReactNode }) {
+/** withdraw: one its agent keeps for the turn's end (a command), taken back while it waits:
+ *  its key stands where the clock would. */
+export function Pending({ s, who, retry, drop, withdraw, bubbleRef, words, bare, quote }: { s: Sent; who: You; retry: () => Promise<void>; drop: () => void; withdraw?: Withdraw; bubbleRef?: (el: HTMLDivElement | null) => void; words?: ReactNode; bare?: boolean; quote?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const w = msgWords(s);
   // Its row as wide as the conversation's column, as its message's will be (PersonLine), what is
@@ -465,18 +506,12 @@ export function Pending({ s, who, retry, drop, takeBack, bubbleRef, words, bare,
   // window till its message came, and jerked narrower then (kumo, 2026-12-05).
   return (
     <div className="flex flex-col gap-0.5">
-      <YouBubble ref={bubbleRef} text={w.words} who={who} words={words} bare={bare} quote={quote} failed={s.failed !== undefined} going={s.failed !== undefined ? undefined : s.queued ? "queued" : s.at !== undefined || s.left !== undefined ? undefined : "sending"}>
+      <YouBubble ref={bubbleRef} text={w.words} who={who} words={words} bare={bare} quote={quote} failed={s.failed !== undefined} going={s.failed !== undefined ? undefined : s.queued ? (withdraw ? undefined : "queued") : s.at !== undefined || s.left !== undefined ? undefined : "sending"} withdraw={s.failed === undefined ? withdraw : undefined}>
         {s.files.map((f) =>
           f.url ? <Picture key={f.ref} src={f.url} full={f.url} name={f.name} w={f.w} h={f.h} /> : <SentFile key={f.ref} name={f.name} bytes={f.size} />,
         )}
         {w.forwards.length > 0 && <Forwards fs={w.forwards} right />}
       </YouBubble>
-      {/* One kept for the turn's end or the quota may be taken back while it waits. */}
-      {s.failed === undefined && takeBack && (
-        <button type="button" disabled={busy} className="g-fade mr-[34px] cursor-pointer self-end text-xs text-ink-3 hover:text-ink-2" onClick={() => (setBusy(true), void takeBack().catch((e) => toast(t("err.action"), { error: true, description: errText(e) })).finally(() => setBusy(false)))}>
-          {t("msg.takeBack")}
-        </button>
-      )}
       {s.failed !== undefined && (
         <div className="mr-[34px] flex items-center gap-0.5 self-end">
           <span className="max-w-[280px] truncate text-xs text-err">{s.failed || t("err.send")}</span>

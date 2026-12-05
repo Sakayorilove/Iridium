@@ -196,6 +196,18 @@ func (f *fake) EditGiven(_ Caller, ch string, seq int64, _ string, text *string)
 	return 1, nil
 }
 
+// Unqueue takes back command input of channel ch where it waits (f.waiting: "<ch> <input>").
+func (f *fake) Unqueue(_ Caller, ch, input string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.waiting[ch+" "+input] {
+		return false, nil
+	}
+	delete(f.waiting, ch+" "+input)
+	f.edits = append(f.edits, ch+" "+input+" -")
+	return true, nil
+}
+
 func (f *fake) Settled(time.Duration) {}
 
 // Create starts session "new<n>" in req.Cwd, its launcher req.Caller.
@@ -1029,7 +1041,8 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	r.f.mu.Lock()
 	r.f.sessions["b"].Launcher = "a"
 	r.f.sessions["a"].Queue = []api.Queued{{ID: "in1", Text: "later"}}
-	r.f.waiting = map[string]bool{"c 1": true}
+	// "c 1": message 1 of c; "c cmd1": a command said in c, waiting for its agent.
+	r.f.waiting = map[string]bool{"c 1": true, "c cmd1": true}
 	r.f.mu.Unlock()
 	r.channel("c")
 	var cl List[Channel]
@@ -1091,12 +1104,17 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 		// A session's queue is no channel's: changed or taken back through the channel's message.
 		{"message.update", map[string]any{"channel_id": "a", "message_id": "in1", "content": "x"}, 422, "no_such_channel"},
 		{"message.delete", map[string]any{"channel_id": "a", "message_id": "in1"}, 422, "no_such_channel"},
+		// A command said in the channel, by the id message.create gave it: out of the queue while
+		// it waits there; once taken (or in no queue), none.
+		{"message.delete", map[string]any{"channel_id": "c", "message_id": "cmd1"}, 200, ""},
+		{"message.delete", map[string]any{"channel_id": "c", "message_id": "cmd1"}, 422, "no_such_message"},
+		{"message.delete", map[string]any{"channel_id": "c", "message_id": "cmd9"}, 422, "no_such_message"},
 	} {
 		if code, e := r.call("app1", "app1", "u1", c.method, c.body, nil); code != c.code || e.Code != c.err {
 			t.Errorf("%s %v: %d %s, want %d %s", c.method, c.body, code, e.Code, c.code, c.err)
 		}
 	}
-	if !slices.Equal(r.f.edits, []string{"c 1 sooner & better"}) {
+	if !slices.Equal(r.f.edits, []string{"c 1 sooner & better", "c cmd1 -"}) {
 		t.Errorf("edits: %q", r.f.edits)
 	}
 	if m, _ := r.s.log.Get("c", 1); m.Text != "sooner & better" {

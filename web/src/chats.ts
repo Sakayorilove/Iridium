@@ -18,8 +18,9 @@ export const fresh = (at: number) => Date.now() - at < 3_000;
  *  names; content, the words as Satori elements where a forward was pasted in them (fwdclip.ts); from, where the log ended as it was sent. failed: why it did not go. mid: sent into a turn already on. seq: its
  *  number in its channel, once the server said it. queued: the server keeps it for the turn's end (a command) or the quota (a clock by
  *  its bubble); waited: seen in the session's queue; gone: answered, and nothing of it will come
- *  in the transcript (a command the agent ran itself); at: when it was answered. */
-export type Sent = { key: string; made?: number; text: string; content?: string; files: { ref: string; name: string; type: string; size?: number; url?: string; w?: number; h?: number }[]; from: number; input?: string; failed?: string; queued?: boolean; waited?: boolean; left?: number; gone?: boolean; at?: number; mid?: boolean; seq?: number; quote?: number; place?: number };
+ *  in the transcript (a command the agent ran itself); at: when it was answered. to: the agent's
+ *  session a command said in a channel went to ("@nick /compact"), no message of the channel. */
+export type Sent = { key: string; made?: number; text: string; content?: string; files: { ref: string; name: string; type: string; size?: number; url?: string; w?: number; h?: number }[]; from: number; input?: string; failed?: string; queued?: boolean; waited?: boolean; left?: number; gone?: boolean; at?: number; mid?: boolean; seq?: number; quote?: number; place?: number; to?: string };
 
 /** Where a block's transcript line begins: its at up to the dot. */
 export const lineOf = (b: { at: string }) => parseInt(b.at);

@@ -168,6 +168,7 @@ type Channels interface { // 对频道做的事
 	Upload(c Caller, ch, name string, size int64, body io.Reader) (string, error)
 	File(c Caller, ch, ref string) (string, error)
 	EditGiven(c Caller, ch string, seq int64, old string, text *string) (int, error)
+	Unqueue(c Caller, ch, input string) (bool, error) // 频道里说的命令还在队列里：撤下（message.delete）
 	Settled(wait time.Duration) // message.list/get 前等中间层写完
 }
 type Records interface { // 读会话：block.*、卡片、队列、列表的行
@@ -200,6 +201,7 @@ func (r *Relay) Missed(ctx)                                   // 重启后补说
 func (r *Relay) GoOn(ch string, seq int64, by, name string) error
 func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may func(string) error) (int, error)
 func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) // "@nick /compact"
+func (r *Relay) Unqueue(ch, input string, may func(string) error) (string, error) // 撤下排着的命令
 // 还有 Agents、Wakes、Stopped、Counts、RelayOf、Lock、MarkStopped、Chain（接力计数）
 
 // 3. 驱动层：sessions.Sessions → agent.Driver，不变。

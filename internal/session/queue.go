@@ -86,14 +86,14 @@ func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, 
 	}
 	h.shownLater() // a message for it: out of the archive
 	terminal, tag, login, device := m.source(from)
-	in := store.Input{ID: cmp.Or(want, newUUID()), Session: h.id, Terminal: terminal, Login: login, Tag: tag, Device: device, Text: text, State: "sent"}
+	in := store.Input{ID: cmp.Or(want, newUUID()), Session: h.id, Terminal: terminal, Login: login, Tag: tag, Device: device, Text: text, State: "sent", Channel: call.Channel, Seq: call.Seq}
 	if !steer && h.busy() {
 		in.State = "queued"
 		if err := m.o.Store.AddInput(in); err != nil {
 			return "", false, err
 		}
 		h.mu.Lock()
-		h.queue = append(h.queue, api.Queued{ID: in.ID, Text: text, From: in.Tag, FromTerminal: terminal, FromLogin: login, FromDevice: api.Device(device), At: time.Now().UnixMilli()})
+		h.queue = append(h.queue, api.Queued{ID: in.ID, Text: text, From: in.Tag, FromTerminal: terminal, FromLogin: login, FromDevice: api.Device(device), At: time.Now().UnixMilli(), Channel: in.Channel, Seq: in.Seq})
 		if len(images) > 0 {
 			h.qimages[in.ID] = images
 		}
@@ -528,7 +528,7 @@ func (h *Hosted) loadQueue() {
 		if tag == "" {
 			tag = in.Terminal
 		}
-		h.queue = append(h.queue, api.Queued{ID: in.ID, Text: in.Text, From: tag, FromTerminal: in.Terminal, FromLogin: in.Login, FromDevice: api.Device(in.Device), Paused: in.State == "paused", At: in.Created})
+		h.queue = append(h.queue, api.Queued{ID: in.ID, Text: in.Text, From: tag, FromTerminal: in.Terminal, FromLogin: in.Login, FromDevice: api.Device(in.Device), Paused: in.State == "paused", At: in.Created, Channel: in.Channel, Seq: in.Seq})
 	}
 }
 
@@ -538,7 +538,7 @@ func queuedInput(session string, q api.Queued) store.Input {
 	if terminal == "" {
 		terminal = q.From
 	}
-	return store.Input{ID: q.ID, Session: session, Terminal: terminal, Login: q.FromLogin, Tag: q.From, Device: string(q.FromDevice), Text: q.Text}
+	return store.Input{ID: q.ID, Session: session, Terminal: terminal, Login: q.FromLogin, Tag: q.From, Device: string(q.FromDevice), Text: q.Text, Channel: q.Channel, Seq: q.Seq}
 }
 
 // HandedInput is the input SendWith gives for a message handed to whoever holds the session
