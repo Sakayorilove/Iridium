@@ -234,27 +234,22 @@ func (s *Server) linkPath(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, l)
 }
 
+// listDir is GET /v1/internal/files?path=&machine=: one level of a folder here or at a computer
+// (machine), checked against caller and guard; path as hostPath takes it, there too.
 func (s *Server) listDir(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if m := q.Get("machine"); m != "" {
-		s.listAt(w, r, m, q.Get("path"))
+	fold := s.folderAt(w, r, q.Get("machine"))
+	if fold == nil {
 		return
 	}
-	s.listHostDir(w, r, q.Get("path"))
-}
-
-// listHostDir answers one level of a directory on the host, checked against caller and guard.
-func (s *Server) listHostDir(w http.ResponseWriter, r *http.Request, p string) {
-	if p != "" {
-		var err error
-		if p, err = s.hostPath(callerOf(r), p); err != nil {
-			s.error(w, err)
-			return
-		}
-	}
-	l, err := s.files.List(p)
+	p, err := s.pathAt(callerOf(r), fold, q.Get("path"))
 	if err != nil {
-		s.fileError(w, err)
+		s.error(w, err)
+		return
+	}
+	l, err := fold.List(r.Context(), p)
+	if err != nil {
+		s.folderError(w, err)
 		return
 	}
 	reply(w, http.StatusOK, l)

@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -186,7 +187,7 @@ func (s *Server) rolePost(w http.ResponseWriter, r *http.Request) {
 		prof := store.Profile{}
 		var err error
 		if prof.Persona, err = persona(req.Persona); err == nil {
-			_, err = s.setFace(c, key, &prof, strp(req.Avatar), "", "")
+			_, err = s.setFace(c, key, &prof, strp(req.Avatar), place.Place{}, "")
 		}
 		if err == nil {
 			err = s.st.SetProfile(key, prof)
@@ -299,7 +300,7 @@ func (s *Server) rolePatch(w http.ResponseWriter, r *http.Request) {
 		}
 		prof.Persona = v
 	}
-	if _, err := s.setFace(c, key, &prof, p.Avatar, "", ""); err != nil {
+	if _, err := s.setFace(c, key, &prof, p.Avatar, place.Place{}, ""); err != nil {
 		s.error(w, err)
 		return
 	}
@@ -414,7 +415,7 @@ func (s *Server) carded(c caller, id string, req api.NewSession) error {
 		}
 		prof.Persona = v
 	}
-	if _, err := s.setFace(c, key, &prof, strp(req.Avatar), req.Cwd, ""); err != nil {
+	if _, err := s.setFace(c, key, &prof, strp(req.Avatar), place.Place{App: req.Machine, Path: req.Cwd}, ""); err != nil {
 		return err
 	}
 	return s.st.SetProfile(key, prof)

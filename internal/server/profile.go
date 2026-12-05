@@ -25,7 +25,9 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -170,9 +172,9 @@ func cacheFor(r *http.Request, v string) string {
 }
 
 // faceValue reads what a patch gives for a face: "" none; a glyph; else an
-// image: a data: URL or base64, or (from the host's own ir) a file's path, from dir if it is
-// not absolute.
-func (s *Server) faceValue(c caller, v, dir string) (glyphOf string, image []byte, err error) {
+// image: a data: URL or base64, or (from the host's own ir) a file's path: ~/… and a whole one
+// here, a relative one in dir (a session's folder, at its computer; none: refused).
+func (s *Server) faceValue(c caller, v string, dir place.Place) (glyphOf string, image []byte, err error) {
 	v = strings.TrimSpace(v)
 	switch {
 	case v == "":
@@ -183,21 +185,30 @@ func (s *Server) faceValue(c caller, v, dir string) (glyphOf string, image []byt
 		_, b64, _ := strings.Cut(v, ",")
 		image, err = base64.StdEncoding.DecodeString(b64)
 	case c.socket && (strings.HasPrefix(v, "/") || strings.HasPrefix(v, "~/") || strings.HasPrefix(v, "./") || strings.Contains(v, ".")):
-		path := v
+		path, at := v, place.Place{}
 		if rest, ok := strings.CutPrefix(path, "~/"); ok {
 			home, _ := os.UserHomeDir()
 			path = filepath.Join(home, rest)
 		} else if !filepath.IsAbs(path) {
-			if dir == "" {
+			if dir.Path == "" {
 				return "", nil, fmt.Errorf("%w: %s: give the image's whole path", session.ErrBadRequest, v)
 			}
-			path = filepath.Join(dir, path)
+			at = dir
 		}
-		st, serr := os.Stat(path)
-		if serr != nil || st.IsDir() || st.Size() > gate.MaxAvatarBytes {
+		ctx, cancel := context.WithTimeout(context.Background(), folder.BrowseTimeout)
+		defer cancel()
+		fold, serr := s.folder(ctx, at.App)
+		var st api.DirEntry
+		if serr == nil {
+			if at.Path != "" {
+				path = fold.Join(at.Path, path)
+			}
+			st, serr = fold.Stat(ctx, path)
+		}
+		if serr != nil || st.Type == "dir" || st.Size > gate.MaxAvatarBytes {
 			return "", nil, fmt.Errorf("%w: %s: no image there of at most 2 MB (an image file here, an emoji, or a colour like #2f4f6f)", session.ErrBadRequest, v)
 		}
-		image, err = os.ReadFile(path)
+		image, err = readAll(ctx, fold, path, gate.MaxAvatarBytes)
 	default:
 		image, err = base64.StdEncoding.DecodeString(v)
 	}
@@ -210,7 +221,7 @@ func (s *Server) faceValue(c caller, v, dir string) (glyphOf string, image []byt
 // setFace writes the face a patch gives (avatar; nil: none given) into the profile under key
 // (p, changed in place); extra: another key its image is kept under too (a session's model's).
 // It says what changed ("avatar").
-func (s *Server) setFace(c caller, key string, p *store.Profile, avatar *string, dir, extra string) (what []string, err error) {
+func (s *Server) setFace(c caller, key string, p *store.Profile, avatar *string, dir place.Place, extra string) (what []string, err error) {
 	if avatar == nil {
 		return nil, nil
 	}
@@ -430,10 +441,7 @@ func (s *Server) patchAgent(c caller, id, in string, p api.ProfilePatch) error {
 			what = append(what, "persona")
 		}
 	}
-	dir := ""
-	if st.Machine == "" {
-		dir = st.Cwd
-	}
+	dir := place.Place{App: st.Machine, Path: st.Cwd}
 	extra := ""
 	if !c.byAgent() {
 		extra = modelAvatarKey(st) // a person's choice of face is its model's too, as before
@@ -494,9 +502,9 @@ func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.Pr
 	// A session's own channel too: its own face and background, not its agent's.
 	key := s.roomKey(ch)
 	prof := s.st.Profile(key)
-	dir := ""
-	if st, err := s.ss.State(ch); err == nil && st.Machine == "" {
-		dir = st.Cwd
+	var dir place.Place
+	if st, err := s.ss.State(ch); err == nil {
+		dir = place.Place{App: st.Machine, Path: st.Cwd}
 	}
 	faces, err := s.setFace(c, key, &prof, p.Avatar, dir, "")
 	if err != nil {

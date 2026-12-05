@@ -12,6 +12,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/harness"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/remote"
@@ -45,31 +46,6 @@ func (s *Server) machineAt(w http.ResponseWriter, r *http.Request, mid string) (
 	return mc, hi
 }
 
-// nativePath is page path p as the machine writes it: its separator, ~ for its home, a bare drive
-// its root.
-func nativePath(hi *wire.Hello, p string) string {
-	switch {
-	case p == "" || p == "~":
-		return hi.Home
-	case strings.HasPrefix(p, "~/"):
-		p = strings.TrimSuffix(hi.Home, hi.Sep) + "/" + p[2:]
-	}
-	if hi.Sep == `\` {
-		p = strings.ReplaceAll(p, "/", `\`)
-		if len(p) == 2 && p[1] == ':' {
-			p += `\`
-		}
-	}
-	return p
-}
-
-func pagePath(hi *wire.Hello, p string) string {
-	if hi.Sep == `\` {
-		return strings.ReplaceAll(p, `\`, "/")
-	}
-	return p
-}
-
 // parentPath is p's parent there, "" at a root.
 func parentPath(hi *wire.Hello, p string) string {
 	t := strings.TrimSuffix(p, hi.Sep)
@@ -92,7 +68,7 @@ func (s *Server) pageMachinePath(w http.ResponseWriter, r *http.Request, mid, pa
 	if mc == nil {
 		return nil, nil, ""
 	}
-	dir := nativePath(hi, path)
+	dir := folder.NativePath(hi, path)
 	if !remote.IsAbs(hi.Sep, dir) {
 		fail(w, http.StatusBadRequest, "not an absolute path")
 		return nil, nil, ""
@@ -112,7 +88,7 @@ func (s *Server) remoteFolders(w http.ResponseWriter, r *http.Request, mid, path
 		s.remoteError(w, err)
 		return
 	}
-	out := api.Folders{Path: pagePath(hi, dir), Folders: []string{}}
+	out := api.Folders{Path: folder.PagePath(hi, dir), Folders: []string{}}
 	for _, e := range ents {
 		if e.Type == "dir" && !strings.HasPrefix(e.Name, ".") {
 			out.Folders = append(out.Folders, e.Name)
@@ -125,7 +101,7 @@ func (s *Server) remoteFolders(w http.ResponseWriter, r *http.Request, mid, path
 		return strings.Compare(a, b)
 	})
 	if p := parentPath(hi, dir); p != "" {
-		out.Parent = pagePath(hi, p)
+		out.Parent = folder.PagePath(hi, p)
 	}
 	reply(w, http.StatusOK, out)
 }
@@ -141,7 +117,7 @@ func (s *Server) remoteMkdir(w http.ResponseWriter, r *http.Request, req api.New
 		fail(w, http.StatusBadRequest, "not a folder name")
 		return
 	}
-	dir := nativePath(hi, req.Path)
+	dir := folder.NativePath(hi, req.Path)
 	if !remote.IsAbs(hi.Sep, dir) {
 		fail(w, http.StatusBadRequest, "not an absolute path")
 		return
@@ -164,7 +140,7 @@ func (s *Server) remoteMkdir(w http.ResponseWriter, r *http.Request, req api.New
 		}
 		return
 	}
-	reply(w, http.StatusOK, api.FolderReply{Path: pagePath(hi, p)})
+	reply(w, http.StatusOK, api.FolderReply{Path: folder.PagePath(hi, p)})
 }
 
 // refusedThere: err is a computer's system refusing a folder by its permissions, as an executor

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -120,26 +121,7 @@ func (s *Server) where(ctx context.Context, c caller, req *api.NewSession) error
 // hostPath is p as a whole path here (host:p too): ~ the home, a relative path from the caller's
 // session's folder when that runs here.
 func (s *Server) hostPath(c caller, p string) (string, error) {
-	if name, path, ok := place.Split(p); ok {
-		if !place.IsHost(name) {
-			return "", fmt.Errorf("%w: %s is at %s, not here", session.ErrBadRequest, p, name)
-		}
-		p = path
-	}
-	switch {
-	case p == "~" || strings.HasPrefix(p, "~/"):
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(home, p[1:]), nil
-	case filepath.IsAbs(p):
-		return filepath.Clean(p), nil
-	}
-	if bm, cwd, ok := s.base(c); ok && bm == "" {
-		return filepath.Join(cwd, p), nil
-	}
-	return "", errWhole(p)
+	return s.pathAt(c, folder.Host(s.files), p)
 }
 
 // scratchAt is the scratch folder of computer machine ("" here): Iridium in its home (~/Iridium,

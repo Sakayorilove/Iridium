@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
 )
 
@@ -23,12 +24,12 @@ func TestRemotePaths(t *testing.T) {
 		{unix, "/Users", "/Users", "/"},
 		{unix, "/", "/", ""},
 	} {
-		n := nativePath(c.hi, c.page)
+		n := folder.NativePath(c.hi, c.page)
 		if n != c.native || parentPath(c.hi, n) != c.up {
 			t.Errorf("%q: %q (up %q), want %q (up %q)", c.page, n, parentPath(c.hi, n), c.native, c.up)
 		}
 	}
-	if pagePath(win, `C:\Users\kumo`) != "C:/Users/kumo" {
+	if folder.PagePath(win, `C:\Users\kumo`) != "C:/Users/kumo" {
 		t.Error("the page's form")
 	}
 }

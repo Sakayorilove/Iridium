@@ -218,22 +218,28 @@ func (s *Service) list(path string, browser bool, scope ...string) (api.DirListi
 		if err != nil {
 			continue
 		}
-		t := "other"
-		switch m := info.Mode(); {
-		case m.IsRegular():
-			t = "file"
-		case m.IsDir():
-			t = "dir"
-		case m&os.ModeSymlink != 0:
-			t = "link"
-		}
-		size := info.Size()
-		if t == "dir" {
-			size = 0
-		}
-		out.Entries = append(out.Entries, api.DirEntry{Name: e.Name(), Size: size, Mtime: info.ModTime().UnixMilli(), Type: t})
+		out.Entries = append(out.Entries, Entry(e.Name(), info))
 	}
 	return out, nil
+}
+
+// Entry is info as a listing has it, named name: its type file, dir, link or other; a
+// directory's size 0.
+func Entry(name string, info os.FileInfo) api.DirEntry {
+	t := "other"
+	switch m := info.Mode(); {
+	case m.IsRegular():
+		t = "file"
+	case m.IsDir():
+		t = "dir"
+	case m&os.ModeSymlink != 0:
+		t = "link"
+	}
+	size := info.Size()
+	if t == "dir" {
+		size = 0
+	}
+	return api.DirEntry{Name: name, Size: size, Mtime: info.ModTime().UnixMilli(), Type: t}
 }
 
 // Guarded is path, absolute, as the guard lets it be read or written here (the copies across

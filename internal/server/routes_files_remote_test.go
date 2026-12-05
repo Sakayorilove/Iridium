@@ -17,6 +17,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
+	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/remote/executor"
 	"github.com/kumoSleeping/iridium/internal/remote/wire"
@@ -74,7 +75,7 @@ func acrossRig(t *testing.T, old bool, ready func(*Server)) (l *live, there stri
 
 // ir cp and files with machine:path (the socket's), at an executor from before fs.write.part: a
 // file from here to a machine's folder, back, a folder listed there; not over a file, not more
-// than remoteWriteMax to a machine.
+// than folder.WriteWhole to a machine.
 func TestCopyAcrossMachines(t *testing.T) {
 	t.Parallel()
 	l, there, copyLast, _ := acrossRig(t, true, nil)
@@ -104,7 +105,7 @@ func TestCopyAcrossMachines(t *testing.T) {
 	}
 	// Too large for a machine that takes no pieces.
 	big := filepath.Join(l.work, "big")
-	os.WriteFile(big, make([]byte, remoteWriteMax+1), 0o600)
+	os.WriteFile(big, make([]byte, folder.WriteWhole+1), 0o600)
 	if code, _ := copyLast(api.Copy{From: big, To: box, ToMachine: "pc"}); code != http.StatusRequestEntityTooLarge {
 		t.Errorf("too large: %d", code)
 	}
