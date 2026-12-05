@@ -1,4 +1,4 @@
-// Agents being added to a channel, shown in it at once (kumo, 2026-12-05: the add page goes as
+// Agents being added to a channel, shown in it at once (kumo, 2026-12-05: the + panel goes as
 // 添加 is pressed, the one added is there and 连接中, nothing waited for): a row at the
 // conversation's end, as an agent's own, till the server has it joined (its 已加入 line and its
 // words follow) or refused.
