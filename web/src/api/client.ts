@@ -58,7 +58,7 @@ import type {
 } from "./types.gen";
 import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
 import type { Agent, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
-import type { JoinCode, NewServerLink, ServerLink } from "./types.gen";
+import type { JoinCode, NewFar, NewServerLink, ServerLink } from "./types.gen";
 import type { NewTerm, Term, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
 import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
@@ -361,6 +361,10 @@ export const api = {
   /** Go on where agents passing message seq on were paused (已暂停): the count begins anew. */
   goOn: (id: string, seq: number) => write<{ ok: boolean }>("POST", `/v1/internal/channels/${enc(id)}/continue`, { seq }),
   /** A channel's people set ("*" everyone, "<app>/*", "<app>/<login>"); the caller stays one. */
+  /** POST …/channels/{id}/far: an agent of another Iridium seated in the channel (NewFar). */
+  addFar: (id: string, m: NewFar) => write<ChannelMembers>("POST", `/v1/internal/channels/${enc(id)}/far`, m),
+  /** DELETE …/channels/{id}/far/{app}/{login}: it is taken out. */
+  removeFar: (id: string, app: string, login: string) => write<ChannelMembers>("DELETE", `/v1/internal/channels/${enc(id)}/far/${enc(app)}/${enc(login)}`),
   setPeople: (id: string, people: string[]) => write<ChannelMembers>("PUT", `/v1/internal/channels/${enc(id)}/people`, { people }),
   /** The channel of the caller and the login whose Satori user id user is ("local": the host's):
    *  the same two, the same one (docs/channels.md "私聊"). */

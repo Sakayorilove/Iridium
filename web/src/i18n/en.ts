@@ -75,8 +75,6 @@ export const en: Dict = {
 
   "game.open": "Game",
   "game.quit": "Quit game",
-  "menu.home": "Home",
-  "menu.new": "New session",
   "menu.newHere": "New session here",
   "menu.copyPath": "Copy path",
   "menu.fold": "Fold",
@@ -1088,6 +1086,9 @@ export const en: Dict = {
   "manage.addComputer": "Add computer",
   "manage.unowned": "Unowned computers",
   "manage.agents": "Agents",
+  "far.old": "Older version",
+  "term.wake": "Wake",
+  "term.nick": "Name",
   "manage.shared": "Shared",
   "manage.roles": "Roles",
   "manage.secrets": "Credentials",

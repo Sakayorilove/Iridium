@@ -21,6 +21,7 @@ import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms"
 import { useOffers } from "./offers";
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
+import { isSeat } from "./chat/channel/setup";
 import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
 import { mayShell } from "./tty/open";
 import { TermRows } from "./tty/rows";
@@ -236,7 +237,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
     ) : app ? (
       <AppDetail key={app.id} a={app} logins={appLogins(app.id)} />
     ) : link ? (
-      <LinkDetail key={link.id} l={link} peer={peerOf(link, data?.apps)} theirs={link.app ? appLogins(link.app) : []} />
+      <LinkDetail key={link.id} l={link} peer={peerOf(link, data?.apps)} theirs={link.app ? appLogins(link.app).filter((x) => !isSeat(x.id) && (peerOf(link, data?.apps)?.shares?.includes(x.id) ?? true)) : []} />
     ) : computer ? (
       <ComputerDetail key={computer.id} a={computer} want={computer.host ? want : ""} />
     ) : agent ? (

@@ -4,23 +4,22 @@
 // raw session record (?record=1).
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, House, ListTree, Plus, Settings } from "lucide-react";
+import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, ListTree, Plus, Settings } from "lucide-react";
 import { lazy, memo, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
 import { lazyAhead, useAhead } from "../prefetch";
 import { AppKey, WinKeys } from "../appkey";
 import { AssembledChip } from "../assembled";
 import { chatOf } from "../chats";
 import type { Session } from "../api/types.gen";
-import { newChannel } from "../create";
-import { useMachines, useManages } from "../data";
+import { useManages } from "../data";
 import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
-import { back as goBack, go, openChat, openUsage } from "../route";
+import { back as goBack, openChat, openUsage } from "../route";
 import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
 import { TermMenu } from "../tty/menu";
 import { termsAhead } from "../tty/open";
 import { useList, useSession } from "../store";
-import { groupPath, memberOf } from "../tree";
+import { memberOf } from "../tree";
 import { jeb } from "../fun";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
 import { VoiceDock } from "../voice/dock";
@@ -128,7 +127,6 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   const soloRow = s && of && of.bare && of.agents?.length === 1 ? of.agents[0] : undefined;
   const soloAgent = soloRow ? (list?.find((x) => x.id === soloRow.session)?.agent ?? soloRow.agent ?? s?.agent) : undefined;
   const solo = soloRow && soloAgent ? { id: soloRow.session, agent: soloAgent } : undefined;
-  const machines = useMachines();
   const [renaming, setRenaming] = useState(false);
   const late = useRef(!s).current ? "g-fade" : "";
   const more = useRef<HTMLButtonElement>(null);
@@ -137,9 +135,9 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   // A guest makes nothing and changes no channel (docs/api.md "身份"): no 新建, no 添加
   // Agent, no rename.
   const full = useManages();
-  // 回到主页 (kumo, 2026-11-25): the pane with no chat open, its splash.
-  const make = !full ? [] : onSheet ? [{ icon: <Plus size={15} />, label: t("channel.addAgent"), run: () => s && requestAnimationFrame(() => pressAdd(s.id)) }] : [{ icon: <Plus size={15} />, label: t("menu.new"), run: () => s && void newChannel(groupPath(s), machines, s.workspace ?? undefined).then((id) => id && openChat(id)) }];
-  const lead = [{ icon: <House size={15} />, label: t("menu.home"), run: () => go({ name: "home" }) }, ...make, ...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: usageHere }, allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
+  // No 回到主页, no 新建会话 here (kumo, 2026-12-05).
+  const make = full && onSheet ? [{ icon: <Plus size={15} />, label: t("channel.addAgent"), run: () => s && requestAnimationFrame(() => pressAdd(s.id)) }] : [];
+  const lead = [...make, ...(onSheet ? [{ icon: <ListTree size={15} />, label: t("nav.sidebar"), run: onSheet }] : []), ...(onMe ? [{ icon: <Settings size={15} />, label: t("nav.me"), run: onMe }] : []), { icon: <BarChart3 size={15} />, label: t("usage.title"), run: usageHere }, allReadItem(), { icon: <Gamepad2 size={15} />, label: t("game.open"), run: openGame }];
   const acts = s ? [...sessionActions(s, () => setRenaming(true), full)] : [];
   return (
     <header data-app-drag className="g-turn-stay vt-bar glass absolute inset-x-0 top-0 z-20 shadow-[0_0.5px_0_var(--edge)]">

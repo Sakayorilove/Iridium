@@ -88,3 +88,7 @@ export const pressLogin = (people: string[], apps: string[], loginsOf: (app: str
 /** An app's 全选 pressed: all its logins in, or (all in already) none but me. */
 export const pressApp = (people: string[], apps: string[], loginsOf: (app: string) => string[], app: string, me?: string, apart: Apart = none) =>
   gathered(setApp(spelled(people, apps), app, !hasApp(people, app), me, apart), apps, loginsOf, apart);
+
+/** A seat's login (internal/link/seat.go): an agent of another Iridium in one channel, no row of
+ *  what that Iridium shares. */
+export const isSeat = (login: string) => /^.+~[a-z0-9]{6}(~all|~u[0-9a-f]{8})?$/.test(login);
