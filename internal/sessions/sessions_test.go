@@ -101,8 +101,14 @@ func (p peer) Open(ctx context.Context, o Open) (string, error) {
 	return "s1", nil
 }
 func (p peer) Close(ctx context.Context, id string) error { return nil }
-func (p peer) From() string                               { return "link" }
-func (p peer) Alias(id string) string                     { return id }
+func (p peer) Choices(ctx context.Context, login string) (api.AgentChoices, error) {
+	if login != "claude" {
+		return api.AgentChoices{}, session.ErrNotFound
+	}
+	return api.AgentChoices{Models: []api.Model{{Value: "opus"}}, Efforts: []string{"high"}}, nil
+}
+func (p peer) From() string           { return "link" }
+func (p peer) Alias(id string) string { return id }
 
 func TestRemote(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,6 +137,13 @@ func TestRemote(t *testing.T) {
 	// Asked by ID: not that Iridium's before Put.
 	if _, err := r.State("s1"); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("not put: %v", err)
+	}
+	// What a login's session may start with, asked before there is one.
+	if c, err := rm.Choices(ctx, "claude"); err != nil || len(c.Models) != 1 || c.Models[0].Value != "opus" {
+		t.Fatalf("choices: %+v %v", c, err)
+	}
+	if _, err := rm.Choices(ctx, "nobody"); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("choices of none: %v", err)
 	}
 	id, err := rm.Open(ctx, Open{Login: "claude"})
 	if err != nil || id != "s1" {
@@ -226,7 +239,7 @@ func TestRemote(t *testing.T) {
 // Every method of Sessions crosses: the reflection finds it, and the list A says has it.
 func TestMethods(t *testing.T) {
 	ms := Methods()
-	for _, m := range []string{"State", "SendAs", "AnswerCard", "SetUltracode", "Open", "Close"} {
+	for _, m := range []string{"State", "SendAs", "AnswerCard", "SetUltracode", "Open", "Close", "Choices"} {
 		found := false
 		for _, x := range ms {
 			found = found || x == m

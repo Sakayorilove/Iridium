@@ -1472,49 +1472,64 @@ const probeWait = 20 * time.Second
 // page adds it as it is.
 func (s *Server) agentChoices(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
-	kind, machine := api.Agent(r.PathValue("agent")), ""
+	kind := api.Agent(r.PathValue("agent"))
 	if ch := r.URL.Query().Get("channel"); ch != "" {
 		if _, _, err := s.seeingChannel(c, ch); err != nil {
 			s.error(w, err)
 			return
 		}
 	}
-	out := api.AgentChoices{Models: []api.Model{}, Efforts: []string{}}
-	// What one said last, kept (keepChoices), at once (kumo, 2026-11-15: the invite menu's models
-	// pop as the chat's own do); the sessions are asked after, for the next time.
-	if kept := s.st.Kept(choicesKey(kind, machine)); kept != "" && json.Unmarshal([]byte(kept), &out) == nil && len(out.Models) > 0 {
-		out.Presets = s.presetsAt(r.Context(), kind, machine)
-		out.Attached = s.m.StartKeys(kind)
-		s.nameChoices(&out, kind, machine)
-		reply(w, http.StatusOK, out)
-		// One asking of a kind at a place at a time: each makes the whole list, and a menu's
-		// kinds, every page's, ask at once (otae, 2026-11-25: 57 of them at a time).
-		if _, running := s.choosing.LoadOrStore(choicesKey(kind, machine), true); running {
-			return
+	var out api.AgentChoices
+	var err error
+	if kind == agents.Link { // another Iridium's agent: that Iridium says (docs/link.md "会话接口")
+		q := r.URL.Query()
+		if err = s.linkMember(api.NewMember{App: q.Get("app"), Login: q.Get("login")}); err == nil {
+			out, err = s.far.Remote(q.Get("app")).Choices(r.Context(), q.Get("login"))
 		}
-		go func() {
-			defer s.choosing.Delete(choicesKey(kind, machine))
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, _ = s.askChoices(ctx, c, kind, machine)
-		}()
-		return
+	} else {
+		out, err = s.choicesOf(r.Context(), c, kind, r.URL.Query().Get("probe") == "1")
 	}
-	got, err := s.askChoices(r.Context(), c, kind, machine)
 	if err != nil {
 		s.fault(w, err)
 		return
 	}
-	if got == nil {
-		got = s.probeChoices(r.Context(), kind, r.URL.Query().Get("probe") == "1")
+	reply(w, http.StatusOK, out)
+}
+
+// choicesOf is what a new agent of kind may be started with here (agentChoices); probe: its
+// agent started and asked when no session has said.
+func (s *Server) choicesOf(ctx context.Context, c caller, kind api.Agent, probe bool) (api.AgentChoices, error) {
+	machine := ""
+	out := api.AgentChoices{Models: []api.Model{}, Efforts: []string{}}
+	// What one said last, kept (keepChoices), at once (kumo, 2026-11-15: the invite menu's models
+	// pop as the chat's own do); the sessions are asked after, for the next time.
+	if kept := s.st.Kept(choicesKey(kind, machine)); kept != "" && json.Unmarshal([]byte(kept), &out) == nil && len(out.Models) > 0 {
+		// One asking of a kind at a place at a time: each makes the whole list, and a menu's
+		// kinds, every page's, ask at once (otae, 2026-11-25: 57 of them at a time).
+		if _, running := s.choosing.LoadOrStore(choicesKey(kind, machine), true); !running {
+			go func() {
+				defer s.choosing.Delete(choicesKey(kind, machine))
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _ = s.askChoices(ctx, c, kind, machine)
+			}()
+		}
+	} else {
+		got, err := s.askChoices(ctx, c, kind, machine)
+		if err != nil {
+			return out, err
+		}
+		if got == nil {
+			got = s.probeChoices(ctx, kind, probe)
+		}
+		if got != nil {
+			out = *got
+		}
 	}
-	if got != nil {
-		out = *got
-	}
-	out.Presets = s.presetsAt(r.Context(), kind, machine)
+	out.Presets = s.presetsAt(ctx, kind, machine)
 	out.Attached = s.m.StartKeys(kind)
 	s.nameChoices(&out, kind, machine)
-	reply(w, http.StatusOK, out)
+	return out, nil
 }
 
 // nameChoices makes out say which model a new session of kind at machine runs when given none:

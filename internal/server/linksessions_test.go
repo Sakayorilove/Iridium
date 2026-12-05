@@ -63,6 +63,13 @@ func TestLinkSessions(t *testing.T) {
 	if _, err := rm.Open(ctx, sessions.Open{Login: "nobody"}); !errors.Is(err, session.ErrBadRequest) {
 		t.Fatalf("a login not shared: %v", err)
 	}
+	// What it may start with, asked of a: its kind's here (the fake agent lists none till probed).
+	if _, err := rm.Choices(ctx, "helper"); err != nil {
+		t.Fatalf("choices: %v", err)
+	}
+	if _, err := rm.Choices(ctx, "nobody"); !errors.Is(err, session.ErrNotFound) {
+		t.Fatalf("choices of none: %v", err)
+	}
 	id, err := rm.Open(ctx, sessions.Open{Login: "helper", Effort: "low"})
 	if err != nil {
 		t.Fatal(err)
