@@ -60,7 +60,7 @@ export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide }: { id:
   useEffect(() => {
     if (at) openChat(at);
   }, [at]);
-  // A session's record, from a key in it (查看会话, a subagent's row): in a window over it.
+  // A session's record, from a key in it (上下文, a subagent's row): in a window over it.
   const win = <RecordWindow key="win" />;
   if (record || s?.subagent || s?.status === "elsewhere") {
     return [<TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />, win];

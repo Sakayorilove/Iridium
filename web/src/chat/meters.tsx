@@ -6,7 +6,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, Workflow } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ScrollText, Workflow } from "lucide-react";
 import { useQuery } from "../api/query";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { SessionState as LiveSession } from "../api/types.gen";
@@ -19,6 +19,7 @@ import { useCarriedPick, useContextState } from "../store";
 import { errText, toast } from "../toast";
 import { agentName, ago, cn, Logo, PHONE, PopSurface, Tip, tokens as tok, useLongPress, useMedia, useMinute, MenuPortal, MENU_LABEL, MENU_PICK, MENU_PICK_ROW } from "../ui";
 import { choicesQ, HERE, notePicked } from "./choices";
+import { recordAhead, showRecord } from "./recordopen";
 import { EffortSlider, levelName, noteLevelNames } from "./effort";
 import { hasMark, ModeMark, modeName } from "../modes";
 import { openUsage } from "../route";
@@ -145,15 +146,28 @@ export function ContextRing({ session, summary, tokens, open, onOpenChange, comp
   // The breakdown when the stream carries one; the total the session's state has, else.
   const c = useContextState(session) ?? summary;
   const compacting = useCompacting(session);
+  // Its record as its agent had it, the 上下文 window (kumo, 2026-12-06): the ring's right press, a
+  // finger held on it, or the key in its popover; fetched as it is pointed at.
+  const [mine, setMine] = useState(false);
+  const shown = open ?? mine;
+  const setShown = onOpenChange ?? setMine;
+  const whole = () => (setShown(false), showRecord(session));
+  const held = useLongPress(whole, { suppressTouchClick: true });
   if (!c || !c.max) return null;
   const pct = Math.min(100, Math.round((c.used / c.max) * 100));
   const label = `${t("ctx.title")} · ${t("ctx.used", { used: k(c.used), total: k(c.max) })}`;
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root open={shown} onOpenChange={setShown}>
       <Tip label={label}>
         <Popover.Trigger
           render={
-            <button type="button" aria-label={label} className={cn("g-press flex shrink-0 items-center gap-1.5 rounded-md text-xs text-ink-3 tabular-nums hover:g-picked hover:text-ink-2 data-popup-open:g-picked", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
+            <button
+              type="button"
+              aria-label={label}
+              {...held}
+              onPointerEnter={() => void recordAhead(session)}
+              onContextMenu={(e) => (e.stopPropagation(), void (held.onContextMenu(e) || (e.preventDefault(), whole())))}
+              className={cn("g-press flex shrink-0 items-center gap-1.5 rounded-md text-xs text-ink-3 tabular-nums hover:g-picked hover:text-ink-2 data-popup-open:g-picked", compact ? "-my-1 h-6 px-1 pointer-coarse:h-8" : "h-7 px-1.5 pointer-coarse:h-9")}>
               <Ring pct={pct} size={compact ? 13 : 16} compacting={compacting} />
               {!phone && `${pct}%`}
             </button>
@@ -162,6 +176,11 @@ export function ContextRing({ session, summary, tokens, open, onOpenChange, comp
       </Tip>
       <PopSurface side={compact ? "bottom" : "top"} align={compact ? "start" : "end"} className="w-[min(300px,calc(100vw-16px))] p-3.5">
         <ContextDetail c={c} tokens={tokens} />
+        <button type="button" onClick={whole} onPointerEnter={() => void recordAhead(session)} className="g-press mt-3 flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-ink-2 hover:g-picked hover:text-ink pointer-coarse:h-10">
+          <ScrollText size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-left">{t("channel.session")}</span>
+          <ChevronRight size={14} className="shrink-0 text-ink-3" />
+        </button>
       </PopSurface>
     </Popover.Root>
   );

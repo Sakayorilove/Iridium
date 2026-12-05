@@ -1,5 +1,5 @@
 // The way to a session's record from the channel (docs/relay.md "要改成的样子" 3; kumo,
-// 2026-12-04): 查看会话 on an agent's card and in its menu, a subagent's row under 工作 and its
+// 2026-12-04): 上下文 (查看会话 before 2026-12-06) on an agent's card and in its menu, a subagent's row under 工作 and its
 // card open its record in a window over the page (recordwindow.tsx), as a forward opens, not the
 // page of it (?record=1, still there for an address). One function for every key
 // (docs/前端设计规范.md "入口可以有几处，实现只有一个"). What the window draws is fetched ahead:

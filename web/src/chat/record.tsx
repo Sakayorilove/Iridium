@@ -29,8 +29,8 @@ const renamesDraft = (d: Drafted) => !!d.tool && renameOnly({ name: d.tool.name,
 
 /** Session id's record, kept in chat: its newest page asked for unless it came lately, the
  *  blocks since as its turns end, its drafts as they come; its state, its row, whether it is gone;
- *  what it was given. */
-export function useRecord(id: string, chat: Chat) {
+ *  what it was given, where it is drawn as given (asGiven: the 上下文 window). */
+export function useRecord(id: string, chat: Chat, asGiven = false) {
   const list = useList();
   const row = list?.find((x) => x.id === id);
   const real = useSession(id);
@@ -82,7 +82,7 @@ export function useRecord(id: string, chat: Chat) {
   }, [busy]);
 
   // What its agent was given, kept (given.ts).
-  const injections = useQuery({ ...injectionsQ(id, lastIn(log.blocks)), placeholderData: keepPreviousData, meta: { inside: true } });
+  const injections = useQuery({ ...injectionsQ(id, lastIn(log.blocks)), enabled: asGiven, placeholderData: keepPreviousData, meta: { inside: true } });
   const given = useMemo(() => givenOf(injections.data), [injections.data]);
   return { s, row, list, lost, chat, log, changed, busy, given };
 }
@@ -90,10 +90,11 @@ export function useRecord(id: string, chat: Chat) {
 export type Rec = ReturnType<typeof useRecord>;
 
 /** The record drawn, scrolled as a conversation is (stick.tsx): from its newest, older pages as
- *  it is gone up. asGiven: every block its agent was given drawn as given, where that is kept
- *  (the window); else only a channel member's (given.ts givenOf's verbatim). left: a person's
- *  words on the left, as a record's (forwardpage.tsx). top, bottom: room kept at its ends. */
-export function RecordBody({ id, r, asGiven, left, top, bottom, onJump }: { id: string; r: Rec & { s: LiveSession }; asGiven?: boolean; left?: boolean; top: number; bottom: number; onJump: (id: string) => void }) {
+ *  it is gone up. asGiven: every block its agent was given drawn as given, where that is kept,
+ *  its system prompt at the top (the 上下文 window; kumo, 2026-12-06: no more on its page). left: a person's
+ *  words on the left, as a record's (forwardpage.tsx). plain: as its agent had it, no faces, no
+ *  bubbles (Said's plain; the 上下文 window). top, bottom: room kept at its ends. */
+export function RecordBody({ id, r, asGiven, plain, left, top, bottom, onJump }: { id: string; r: Rec & { s: LiveSession }; asGiven?: boolean; plain?: boolean; left?: boolean; top: number; bottom: number; onJump: (id: string) => void }) {
   const { s, row, list, log, chat, changed, busy, given } = r;
   const me = useMe().data;
   const self = me ?? LOCAL_ME;
@@ -101,7 +102,6 @@ export function RecordBody({ id, r, asGiven, left, top, bottom, onJump }: { id: 
   const workspaces = useWorkspaces().data;
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => folded(log.blocks, busy), [log.blocks, busy]);
-  const verbatim = asGiven || given.verbatim;
   const givenAt = (b: { id?: string }) => (b.id ? given.byInput.get(b.id) : undefined);
   const cwd = s.cwd ?? row?.cwd ?? "";
   const running = shown.flatMap((b) => (b.kind === "running" ? [b.tool] : []));
@@ -114,9 +114,9 @@ export function RecordBody({ id, r, asGiven, left, top, bottom, onJump }: { id: 
     <Stick scroller={scroller} tail={grew} older={() => log.older()} draw={changed} place={chat.place} bottom={bottom} style={{ paddingTop: top, paddingBottom: bottom + 20 }}>
       <div data-column className="mx-auto flex max-w-(--chat-w) flex-col gap-5 px-4 sm:px-6">
         {/* Its system prompt, as given, where its record is read to its start. */}
-        {verbatim && given.system && log.loaded && !log.more && <SystemPrompt text={given.system} />}
+        {asGiven && given.system && log.loaded && !log.more && <SystemPrompt text={given.system} />}
         {rows.map((b) => (
-          <Said key={b.kind === "fold" ? (foldKey(b.steps) ?? b.at) : b.at} b={b} session={id} cwd={cwd} source={source} onJump={onJump} given={verbatim ? givenAt : undefined} left={left ? () => true : undefined} />
+          <Said key={b.kind === "fold" ? (foldKey(b.steps) ?? b.at) : b.at} b={b} session={id} cwd={cwd} source={source} onJump={onJump} given={asGiven ? givenAt : undefined} left={left ? () => true : undefined} plain={plain} />
         ))}
         {textDrafts.map((d) => (
           <div key={`${d.proc}.${d.n}`} className="g-fade min-w-0 pr-6">

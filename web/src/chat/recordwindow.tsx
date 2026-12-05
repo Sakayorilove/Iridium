@@ -1,8 +1,9 @@
 // A session's record in a window over the page (docs/relay.md "要改成的样子" 3; kumo,
 // 2026-12-04: as a forward opens, forwardpage.tsx): the file browser's window (file-window.tsx),
-// as tall, on a phone too; its head the session's face and name, under it a line on what the
-// record cannot have; then its record as its page draws it (record.tsx): what it was given, every
-// block as given where that is kept, what it wrote, its steps, from its newest. Opened by
+// as tall, on a phone too; its head the session's face and name; then its record as its agent
+// had it (record.tsx plain; kumo, 2026-12-06: 上下文, not a conversation): each thing it was given
+// a block of text as given where that is kept, no face or bubble, what it wrote under it, its
+// steps as anywhere, from its newest. Opened by
 // showRecord (recordopen.ts) once what it draws is here; one window for the page, drawn by the
 // chat (chat.tsx ChatPage).
 import { Dialog } from "@base-ui/react/dialog";
@@ -44,7 +45,7 @@ export function RecordWindow() {
 export function RecordPage({ at }: { at: Shown }) {
   useLang();
   const [chat] = useState(() => recordChat(at.id));
-  const r = useRecord(at.id, chat);
+  const r = useRecord(at.id, chat, true);
   const { s, row, list, lost } = r;
   const sub = !!(s ?? row)?.subagent;
   const agent = (s ?? row)?.agent ?? "claude";
@@ -62,7 +63,7 @@ export function RecordPage({ at }: { at: Shown }) {
       </header>
       <div className="relative min-h-0 flex-1">
         {s ? (
-          <RecordBody id={at.id} r={{ ...r, s }} asGiven left top={12} bottom={8} onJump={(x) => (hideRecord(), openChat(x))} />
+          <RecordBody id={at.id} r={{ ...r, s }} asGiven plain top={12} bottom={8} onJump={(x) => (hideRecord(), openChat(x))} />
         ) : (
           lost && list !== undefined && !row && <p className="g-fade m-0 pt-24 text-center text-sm text-ink-3">{t("chat.gone")}</p>
         )}
