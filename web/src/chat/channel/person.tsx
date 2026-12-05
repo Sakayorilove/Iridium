@@ -3,20 +3,17 @@
 // channel of the two of you (POST /v1/internal/dm), for a login or the host only (an app, an
 // author that is no login have none: the owner, 2026-11-14); and 提及, "@name" in the composer.
 import { Menu } from "@base-ui/react/menu";
-import { AtSign, MessageCircle, PencilLine } from "lucide-react";
+import { AtSign, PencilLine } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { api } from "../../api/client";
 import type { ChannelMembers } from "../../api/types.gen";
 import { t } from "../../i18n";
-import { openChat } from "../../route";
-import { isComputer, selfQ, useApps, useManages } from "../../data";
+import { isComputer, selfQ, useApps } from "../../data";
 import { useQueryClient } from "@tanstack/react-query";
-import { errText, toast } from "../../toast";
 import { Avatar, cn, isHost, usePointAnchor, ROOM_SIDE, MenuPortal } from "../../ui";
 import { ITEM, POPUP } from "./invite";
-import { mayDM, userOf, type AgentRow } from "./lib";
 import { SelfEdit } from "./edit";
 import { AgentCard } from "./members";
+import { userOf, type AgentRow } from "./lib";
 import { lendActs } from "./menu";
 import { namesOf, type Named } from "./nick";
 import { ProfileCard, useCard, type CardKey } from "./profilecard";
@@ -26,24 +23,13 @@ import { hasApp, hasLogin, peopleOf } from "./setup";
  *  false for the one looking (no channel of one). The one card (profilecard.tsx): their
  *  background, face, name, signature; 编辑资料 on one's own, this panel's profile in place
  *  (edit.tsx SelfEdit). */
-export function PersonCard({ user, name, avatar, app, call, dm: other = true }: { user: string; name: string; avatar?: string; app?: string; call?: (name: string) => void; dm?: boolean }) {
-  const [busy, setBusy] = useState(false);
+export function PersonCard({ user, name, avatar, app, call }: { user: string; name: string; avatar?: string; app?: string; call?: (name: string) => void; dm?: boolean }) {
   // 编辑资料 of one's own: the card turns into it in place (kumo, 2026-11-16: no settings page).
   const [edit, setEdit] = useState(false);
-  // 私聊 is opened by a non-guest (docs/api.md "身份": a guest starts none).
-  const full = useManages();
-  const dm = mayDM(user, useApps().data?.logins ?? []) && other && full;
   const card = useCard(user);
   const qc = useQueryClient();
-  const talk = () => {
-    setBusy(true);
-    void api.dm(user).then(
-      (r) => openChat(r.channel),
-      (e) => (setBusy(false), toast(t("err.action"), { error: true, description: errText(e) })),
-    );
-  };
   const keys: CardKey[] = [];
-  if (dm) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.dm"), run: talk, disabled: busy });
+  // No 私聊 (kumo, 2026-12-05: Iridium has no private chats; nobody's card or menu opens one).
   if (call) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => call(name) });
   if (card?.mine) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: () => setEdit(true), ahead: () => void qc.prefetchQuery({ ...selfQ, staleTime: 30_000 }) });
   if (edit) return <SelfEdit back={() => setEdit(false)} />;
@@ -52,15 +38,11 @@ export function PersonCard({ user, name, avatar, app, call, dm: other = true }: 
 
 /** What may be done to a person from a menu (their face's, the members' list): 提及, 私聊, as
  *  their card has them. One implementation for every menu that has them. */
-export function usePersonActs(user: string, name: string, call?: (name: string) => void, other = true) {
-  const full = useManages();
-  const dm = mayDM(user, useApps().data?.logins ?? []) && other && full;
+export function usePersonActs(_user: string, name: string, call?: (name: string) => void, _other = true) {
   // After a frame: the menu shuts first, and what opens is not shut with it.
   const later = (f: () => void) => () => requestAnimationFrame(f);
-  const talk = () => void api.dm(user).then((r) => openChat(r.channel), (e) => toast(t("err.action"), { error: true, description: errText(e) }));
   return [
     call && { icon: <AtSign size={15} />, label: t("channel.call"), run: later(() => call(name)) },
-    dm && { icon: <MessageCircle size={15} />, label: t("channel.dm"), run: talk },
   ].filter((x) => !!x);
 }
 

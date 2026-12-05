@@ -15,6 +15,7 @@ import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
 import { useCarried, useList } from "../../store";
 import { HERE } from "../choices";
+import { carries } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
 import { agentName, AGENTS, Avatar, cn, Logo, PeerFace, ServerFace, Tip, MenuPortal } from "../../ui";
@@ -134,7 +135,7 @@ export function TopRight({ id }: { id: string }) {
   const told = useCarried<Viewer[]>(`viewers:${id}`) ?? [];
   const meRow = useMe().data;
   const mine = members?.me;
-  const viewers = mine && meRow && !meRow.host && !mine.startsWith("local/") && !told.some((v) => v.member === mine) ? [{ member: mine, name: meRow.name, pages: 1, since: Date.now() }, ...told] : told;
+  const viewers = mine && meRow && !meRow.host && !mine.startsWith("local/") && carries(`viewers:${id}`) && !told.some((v) => v.member === mine) ? [{ member: mine, name: meRow.name, pages: 1, since: Date.now() }, ...told] : told;
   // What an agent's menu asks with from the list (清空, 移出, 注入记录): the cards the face's
   // menu asks with, under the members' key.
   const key = useRef<HTMLButtonElement>(null);

@@ -60,7 +60,6 @@ export function RecordPage({ at }: { at: Shown }) {
           <X size={17} />
         </Dialog.Close>
       </header>
-      <p className="m-0 shrink-0 px-4 pb-2 text-xs leading-5 text-ink-4">{t("channel.recordUnseen")}</p>
       <div className="relative min-h-0 flex-1">
         {s ? (
           <RecordBody id={at.id} r={{ ...r, s }} asGiven left top={12} bottom={8} onJump={(x) => (hideRecord(), openChat(x))} />

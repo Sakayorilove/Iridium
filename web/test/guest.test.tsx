@@ -14,7 +14,6 @@ import { AskLine, Asks } from "../src/chat/asks";
 import { ChannelCard } from "../src/chat/channel/channelcard";
 import { AgentCard } from "../src/chat/channel/members";
 import { memberMenu } from "../src/chat/channel/menu";
-import { PersonCard } from "../src/chat/channel/person";
 import { TopRight } from "../src/chat/channel/top";
 import { WorkLine } from "../src/chat/work";
 import { ConfirmCard } from "../src/confirms";
@@ -241,8 +240,6 @@ const ENTRIES = (full: boolean): Entry[] => [
   { name: "the sidebar's groups and their +", draw: () => sidebar(full), present: label(t("nav.newHere", { ws: "proj" })) },
   { name: "the channel's 邀请 key", draw: () => draw(<TopRight id="c1" />), present: label(t("channel.invite")) },
   { name: "an agent card's 编辑资料", draw: () => draw(<AgentCard channel="c1" a={agent} may done={() => {}} />), present: has(t("profile.edit")) },
-  { name: "an agent card's way to its own session", draw: () => draw(<AgentCard channel="c1" a={agent} may done={() => {}} />), present: has(t("channel.talk")) },
-  { name: "a person card's 私聊", draw: () => draw(<PersonCard user="local" name="Iridium" />), present: has(t("channel.dm")) },
   { name: "the channel card's 编辑资料", draw: () => draw(<ChannelCard id="c1" agent={"" as never} done={() => {}} />), present: has(t("profile.edit")) },
   { name: "a running work line's stop key", draw: () => draw(<WorkLine channel="c1" n={1} session="a1" work={{ steps: 2, running: true, tool: "Bash", from: 1 }} may />), present: (el) => el.querySelectorAll("button").length > 1 },
   { name: "a plan's approve key", draw: () => draw(<Asks session="a1" asks={[plan]} cwd="/w" />), present: has(t("ask.approve")) },

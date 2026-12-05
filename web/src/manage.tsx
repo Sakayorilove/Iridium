@@ -11,7 +11,7 @@
 // till it is made. Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2 } from "lucide-react";
+import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2, Share2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink } from "./api/types.gen";
@@ -50,7 +50,7 @@ import { errText, toast } from "./toast";
 import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
-import { FolderMark, Row as ListRow } from "./sidebar";
+import { Row as ListRow } from "./sidebar";
 
 /** Where a secret made here (an invite's link) shows. */
 const HERE = "manage";
@@ -354,7 +354,7 @@ function Seen({ online, at }: { online: boolean; at: number }) {
  *  its keys after them. */
 function Head({ face, name, figures, keys }: { face: ReactNode; name: ReactNode; figures?: ReactNode; keys?: ReactNode }) {
   return (
-    <div className="flex min-h-16 items-center gap-3 border-b border-edge pb-3 group-data-[wide]/detail:pr-10">
+    <div className="flex min-h-16 items-center gap-3 pb-3 group-data-[wide]/detail:pr-10">
       <span className="grid shrink-0 place-items-center">{face}</span>
       <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{name}</span>
       {figures && <span className="flex shrink-0 items-center gap-3 text-xs text-ink-3 tabular-nums">{figures}</span>}
@@ -371,10 +371,10 @@ function FoldRow({ id, face, name, line, open, onClick }: { id: string; face: Re
   return <ListRow depth={0} bare={!onClick} flip={`fold:${id}`} chevron={onClick ? (open ? "open" : "closed") : undefined} face icon={face} label={<span className="min-w-0 truncate">{name}</span>} sub={line === undefined ? undefined : <Line>{line}</Line>} onClick={onClick} />;
 }
 
-/** A block of fields, a hairline above it. */
+/** A block of fields: apart from the next by its room alone, no line between (kumo, 2026-12-05). */
 function Block({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col border-b border-edge py-2 last:border-b-0">
+    <section className="flex flex-col py-2">
       {title && <span className="pt-1 text-[11px] leading-4 text-ink-4">{title}</span>}
       {children}
     </section>
@@ -1038,9 +1038,13 @@ function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; theirs: Lo
           each as its login stands there. */}
       {ours.length > 0 && (
         <Block>
-          {/* As a folder of the sidebar (kumo, 2026-12-05): a small mark and the word, shut or open
-              by the mark; no chevron, no line under it. */}
-          <ListRow depth={0} flip={`fold:${l.id}/shared`} head expanded={shared} onClick={() => setShared(!shared)} icon={<FolderMark open={shared} />} label={<span className="text-ink-2">{t("manage.shared")}</span>} />
+          {/* Its own key, after a folder's of the sidebar in this alone (kumo, 2026-12-05): a small
+              mark and the word, shut or open by the mark (its dots filled, the word in full ink);
+              no chevron, no line under it. */}
+          <button type="button" aria-expanded={shared} onClick={() => setShared(!shared)} className="no-ring flex h-8 items-center gap-2 self-start rounded-md px-2 text-sm pointer-coarse:h-10">
+            <Share2 size={14} className={cn("transition-colors duration-(--dur-2)", shared ? "fill-current text-ink" : "text-ink-3")} />
+            <span className={cn("transition-colors duration-(--dur-2)", shared ? "text-ink" : "text-ink-3")}>{t("manage.shared")}</span>
+          </button>
           <Unfold open={shared}>
             {ours.map((o) => {
               const role = o.role ? roles.find((r) => r.id === o.role || r.name === o.role) : undefined;
@@ -1313,7 +1317,7 @@ function ComputerDetail({ a, want = "" }: { a: App; want?: string }) {
         {folders && m && <OpenFolder a={a} m={m} grant={grant} done={() => setFolders(false)} />}
       </Block>
       {/* Read for the first time as it opens: slides open, pushing nothing at once. */}
-      <div className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", quota ? "grid-rows-[1fr] border-b border-edge" : "grid-rows-[0fr] opacity-0")}>
+      <div className={cn("grid transition-[grid-template-rows,opacity] duration-(--dur-3) ease-(--ease-out)", quota ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0")}>
         <div className="min-h-0 overflow-hidden">
           <section className="flex flex-col py-2">
             <span className="pt-1 text-[11px] leading-4 text-ink-4">{t("quota.title")}</span>

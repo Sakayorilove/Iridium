@@ -9,7 +9,7 @@ import { Menu } from "@base-ui/react/menu";
 import { change } from "../../pending";
 import { Popover } from "@base-ui/react/popover";
 import { useQueryClient } from "@tanstack/react-query";
-import { AtSign, ChevronRight, LayoutGrid, MessageCircle, Box, Check, CircleStop, FoldVertical, Mail, PencilLine, ScrollText, ShieldCheck, UserMinus } from "lucide-react";
+import { AtSign, ChevronRight, LayoutGrid, Box, Check, CircleStop, FoldVertical, Mail, PencilLine, ScrollText, ShieldCheck, UserMinus } from "lucide-react";
 import { useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { api } from "../../api/client";
 import { stopTurn } from "../live";
@@ -20,7 +20,6 @@ import { ModeMark, modeName } from "../../modes";
 import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
 import { useManages } from "../../data";
-import { openChat } from "../../route";
 import { agentName, cn, Lamp, own, PopSurface, sessionStatusText, useEver, useLongPress, useMenuAt, usePointAnchor, ROOM_SIDE, MenuPortal, MENU_ITEM, MENU_PICK_ROW } from "../../ui";
 import { levelName } from "../effort";
 import { MODEL_POPUP, SessionModels, useModelMenu, useMode } from "../meters";
@@ -127,14 +126,13 @@ export function AgentCard({ channel, a, call, record, may, talk, done }: { chann
   return <CardOf channel={channel} a={a} call={call} record={record} may={may} talk={talk} done={done} edit={() => setEdit(true)} />;
 }
 
-function CardOf({ channel, a, call, record, may, talk, done, edit }: Parameters<typeof AgentCard>[0] & { edit: () => void }) {
-  const mine = ownAgent(channel, a);
+function CardOf({ channel, a, call, record, may, done, edit }: Parameters<typeof AgentCard>[0] & { edit: () => void }) {
   const qc = useQueryClient();
   // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
   // its card keeps 提及, and 发消息 where that is this channel's composer.
   const full = useManages();
   const keys: CardKey[] = [];
-  if ((!mine && full) || (talk && may)) keys.push({ icon: <MessageCircle size={14} />, label: t("channel.talk"), run: () => (done(), mine ? talk?.() : openChat(a.session)) });
+  // No 发消息 (kumo, 2026-12-05: no private chat with an agent either).
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(a.nick)) });
   if (may && full) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
   // Its record, what it was given and did, in a window over the page (recordopen.ts): every

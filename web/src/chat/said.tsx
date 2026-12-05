@@ -275,6 +275,7 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   // Whether it was open as the press on its face began: that press, outside it, has shut it by
   // the time the click comes, and the click is not to open it again.
   const cardWas = useRef<boolean | null>(null);
+  const cardShut = useRef(0);
   const faceKey = useRef<HTMLButtonElement>(null);
   const lp = useLongPress(() => {
     const r = faceKey.current?.getBoundingClientRect();
@@ -308,11 +309,18 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
         <span className="w-7 shrink-0" />
       ) : card ? (
         <>
-          <button ref={faceKey} type="button" aria-label={tip} aria-haspopup="dialog" aria-expanded={carded} {...menuKeys} onPointerDown={(e) => ((cardWas.current = carded), menu && lp.onPointerDown(e))} onClick={() => (setCarded(!(cardWas.current ?? carded)), (cardWas.current = null))} className="g-press grid shrink-0 rounded-full select-none [-webkit-touch-callout:none]">
+          <button ref={faceKey} type="button" aria-label={tip} aria-haspopup="dialog" aria-expanded={carded} {...menuKeys} onPointerDown={(e) => ((cardWas.current = carded), menu && lp.onPointerDown(e))} onClick={() => {
+              // A finger's press outside shuts the card before this key hears of it (the card's own
+              // dismissal, at the touch): shut by this very press, it is not opened again (kumo,
+              // 2026-12-05: on a phone the second press shut it and opened it anew).
+              if (performance.now() - cardShut.current < 500) return void (cardWas.current = null);
+              setCarded(!(cardWas.current ?? carded));
+              cardWas.current = null;
+            }} className="g-press grid shrink-0 rounded-full select-none [-webkit-touch-callout:none]">
             {face}
           </button>
           {cardEver && (
-            <Popover.Root open={carded} onOpenChange={setCarded}>
+            <Popover.Root open={carded} onOpenChange={(o) => (o || (cardShut.current = performance.now()), setCarded(o))}>
               <PopSurface anchor={faceKey.current} still align={left ? "start" : "end"} className={CARD_POP}>
                 {card}
               </PopSurface>

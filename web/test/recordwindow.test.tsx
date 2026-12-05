@@ -80,7 +80,6 @@ test("a subagent's 查看会话 opens its record in the window: the page stays w
   expect(location.href).toBe(was);
   expect(win.textContent).toContain("Reproduce the bug");
   expect(win.textContent).toContain("All tests pass.");
-  expect(win.textContent).toContain(t("channel.recordUnseen"));
 });
 
 test("fetched ahead: its first frame has what it was given, as given, what it wrote and its step", async () => {
@@ -100,7 +99,6 @@ test("fetched ahead: its first frame has what it was given, as given, what it wr
   expect(win.textContent).toContain(t("channel.ctx"));
   expect(win.textContent).toContain("All tests pass.");
   expect(win.textContent).toContain("go test ./..."); // its step, by its command
-  expect(win.textContent).toContain(t("channel.recordUnseen"));
   // Nothing asked for again as it opened.
   expect(asked.slice(before).filter((u) => u.includes("/first") || u.includes("/injections"))).toEqual([]);
 });

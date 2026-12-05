@@ -56,7 +56,12 @@ const listRows = new Map<string, { raw: string; row: Session }>();
 export const ignored = new Map<string, string>();
 /** The states asked for: every page's, the open chat's own, then more (a channel's other
  *  agents') as far as there is room; those of the open chat never cut for more. */
-export const keysFor = (s: string | null, more: string[] = []) => [...new Set([...ALWAYS, ...(s ? [`session:${s}`, `context:${s}`, `viewers:${s}`, `reads:${s}`] : []), ...more])].slice(0, MAX_KEYS);
+export const keysFor = (s: string | null, more: string[] = []) => [...new Set([...ALWAYS, ...(s ? [`session:${s}`, `context:${s}`, ...(away ? [] : [`viewers:${s}`]), `reads:${s}`] : []), ...more])].slice(0, MAX_KEYS);
+/** How long a page nobody touched still counts as someone looking (kumo, 2026-12-05: a page left
+ *  open a quarter of an hour is no one looking; whoever watches "viewers:<channel>" is looking at
+ *  it, so the page stops watching it till it is touched again). */
+export const AWAY_AFTER = 15 * 60_000;
+let away = false;
 /** Whether the stream carries key now. */
 export const carries = (key: string) => keysFor(session, extra).includes(key);
 /** Satori's event stream, at this page's own address. */
@@ -193,6 +198,17 @@ export function beat() {
   if (ws?.readyState === WebSocket.OPEN) ping();
   else if (ws?.readyState === WebSocket.CONNECTING && performance.now() - since > WAIT) connect();
 }
+
+// Touched (a press, a key, a wheel, back in front): looking again, for AWAY_AFTER more.
+let awayTimer: ReturnType<typeof setTimeout> | undefined;
+function touched() {
+  clearTimeout(awayTimer);
+  awayTimer = setTimeout(() => ((away = true), started && watch()), AWAY_AFTER);
+  if (away) (away = false), started && watch();
+}
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, touched, { passive: true, capture: true });
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && touched());
+touched();
 
 // A beat every EVERY; back in front, at once.
 setInterval(beat, EVERY);
