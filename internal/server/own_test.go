@@ -145,7 +145,7 @@ func rowsOf(t *testing.T, path string) string {
 }
 
 // A session that is its own channel, in the state a daemon starts on, is moved as it starts
-// (docs/relay.md "旧会话"): its conversation is a channel's of a new id, every message under the
+// (docs/route.md "升级"): its conversation is a channel's of a new id, every message under the
 // number it had; the session is that channel's member, with a record of its own and no row in the
 // list; what a person says in the channel next wakes it and is answered there. The database as it
 // was is kept beside it, the report in the state folder. A second start moves nothing. A move one

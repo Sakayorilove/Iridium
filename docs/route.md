@@ -6,11 +6,26 @@
 2. 叫起：表 `calls`，每次叫醒一行：哪个会话、哪个回合收下的、哪个频道的哪条消息、哪个 Iridium。取代 `meta` 的 `calls:<会话>`（迁移 65 搬过来）、孪生、`said_in`、`channel_sync`。
 3. 话往哪去：驱动的每个通知带着它的回合；`route.Of(回合)` 给出频道，话直接写在那里。没有叫起的回合，话只在 agent 的记录里。
 
-老的数据：会话 ID 下的旧消息留在库里，没人读；第 3 步的升级清掉。
+老的数据：会话 ID 下的旧消息由升级 `0.2.110-no-own-channel` 清掉（见“升级”）。
 
-## 一条路
+## 两样东西
 
-驱动通知 → `sessions.Watch`（`session.Notice`，会话层盖上回合）→ `route.Router.Watch`（收下的输入绑到回合）→ `satori` 的 `Notice` → `Routes(会话, 回合)` → 写进那个频道。
+- 频道：说出来的话，一条一个编号（`channel_messages`）。
+- 记录：agent 程序自己的 transcript，它真正的上下文。Iridium 只能做两件事：起进程时给系统提示，之后当成一条用户消息送进去。Iridium 看不到 agent 程序自己加的东西：它自带的系统提示、工具定义、压缩后的摘要。
+
+## 进：频道 → agent
+
+1. 一句话说进频道（人、agent、脚本、定时、表情）。
+2. 选给谁：话里 @ 到的；没 @ 时订阅命中的（`deliver.Route`）。
+3. 拼成一条输入（`assemble`）：`#编号: 原话` 加 `<channel-context>`（成员、规则、没读过的消息，上限见 `strategy.Default`）。
+4. 存注入单（`injections`，每个会话留最近 200 份）：全文、来自哪个频道、哪条消息、输入的 ID。
+5. 开叫起（`route.Router.Add`），交给 agent（`SendAs`）。
+
+只有 `deliverAs` 开叫起。旁听到的消息（`overhear`）和 `ir` 发话的回执只存注入单，不开叫起。agent 只在它是成员的频道发话，不在的回 403 并写明怎么加入。带 agent 的 `channel.create` 是“建频道＋加成员”（`createWith`）。
+
+## 出：agent → 频道
+
+一条路：驱动通知 → `sessions.Watch`（`session.Notice`，会话层盖上回合）→ `route.Router.Watch`（收下的输入绑到回合）→ `satori` 的 `Notice` → `Routes(会话, 回合)` → 写进那个频道。
 
 - 开叫起：`deliverAs` 先 `Add`，再交给 agent（`SendAs`）；交不上就 `Drop`。收下（`taken`）在 `Add` 之前到的，记在一边，`Add` 时补上回合。
 - 边写边说：回合的第一段话在频道里开一条（`writing`），写完定稿；工具调用挂在这条上（`work`）。插话被 agent 收下（`user_recorded`）时这条在那一行收住，后面的开在插话下面。
@@ -171,7 +186,32 @@ type Relay interface { // 待做
 | `satoriBackend.Send` → `sendAs` → `deliverTo` | `Channels.Post` 写下 → `Relay.Posted` 叫人 |
 | `server/channels.go`（约 3000 行） | `internal/relay` |
 
+## 网页
+
+- 只有频道是聊天页。会话的地址（`#/s/<会话>`）画它的记录，只读，不跳到哪个频道。
+- 侧栏列频道；不在任何频道里的会话在最下面一组“会话”（先折着），点一下在窗口里看它的记录；菜单里“在新频道里继续”建一个频道，会话是成员。
+- 查看会话：记录窗口（`web/src/chat/recordwindow.tsx`，取数在 `recordopen.ts`）盖在页面上，不换页：注入单的全文加记录里它写的、调的，按顺序，只读，回合进行中跟着更新；顶上一行写明没有的（agent 自带的系统提示、工具定义、压缩摘要）。入口：agent 资料卡和菜单的“查看会话”、工作键里子代理那一行、侧栏的“会话”。数据在入口画出时（空闲）、指到、按下时预取，到了才开窗。
+- agent 的资料卡：提及、编辑资料、查看会话；没有“发消息”。
+- 头像和资料卡只有两种：agent 的（按会话 ID）、频道的（按频道 ID，`c:<频道>`）。频道没有自己的头像时不借 agent 的。
+- 改会话（名字、置顶、归档、文件夹、颜色、位置、拖出来）走 `PATCH /v1/internal/sessions/{id}`；`channel.update`、`channel.delete` 只收频道，对会话 ID 422。
+
+## 升级
+
+`0.2.110-no-own-channel`（`store.NoOwn`，`internal/store/noown.go`；启动时、`0.2.109-own-channels` 之后，那一步没做完不做）：
+
+- 先备份到 `<库>.v0.2.110.bak`，报告写在状态目录的 `iridium.noown.txt`；一个事务，出错整个回滚，下次启动再试。
+- 哪些：不在 `channels` 表里、是会话 ID 的“频道”。
+- 删掉：它们的消息（连同搜索索引）、成员、已读、@、表情、撤回、`profile_told`、`calls`、`meta` 的 `archived:<会话>`；所有 `own:` 标记。用量、注入单、记忆里指着它们的频道改成空。
+- 人在那里说过的话（人说的、没撤掉的）：连同整段记录搬进一个新频道（同 0.2.109 的搬法），不删。
+- 脚本和运行记录：`own:<会话>` 指着的频道里没有同名的，搬过去；否则删掉，报告里列出。
+- 0.2.109 为没有自己一行的会话建的频道：归档。
+- 资料卡：`g:<频道>`（`channels` 表里有这一行的）在 `c:<频道>` 空着时改成 `c:`，其余的 `g:` 删掉。
+- 库：去掉 `channel_messages.said_in`（连同索引）和表 `channel_sync`。
+- 不动的，报告里数一下：不是会话也不在 `channels` 里的 ID（多是删掉的频道）；收藏、登录看得见的频道里指着会话 ID 的行。
+
+更早的 `0.2.109-own-channels`（`store.MoveOwn`，`internal/store/own.go`）把有人说过话的会话自己的频道搬成了真的频道，备份 `iridium.db.own.bak`，报告 `iridium.own.txt`。
+
 ## 第 2、3 步
 
 - 第 2 步（已做）：权限就是成员关系；成员不再造假行；Satori 和 `ir` 里会话 ID 不当频道（`channel.list` 只列频道，`message.*` 对会话 ID 给 422 `no_such_channel`，会话列表改用 `GET internal/sessions`）；提示词删掉“自己的频道”；`SendAs` 带 `Call`；agent 的 `ir` 去叫起它的 Iridium；Satori 的 `Identity` 拆出。
-- 第 3 步：三层拆完；`TurnFor`、资料卡、头像、`/clear`、网页；升级（`internal/upgrade`）清掉会话 ID 下的旧消息和 `channel_members`、`said_in`、`channel_sync`、`own:` 这些旧东西。
+- 第 3 步：三层拆完（待做）；已做（2026-12-06）：`TurnFor` 只给叫起的频道（没有就是空）；资料卡、头像只按频道 ID 或会话 ID；`/clear` 只搬会话的成员关系、称呼和资料、`spawned`；网页（见“网页”）；升级（见“升级”）。

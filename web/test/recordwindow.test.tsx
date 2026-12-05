@@ -1,5 +1,5 @@
-// A session's record in a window over the page (chat/recordwindow.tsx, recordopen.ts; docs/relay.md
-// "要改成的样子" 3): its keys (查看会话 on a card, in a member's menu, a subagent's row under 工作)
+// A session's record in a window over the page (chat/recordwindow.tsx, recordopen.ts; docs/route.md
+// "网页"): its keys (查看会话 on a card, in a member's menu, a subagent's row under 工作)
 // open it in place, not the page of it; what it draws is fetched ahead, so its first frame has
 // it: what its agent was given as given, what it wrote, its steps, and the line on what it cannot
 // have.

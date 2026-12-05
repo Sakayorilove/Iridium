@@ -11,7 +11,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
-// copiesSaidElsewhere is migration 60's step (docs/relay.md steps 1 and 2): what an agent wrote
+// copiesSaidElsewhere is migration 60's step: what an agent wrote
 // went into its session's own channel first and was said where it was called after; the copies
 // its own channel kept from before SaidIn was written are found and marked, and those of the
 // sessions started for a channel, in whose own nobody else ever spoke, dropped.
