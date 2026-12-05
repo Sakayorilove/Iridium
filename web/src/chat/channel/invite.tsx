@@ -6,8 +6,8 @@
 // kind's row pressed adds it with that model; a model picked there adds it with that one (kumo,
 // 2026-11-15: no filled 添加 key). On a phone (no hover) a press opens the menu, a row there adds.
 // The agent joins the channel as a session of its own, ready. The same kind may be added again.
-// One of another computer runs there, in that computer's home folder (docs/channels.md "别的电脑
-// 的 agent").
+// Beside Iridium's own at the top, each Iridium linked (FarRows): what it shares here, added as
+// one of this Iridium's agents is (docs/link.md "无转发").
 import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
@@ -15,14 +15,16 @@ import { useQuery } from "../../api/query";
 import { LoaderCircle, Mail, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Agent, AgentChoices, ChannelMembers, Role, Trigger } from "../../api/types.gen";
+import type { Agent, AgentChoices, App, ChannelMembers, Login, NewMember, Role, Trigger } from "../../api/types.gen";
 import { agentsQ, useMachines } from "../../data";
 import { t, useLang } from "../../i18n";
 import { MachineFace, type Machine } from "../../machines";
 import { picked, RoleFace, RoleLine, roleStart, useRoles, type RoleAs, type RoleNow } from "../../roles";
 import { useList, useSession } from "../../store";
-import { toast } from "../../toast";
-import { AGENTS, agentName, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
+import { errText, toast } from "../../toast";
+import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
+import { joining } from "./joining";
+import { isSeat } from "./setup";
 import { useMembers } from "./gate";
 import { memberError } from "./key";
 import { Deeper, POPUP, usePages } from "./pages";
@@ -83,20 +85,25 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
   const qc = useQueryClient();
   const me = useMembers(id)?.me;
   const [busy, setBusy] = useState<string | null>(null);
-  const add = async (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "") => {
-    setBusy(as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent);
-    try {
-      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: "host" } : {}), ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }));
-      if (!as) notePicked(qc, agent, model, effort);
-      // Added: the panel goes, its menus with it (kumo, 2026-11-25: it stayed over the channel).
-      done?.();
-    } catch (e) {
-      toast(memberError(e), { error: true });
-    } finally {
-      setBusy(null);
-    }
+  // Added: the panel goes at once, its menus with it (kumo, 2026-11-25: it stayed over the
+  // channel); the one added is in the conversation, 连接中, till it has joined (joining.tsx).
+  const put = (name: string, face: ReactNode, key: string, body: NewMember, after?: () => void) => {
+    setBusy(key);
+    const p = api.addMember(id, { ...body, ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }).then(
+      (ms) => (qc.setQueryData<ChannelMembers>(["members", id], ms), after?.()),
+      (e) => toast(memberError(e), { error: true, description: errText(e) }),
+    );
+    joining(id, name, face, p.finally(() => setBusy(null)));
+    done?.();
+    return p;
   };
-  return { busy, add };
+  /** who: the name and face it shows while it joins (a role's; a kind's own by default). */
+  const add = (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "", who?: { name: string; face: ReactNode }) =>
+    put(who?.name ?? agentName(agent), who?.face ?? <Logo agent={agent} size={20} />, as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: "host" } : {}) }, () => !as && notePicked(qc, agent, model, effort));
+  /** An agent another Iridium runs (docs/link.md "无转发"): login, what app shares here, as a
+   *  member called nick. */
+  const addFar = (app: string, login: string, nick: string, face: ReactNode) => put(nick, face, `far:${app}/${login}`, { agent: "link" as Agent, app, login, nick }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
+  return { busy, add, addFar };
 }
 
 /** A tab beside Iridium's own (AddAgents): its key at the top (face, name) and what it shows. */
@@ -178,7 +185,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
                 i={i}
                 off={off || !has.includes(r.agent)}
                 busy={busy === `role:${r.id}`}
-                add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to)}
+                add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to, "", { name: r.name, face: <RoleFace role={r} size={36} /> })}
                 {...waking}
               />
             ))}
@@ -251,6 +258,93 @@ export function RolePreview({ role, at, off, busy, add, wake, setWake }: { role:
       more={role.persona ? <p className="m-0 line-clamp-6 pt-2 text-sm leading-5 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{role.persona}</p> : undefined}
       keys={[...(wake && setWake ? [{ key: "wake", icon: <Mail size={15} />, label: wakeLabel(wake), run: () => setWake(nextWake(wake)) }] : []), { icon: busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />, label: t("role.add"), run: add, disabled: off, solid: true }]}
     />
+  );
+}
+
+/** A login another Iridium shares named as a kind of agent is that kind offered (its mark, its
+ *  name); any other is a role of it. */
+const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) : undefined);
+/** Its name in the channel at first (a local agent's way): its name's letters and four hex ones. */
+const farNick = (name: string) => `${name.replace(/[^\p{L}\p{N}_-]/gu, "").slice(0, 27) || "agent"}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0")}`;
+
+/** An Iridium linked, its tab in the + panel (kumo, 2026-12-05): what it shares here, its roles
+ *  and then its kinds of agent, as Iridium's own are. One added runs there and is a member here
+ *  as an agent of this Iridium is, any number of times, each by its own name. Its models are that
+ *  Iridium's, told once it runs: set on the member afterwards. Not connected, or too old to run
+ *  them for this one (App.far): its state at the head, its rows faint. */
+export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; app: App; logins: Login[]; done?: () => void } & Waking) {
+  const shares = app.shares ?? [];
+  const rows = logins.filter((l) => l.app === app.id && shares.includes(l.id) && (l.approvedAt || 0) > 0 && !isSeat(l.id));
+  const roles = rows.filter((l) => !farKind(l));
+  const kinds = rows.filter((l) => !!farKind(l));
+  const { busy, addFar } = useAdd(id, wake, done);
+  const off = !app.far || busy !== null;
+  const row = (l: Login, i: number) => <FarRow key={l.id} app={app} login={l} i={i} off={off} busy={busy === `far:${app.id}/${l.id}`} add={addFar} wake={wake} setWake={setWake} />;
+  return (
+    <>
+      {!app.far && <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3 select-none">{app.online ? t("far.old") : t("status.offline")}</div>}
+      {roles.map((l, i) => row(l, i))}
+      {roles.length > 0 && kinds.length > 0 && <div role="separator" className="mx-2.5 my-1 border-t border-(--edge)" />}
+      {kinds.map((l, i) => row(l, roles.length + i))}
+    </>
+  );
+}
+
+/** One thing another Iridium shares: pressed, it is added; pointed at (or held), its card beside
+ *  it, what wakes it and 添加 there, as a template's (RoleRow). In the phone's layout the card is
+ *  the panel's next page. */
+function FarRow({ app, login, i, off, busy, add, wake, setWake }: { app: App; login: Login; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["addFar"] } & Waking) {
+  const pages = usePages();
+  const held = useHeld();
+  const kind = farKind(login);
+  const name = kind ? agentName(kind) : login.name;
+  // A kind's mark alone in a row; on its card in a disc as a role's (RoleFace).
+  const face = (size: number) =>
+    !kind ? (
+      <Avatar src={login.avatar} name={login.name} size={size} />
+    ) : size <= 20 ? (
+      <Logo agent={kind} size={size} />
+    ) : (
+      <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: size, height: size }}>
+        <Logo agent={kind} size={Math.round(size * 0.64)} />
+      </span>
+    );
+  const go = () => void add(app.id, login.id, farNick(name), face(kind ? 20 : 36));
+  const style = { "--i": i } as CSSProperties;
+  const row = (
+    <>
+      {busy ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : face(16)}
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+    </>
+  );
+  const card = (add: () => void) => (
+    <ProfileCard
+      face={face(56)}
+      name={name}
+      sub={app.name}
+      keys={[
+        { key: "wake", icon: <Mail size={15} />, label: wakeLabel(wake), run: () => setWake(nextWake(wake)) },
+        { icon: busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />, label: t("role.add"), run: add, disabled: off, solid: true },
+      ]}
+    />
+  );
+  if (pages)
+    return (
+      <Deeper row={row} title={name} i={i} popup="" disabled={off}>
+        <div className="overflow-hidden rounded-md">{card(() => (go(), pages.pop()))}</div>
+      </Deeper>
+    );
+  return (
+    <Menu.SubmenuRoot open={held.open} onOpenChange={held.set}>
+      <Menu.SubmenuTrigger disabled={off} onClick={held.press(go)} style={style} className={cn(ITEM, "data-disabled:opacity-40")} {...held.keys}>
+        {row}
+      </Menu.SubmenuTrigger>
+      <MenuPortal>
+        <Menu.Positioner className="z-50" sideOffset={4} collisionPadding={8}>
+          <Menu.Popup className={cn(POPUP, CARD_POP)}>{card(go)}</Menu.Popup>
+        </Menu.Positioner>
+      </MenuPortal>
+    </Menu.SubmenuRoot>
   );
 }
 

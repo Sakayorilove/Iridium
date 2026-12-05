@@ -6,10 +6,10 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, PencilLine, Plus, Users } from "lucide-react";
+import { Archive, Check, PencilLine, Plus, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Agent, ChannelMember, ChannelMembers, Script, Viewer } from "../../api/types.gen";
+import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
 import { agentsQ, isComputer, useApps, useMe, useManages } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
@@ -18,14 +18,14 @@ import { HERE } from "../choices";
 import { carries } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, PeerFace, ServerFace, Tip, MenuPortal } from "../../ui";
 import { openEdit } from "./editing";
 import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers } from "./gate";
-import { ITEM, POPUP } from "./invite";
-import { AddPage } from "./addpage";
-import { Deeper, Paged, SUB, usePaged } from "./pages";
+import { memberError } from "./key";
+import { AddAgents, FarRows, ITEM, POPUP, type Wake } from "./invite";
+import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
 import { ahead as prefetchAhead, useAhead } from "../../prefetch";
@@ -36,7 +36,7 @@ import { onOf, ruleLine } from "./scripts";
 import { triggerWords, useRecvName } from "./recv";
 import { WorkKey } from "./workkey";
 import { actsOf } from "./menu";
-import { appAll, loginOf, peopleOf } from "./setup";
+import { appAll, hasApp, hasLogin, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
 import { PersonItems, usePersonActs } from "./person";
 import { userOf } from "./lib";
 
@@ -152,8 +152,9 @@ export function TopRight({ id }: { id: string }) {
   // its first row's end, pushing 邀请 as its next page; opened by itself, the list opens on it.
   const phone = usePaged();
   const [listOpen, setListOpen] = useState(false);
+  const [inviteFirst, setInviteFirst] = useState(false);
   useEffect(() => {
-    const take = () => may && takeAdd(id) && (ahead(), intend(), setAdding(true));
+    const take = () => may && takeAdd(id) && (ahead(), intend(), phone ? (setInviteFirst(true), setListOpen(true)) : setAdding(true));
     take();
     return onAskAdd(take);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -168,7 +169,7 @@ export function TopRight({ id }: { id: string }) {
       <WorkKey id={id} />
       {/* Each kind's models asked for once idle and as the key is pointed at, pressed or opened,
           for 邀请's menus to pop at once (pick.tsx). */}
-      <Menu.Root open={listOpen} onOpenChange={(open) => (setListOpen(open), open && ahead())}>
+      <Menu.Root open={listOpen} onOpenChange={(open) => (setListOpen(open), open ? ahead() : setInviteFirst(false))}>
         <Tip label={t("channel.ready")} side="bottom">
           <Menu.Trigger
             render={
@@ -197,22 +198,37 @@ export function TopRight({ id }: { id: string }) {
             <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(344px,calc(100vw-16px))]")}>
               <Paged>
                 <div className="g-stagger flex flex-col">
-                  <MemberList id={id} intend={intend} viewers={viewers} ask={setAsked} script={(p) => requestAnimationFrame(() => setScript(p))} add={() => (setListOpen(false), requestAnimationFrame(() => setAdding(true)))} />
+                  <MemberList id={id} intend={intend} viewers={viewers} ask={setAsked} script={(p) => requestAnimationFrame(() => setScript(p))} inviteFirst={inviteFirst} done={() => setListOpen(false)} />
                 </div>
               </Paged>
             </Menu.Popup>
           </Menu.Positioner>
         </MenuPortal>
       </Menu.Root>
-      {/* 邀请, a key of its own (kumo, 2026-11-25): the page of what there is to add (addpage.tsx). */}
-      {may && !phone && (
-        <Tip label={t("channel.invite")} side="bottom">
-          <button type="button" aria-label={t("channel.invite")} {...plusAhead} onClick={() => (ahead(), setAdding(true))} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink pointer-coarse:size-10">
-            <Plus size={16} />
-          </button>
-        </Tip>
+      {/* 邀请, a key of its own (kumo, 2026-11-25): what it opens is the agents to add, the Iridiums
+          linked and the Bots (kumo, 2026-12-05: the panel back, not a page). */}
+      {may && (
+        <Menu.Root open={adding} onOpenChange={(open) => (setAdding(open), open && ahead())}>
+          {!phone && (
+            <Tip label={t("channel.invite")} side="bottom">
+              <Menu.Trigger
+                render={
+                  <button type="button" aria-label={t("channel.invite")} {...plusAhead} className="g-press grid size-8 place-items-center rounded-md text-ink-2 hover:g-picked hover:text-ink data-popup-open:g-picked pointer-coarse:size-10">
+                    <Plus size={16} />
+                  </button>
+                }
+              />
+            </Tip>
+          )}
+          <MenuPortal>
+            <Menu.Positioner anchor={phone ? key : undefined} side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
+              <Menu.Popup finalFocus={false} className={cn(POPUP, SUB, "w-[min(344px,calc(100vw-16px))]")}>
+                <Invite id={id} done={() => setAdding(false)} />
+              </Menu.Popup>
+            </Menu.Positioner>
+          </MenuPortal>
+        </Menu.Root>
       )}
-      {may && <AddPage id={id} open={adding} onOpenChange={setAdding} />}
       <MemberAsks channel={id} anchor={key} asked={asked} done={() => setAsked(null)} />
       <ScriptPop channel={id} anchor={key} page={script} done={() => setScript(null)} align="end" />
     </span>
@@ -222,7 +238,7 @@ export function TopRight({ id }: { id: string }) {
 /** The members: each agent a submenu, the menu its face has (members.tsx MemberItems; what it
  *  asks with, ask, drawn by the bar); the commands of its IR,
  *  each pressed its card (script), and 新建脚本; who is looking under the agents; then 邀请. */
-function MemberList({ id, intend, viewers, ask, script, add }: { id: string; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; add: () => void }) {
+function MemberList({ id, intend, viewers, ask, script, inviteFirst, done }: { id: string; intend: () => void; viewers: Viewer[]; ask: (a: Ask) => void; script: (p: ScriptPage) => void; inviteFirst?: boolean; done: () => void }) {
   const list = useList();
   // A guest: the members to see and @, nothing to change, no scripts (docs/api.md "身份").
   const full = useManages();
@@ -243,9 +259,16 @@ function MemberList({ id, intend, viewers, ask, script, add }: { id: string; int
       toast(t("err.action"), { error: true, description: errText(e) });
     }
   };
-  // The phone's +: at the first row's end (kumo + Neon, 2026-11-26), opening the page.
-  const plus = usePaged() && may;
-  const invite = add;
+  // The phone's +: at the first row's end, 邀请 its next page (kumo + Neon, 2026-11-26), with no
+  // 返回 at its head: as the computer's + opens it, its row of tabs at the top (kumo, 2026-11-26).
+  const pages = usePages();
+  const inviteId = `invite:${id}`;
+  const plus = !!pages && may;
+  const invite = () => pages && !pages.stack.some((p) => p.id === inviteId) && pages.push({ id: inviteId, title: t("channel.invite") });
+  useEffect(() => {
+    if (plus && inviteFirst) invite();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plus, inviteFirst]);
   const first = agents.length > 0 ? t("channel.agents") : groups[0]?.name ?? (viewers.length > 0 ? t("channel.viewing") : "");
   const head = (label: string) =>
     plus && label === first ? (
@@ -261,6 +284,11 @@ function MemberList({ id, intend, viewers, ask, script, add }: { id: string; int
   return (
     <>
       {plus && !first && head("")}
+      {plus && pages && (
+        <PageOf pages={pages} id={inviteId} title={t("channel.invite")} bare>
+          <InviteBody id={id} done={done} />
+        </PageOf>
+      )}
       {/* No agents, no head for them (kumo, 2026-11-25). */}
       {agents.length > 0 && head(t("channel.agents"))}
       {agents.map((m) => {
@@ -335,6 +363,112 @@ function Commands({ id, scripts, script }: { id: string; scripts: Script[]; scri
         );
       })}
     </>
+  );
+}
+
+/** What the + beside the members' key opens (kumo, 2026-11-25): the agents to add (invite.tsx). */
+function Invite({ id, done }: { id: string; done: () => void }) {
+  return (
+    <Paged>
+      <div className="g-stagger flex flex-col">
+        <InviteBody id={id} done={done} />
+      </div>
+    </Paged>
+  );
+}
+
+const check = (on: boolean) => <span className="grid size-3.5 place-items-center text-ink">{on && <Check size={14} />}</span>;
+
+/** The tab of the Bots in the + panel (AddAgents). */
+const BOTS = "\u0000bots";
+
+/** 邀请's rows: in the +'s own panel (Invite), or a page of the members' list on a phone. Iridium's
+ *  own agents first; beside them in the row at the top each Iridium linked, by its name, what it
+ *  shares here (invite.tsx FarRows; kumo, 2026-12-05); then the Bots (and 网页) as one tab, each
+ *  app a submenu of its logins. */
+function InviteBody({ id, done }: { id: string; done: () => void }) {
+  const qc = useQueryClient();
+  const members = useMembers(id);
+  const d = useApps().data;
+  const set = (ms: ChannelMembers) => void qc.setQueryData<ChannelMembers>(["members", id], ms);
+  const run = (f: () => Promise<ChannelMembers>) => void f().then(set, (e) => toast(memberError(e), { error: true }));
+  const people = peopleOf(members);
+  // No computers: they are not invited (the owner, 2026-11-14).
+  const apps = (d?.apps ?? []).filter((a) => !isComputer(a));
+  const ids = apps.map((a) => a.id);
+  const loginsOf = (app: string) => (d?.logins ?? []).filter((l) => l.app === app);
+  const idsOf = (app: string) => loginsOf(app).map((l) => l.id);
+  const setPeople = (p: string[]) => run(() => api.setPeople(id, p));
+  // A guest (docs/api.md "身份"): in by the folder groups it is given, and the channels given by
+  // themselves, which the people follow. Its row is that: checked while it enters this channel, a
+  // press naming it among the people or taking its name out; one in by this channel's group is in
+  // by the group, not pressed here. None where it may not be given (an agent's own session).
+  const guests = new Set((d?.logins ?? []).filter((l) => l.guest).map((l) => loginOf(l.app, l.id)));
+  const apart = (m: string) => guests.has(m);
+  const row = useList()?.find((x) => x.id === id);
+  const grantable = !!row?.grantable;
+  const byGroup = (l: Login) => !!row?.workspace && !!l.guilds?.includes(row.workspace);
+  const enters = (l: Login) => !!l.channels?.includes(id) || byGroup(l);
+  const entry = (l: Login) => {
+    const me = loginOf(l.app, l.id);
+    run(() => api.setPeople(id, enters(l) ? people.filter((p) => p !== me) : [...people, me]).finally(() => void qc.invalidateQueries({ queryKey: ["apps"] })));
+  };
+  const shown = (app: string) => loginsOf(app).filter((l) => !apart(loginOf(app, l.id)) || grantable);
+  const isIn = (app: string, l: Login) => (apart(loginOf(app, l.id)) ? enters(l) : hasLogin(people, app, l.id, apart));
+  // What wakes the one added (kumo, 2026-11-25): the channel's first agent, only the one adding
+  // it; one added after, only its @. As the panel opens; a press changes it.
+  const [picked, setWake] = useState<Wake | null>(null);
+  const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session) ? "at" : "self");
+  const loginRows = (app: string) => (
+    <>
+      <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me, apart))} className={ITEM}>
+        {check(hasApp(people, app))}
+        <span className="flex-1 font-medium">{t("channel.everyone")}</span>
+      </Menu.Item>
+      {shown(app).map((l) => (
+        <Menu.Item key={l.id} closeOnClick={false} disabled={members?.me === loginOf(app, l.id) || (apart(loginOf(app, l.id)) && byGroup(l))} onClick={() => (apart(loginOf(app, l.id)) ? entry(l) : setPeople(pressLogin(people, ids, idsOf, app, l.id, members?.me, apart)))} className={ITEM}>
+          {check(isIn(app, l))}
+          <Avatar src={l.avatar} name={l.name} size={16} />
+          <span className="min-w-0 flex-1 truncate">{l.name}</span>
+        </Menu.Item>
+      ))}
+    </>
+  );
+  // The Iridiums linked that share something here, then the Bots (and 网页).
+  const peers = apps.filter((a) => a.type === "iridium" && (a.shares ?? []).length > 0);
+  const bots = apps.filter((a) => a.type !== "iridium");
+  // In the phone's layout no menu beside a row (kumo, 2026-11-25): pressed, what it would open is
+  // the panel's next page, pushed in (Paged), 返回 at its head.
+  return (
+    <AddAgents
+      id={id}
+      wake={wake}
+      setWake={setWake}
+      done={done}
+      tabs={[
+        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(a.id)} wake={wake} setWake={setWake} done={done} /> })),
+        ...(bots.length > 0
+          ? [
+              {
+                id: BOTS,
+                face: <UsersRound size={14} />,
+                name: t("channel.app"),
+                body: bots.map((a) => {
+                  // Ir-Web's logins are Iridium's own, through a browser: named and faced as it (kumo, 2026-12-03).
+                  const name = a.web ? "Iridium" : a.name;
+                  const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
+                  const icon = a.web ? <ServerFace size={16} /> : <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
+                  return (
+                    <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
+                      {loginRows(a.id)}
+                    </Sub>
+                  );
+                }),
+              },
+            ]
+          : []),
+      ]}
+    />
   );
 }
 

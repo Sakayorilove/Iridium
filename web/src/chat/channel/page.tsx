@@ -593,7 +593,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 <Compaction since={compactSince.current} />
               </div>
             )}
-            {/* One being added (addpage.tsx): there at once, 连接中. */}
+            {/* One being added (joining.tsx): there at once, 连接中. */}
             {!hold && <JoiningRows channel={id} />}
           </div>
         </Stick>
