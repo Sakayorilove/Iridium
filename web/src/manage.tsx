@@ -11,7 +11,7 @@
 // till it is made. Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2, Share2 } from "lucide-react";
+import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink } from "./api/types.gen";
@@ -50,7 +50,7 @@ import { errText, toast } from "./toast";
 import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
-import { Row as ListRow } from "./sidebar";
+import { FolderMark, Row as ListRow } from "./sidebar";
 
 /** Where a secret made here (an invite's link) shows. */
 const HERE = "manage";
@@ -310,10 +310,10 @@ function AddRow({ id, label, on, onClick }: { id: string; label: string; on: boo
 const FACE = 36;
 
 /** A row being made: a plus in a faint circle. */
-function Draft({ size = 24, icon }: { size?: number; icon?: ReactNode }) {
+function Draft({ size = 24 }: { size?: number }) {
   return (
     <span className="grid place-items-center rounded-full g-disc text-ink-3" style={{ width: size, height: size }}>
-      {icon ?? <Plus size={Math.round(size * 0.55)} />}
+      <Plus size={Math.round(size * 0.55)} />
     </span>
   );
 }
@@ -1038,7 +1038,9 @@ function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; theirs: Lo
           each as its login stands there. */}
       {ours.length > 0 && (
         <Block>
-          <FoldRow id={`${l.id}/shared`} face={<Draft size={FACE} icon={<Share2 size={15} />} />} name={t("manage.shared")} line={ours.map((o) => nameOf(o)).join("  ")} open={shared} onClick={() => setShared(!shared)} />
+          {/* As a folder of the sidebar (kumo, 2026-12-05): a small mark and the word, shut or open
+              by the mark; no chevron, no line under it. */}
+          <ListRow depth={0} flip={`fold:${l.id}/shared`} head expanded={shared} onClick={() => setShared(!shared)} icon={<FolderMark open={shared} />} label={<span className="text-ink-2">{t("manage.shared")}</span>} />
           <Unfold open={shared}>
             {ours.map((o) => {
               const role = o.role ? roles.find((r) => r.id === o.role || r.name === o.role) : undefined;

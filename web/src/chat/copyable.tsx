@@ -34,6 +34,17 @@ const ITEM =
 export type Pick = { on: boolean; has: (n: number) => boolean; toggle: (n: number) => void; start: (n: number) => void };
 export const Picking = createContext<Pick | null>(null);
 
+
+/** Whether a finger down at el is on something of the message (within) that scrolls across (a wide
+ *  table, a long line of code): a swipe there is its scroll, not 引用's (kumo, 2026-12-05: both
+ *  went at once, the message shaking under the table). */
+function scrollsAcross(el: EventTarget, within: Element): boolean {
+  for (let x = el instanceof Element ? el : null; x && x !== within; x = x.parentElement) {
+    if (x.scrollWidth > x.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(x).overflowX)) return true;
+  }
+  return false;
+}
+
 /** children with 复制 (copy) in a menu of their own, and 引用 (quote) first given quote; with
  *  nothing to copy, children alone. who: a message's speaker's name (data-said: its words may be
  *  picked, 选择文字, and copied under it with others'). */
@@ -134,7 +145,7 @@ export function Copyable({ copy, children, className, quote, edit, act, who }: {
           if (e.button === 2 || e.ctrlKey) chose.current = !!getSelection()?.toString();
           // Words being picked: a long press is the system's (its own handles).
           if (!pickingText()) lp.onPointerDown(e);
-          if (swipes && e.pointerType === "touch" && !pickingText()) swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, way: null, dx: 0 };
+          if (swipes && e.pointerType === "touch" && !pickingText() && !scrollsAcross(e.target, e.currentTarget)) swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, way: null, dx: 0 };
         }}
         onContextMenu={(e) => {
           lp.onContextMenu(e);

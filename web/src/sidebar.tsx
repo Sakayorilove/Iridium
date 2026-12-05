@@ -742,7 +742,7 @@ function TrashLid({ open }: { open: boolean }) {
 
 /** A folder shut or open: both drawn, cross-faded (motion.css "swap"); tagged, in its colour and
  *  faintly filled with it. */
-function FolderMark({ open, color, remote, size = 15, className }: { open: boolean; color?: Color; remote?: boolean; size?: number; className?: string }) {
+export function FolderMark({ open, color, remote, size = 15, className }: { open: boolean; color?: Color; remote?: boolean; size?: number; className?: string }) {
   const mark = (
     <span
       data-on={open || undefined}
