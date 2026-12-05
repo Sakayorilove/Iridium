@@ -25,9 +25,17 @@ import (
 // wireSessions makes s.ss: this Iridium's own sessions, and those of the Iridiums connected
 // (s.far says which); their states and drafts go to this one's pages as its own do.
 func (s *Server) wireSessions() {
-	s.far = sessions.NewRouter(s.m)
+	local := localSessions{Manager: s.m, s: s}
+	s.far = sessions.NewRouter(local)
 	s.far.OnRemote = func(rm *sessions.Remote) {
-		rm.OnState = func(key string, v json.RawMessage) { s.hub.Set(key, v) }
+		rm.Here = s.farHere
+		rm.OnState = func(key string, v json.RawMessage) {
+			s.hub.Set(key, v)
+			var st api.SessionState
+			if strings.HasPrefix(key, "session:") && json.Unmarshal(v, &st) == nil && st.ID != "" {
+				s.keepFarState(st)
+			}
+		}
 		rm.OnDraft = func(d api.DraftEvent) {
 			switch {
 			case d.Done:
@@ -40,7 +48,7 @@ func (s *Server) wireSessions() {
 		}
 	}
 	s.ss = s.far
-	s.feed = sessions.NewFeed(s.m)
+	s.feed = sessions.NewFeed(local)
 	// A page asking for one first: made by where it is.
 	provide := s.hub.Provide
 	s.hub.Provide = func(key string) (any, bool) {
@@ -79,7 +87,7 @@ func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
 // ServeSessions serves link l's Iridium (B) its calls of the sessions this one runs for it.
 func (x linkLocal) ServeSessions(ctx context.Context, l serverlink.Link, c sessions.Conn) error {
 	s := x.s
-	return sessions.Serve(ctx, c, s.m, s.feed, s.hub, linkPeer{s: s, l: l}, version.Version, s.logf)
+	return sessions.Serve(ctx, c, localSessions{Manager: s.m, s: s}, s.feed, s.hub, linkPeer{s: s, l: l}, version.Version, s.logf)
 }
 
 // linkPeer is B as this Iridium serves it (sessions.Peer).

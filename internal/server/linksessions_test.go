@@ -102,3 +102,46 @@ func TestLinkSessions(t *testing.T) {
 		}
 	}
 }
+
+// Another Iridium's agent added to a channel here: its session made there and none here; called,
+// it answers in the channel as an agent of this one's does; out of every channel, that Iridium
+// is told it is done with.
+func TestFarMember(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	rm := pairLink(t, a, b)
+	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: b.work, Text: "first"})
+	b.waitReply("web", ch, "ok: first")
+	own := b.agentOf(ch)
+	var ms api.ChannelMembers
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: "link", App: rm.App, Login: "helper"}, &ms)
+	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Session != "" && m.Session != own })
+	if i < 0 {
+		t.Fatalf("members: %+v", ms.Members)
+	}
+	far, nick := ms.Members[i].Session, ms.Members[i].Nick
+	if ms.Members[i].Machine != rm.App {
+		t.Fatalf("not at A: %+v", ms.Members[i])
+	}
+	if _, err := b.s.m.State(far); err == nil {
+		t.Fatal("a session of B's own behind it")
+	}
+	if r, ok := b.s.farOf(far); !ok || r.App != rm.App || r.Login != "helper" {
+		t.Fatalf("not kept as A's: %+v", r)
+	}
+	if _, err := a.s.m.State(far); err != nil {
+		t.Fatalf("none at A: %v", err)
+	}
+	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
+	b.waitSaid("web", ch, "@"+nick, "ok:", "ping")
+	// A file it names is asked of A, never looked for here.
+	b.want(422, "web", "GET", "/v1/internal/sessions/"+far+"/files/nope", nil, nil)
+	// Out of the channel: A is told, and it is forgotten here.
+	b.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+far, nil, nil)
+	if b.s.far.Far(far) != "" {
+		t.Fatal("still routed there")
+	}
+	if a.s.st.Kept("driven:"+far) != "" {
+		t.Fatal("A still runs it for B")
+	}
+}

@@ -1082,15 +1082,6 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			return "", fmt.Errorf("%w: %s is a channel, not an agent's session", session.ErrBadRequest, id)
 		}
 	} else {
-		if req.Agent == agents.Link {
-			if err := s.linkMember(req); err != nil {
-				return "", err
-			}
-			// Its face: what that Iridium shares it with (a role's).
-			if img, _, has, err := s.st.Avatar(loginAvatarKey(req.App, req.Login)); req.Avatar == "" && err == nil && has {
-				req.Avatar = "data:image/webp;base64," + base64.StdEncoding.EncodeToString(img)
-			}
-		}
 		ns := api.NewSession{Agent: req.Agent, Cwd: cmp.Or(req.Cwd, st.Cwd), Machine: st.Machine, Model: req.Model, Mode: req.Mode,
 			Effort: req.Effort, Preset: req.Preset, Attach: req.Attach, Role: req.Role, Persona: req.Persona, Avatar: req.Avatar, ForChannel: true}
 		if req.Cwd != "" {
@@ -1104,16 +1095,16 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 		}
 		ns.JoinTo = ch
 		var err error
-		if id, err = s.create(ctx, c, ns); err != nil {
+		if req.Agent == agents.Link {
+			// Another Iridium's agent: its session made there, none here (docs/link.md "会话接口").
+			id, err = s.farMember(ctx, c, ch, req)
+		} else {
+			id, err = s.create(ctx, c, ns)
+		}
+		if err != nil {
 			return "", err
 		}
 		started = true
-		if req.Agent == agents.Link {
-			b, _ := json.Marshal(linked{App: req.App, Login: req.Login})
-			if err := s.st.Keep(linkedKey(id), string(b)); err != nil {
-				return "", err
-			}
-		}
 		defer s.joining.Delete(id)
 		s.keepSpawned(id, api.Spawned{By: c.session, Channel: ch})
 	}
@@ -1128,7 +1119,11 @@ func (s *Server) addAgent(ctx context.Context, c caller, ch string, st *api.Sess
 			if err := s.st.Keep(spawnedKey(id), ""); err != nil {
 				s.logf("server: forgetting where %s was started: %v", id, err)
 			}
-			_ = s.m.ArchiveTree(ctx, id, true)
+			if _, far := s.farOf(id); far {
+				s.farLeft(ctx, id)
+			} else {
+				_ = s.m.ArchiveTree(ctx, id, true)
+			}
 		}
 		return "", err
 	}
@@ -2190,14 +2185,19 @@ func (s *Server) memberRemove(w http.ResponseWriter, r *http.Request) {
 			s.error(w, err)
 			return
 		}
-		if err := s.m.ArchiveTree(r.Context(), id, true); err != nil {
-			s.error(w, err)
-			return
+		if _, far := s.farOf(id); !far { // another Iridium's: done with once in no channel (farLeft)
+			if err := s.m.ArchiveTree(r.Context(), id, true); err != nil {
+				s.error(w, err)
+				return
+			}
 		}
 	}
 	if err := s.ch.Leave(ch, member); err != nil {
 		s.memberFault(w, err)
 		return
+	}
+	if id, _ := store.SessionOfMember(member); id != "" {
+		s.farLeft(r.Context(), id)
 	}
 	if r.URL.Query().Get("archive") == "1" && was.Agent() {
 		s.keepArchived(ch, was)
@@ -3837,6 +3837,10 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.using(c, id); err != nil {
 		s.error(w, err)
+		return
+	}
+	if _, far := s.farOf(id); far {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_member", "another Iridium's agent: added again, not brought back")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)

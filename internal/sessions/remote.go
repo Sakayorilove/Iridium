@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -29,6 +30,9 @@ type Remote struct {
 	Notify  func(session.Notice)
 	OnState func(key string, value json.RawMessage)
 	OnDraft func(api.DraftEvent)
+	// Here makes a state of that Iridium's this one's: what this one keeps of the session itself
+	// (its name, group, channels here), over that one's. nil: its Machine alone.
+	Here func(st *api.SessionState)
 
 	mu      sync.Mutex
 	conn    Conn
@@ -175,7 +179,31 @@ func (r *Remote) state(raw json.RawMessage) {
 
 // here makes st, a state of A's, one of B's: at A.
 func (r *Remote) here(st *api.SessionState) {
+	if r.Here != nil {
+		r.Here(st)
+	}
 	st.Machine, st.Offline = r.App, false
+}
+
+// Seed is session st.ID's last state as kept from before (this Iridium restarted): what it says
+// while that Iridium is not connected.
+func (r *Remote) Seed(st api.SessionState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.last[st.ID] == nil {
+		r.last[st.ID] = &st
+	}
+}
+
+// Last is session id's last state as said here, offline or not; nil none.
+func (r *Remote) Last(id string) *api.SessionState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.last[id]; st != nil {
+		cp := *st
+		return &cp
+	}
+	return nil
 }
 
 // offline says each session's last state again, offline.
@@ -284,9 +312,12 @@ func (r *Remote) State(id string) (*api.SessionState, error) {
 		r.mu.Lock()
 		last := r.last[id]
 		r.mu.Unlock()
-		if last != nil && err == ErrOffline {
+		if last != nil && errors.Is(err, ErrOffline) {
 			cp := *last
-			cp.Offline = true
+			if r.Here != nil {
+				r.Here(&cp)
+			}
+			cp.Machine, cp.Offline = r.App, true
 			return &cp, nil
 		}
 		return nil, err
@@ -349,6 +380,10 @@ func (r *Remote) RunsItself(id, text string) (ok bool) {
 }
 func (r *Remote) SessionPresets(ctx context.Context, id string) (p api.Presets, err error) {
 	err = r.call(ctx, "SessionPresets", []any{&p}, id)
+	return
+}
+func (r *Remote) File(ctx context.Context, id, ref string) (f api.FileRef, b []byte, err error) {
+	err = r.call(ctx, "File", []any{&f, &b}, id, ref)
 	return
 }
 func (r *Remote) SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error) {

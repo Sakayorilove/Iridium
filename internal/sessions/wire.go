@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/files"
+	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
@@ -64,6 +67,8 @@ const (
 	codeBad      = "bad_request"
 	codeDenied   = "forbidden"
 	codeTimeout  = "timeout"
+	codeNoFile   = "no_file"
+	codeOutside  = "outside"
 	codeOther    = "error"
 )
 
@@ -74,6 +79,10 @@ func errOf(err error) *Err {
 		code = codeNotFound
 	case errors.Is(err, transcript.ErrNoBlock):
 		code = codeNoBlock
+	case errors.Is(err, files.ErrNoRef), errors.Is(err, os.ErrNotExist):
+		code = codeNoFile
+	case errors.Is(err, pathsafe.ErrDenied), errors.Is(err, pathsafe.ErrOutside):
+		code = codeOutside
 	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
 		code = codeNotLive
 	case errors.Is(err, context.DeadlineExceeded):
@@ -92,6 +101,10 @@ func (e *Err) err() error {
 		return fmt.Errorf("%w (%s)", session.ErrNotFound, e.Text)
 	case codeNoBlock:
 		return fmt.Errorf("%w (%s)", transcript.ErrNoBlock, e.Text)
+	case codeNoFile:
+		return fmt.Errorf("%w (%s)", files.ErrNoRef, e.Text)
+	case codeOutside:
+		return fmt.Errorf("%w (%s)", pathsafe.ErrDenied, e.Text)
 	case codeNotLive:
 		return fmt.Errorf("%w (%s)", session.ErrNotLive, e.Text)
 	case codeTimeout:

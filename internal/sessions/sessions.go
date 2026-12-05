@@ -28,6 +28,9 @@ type Sessions interface {
 	IsCommand(id, text string) bool
 	RunsItself(id, text string) bool
 	SessionPresets(ctx context.Context, id string) (api.Presets, error)
+	// File is a file its record names (ref, as the page has it): what it is, and its bytes
+	// (at most MaxFile).
+	File(ctx context.Context, id, ref string) (api.FileRef, []byte, error)
 
 	// Speaking to it, its queue, its turn.
 	SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error)
@@ -63,4 +66,5 @@ type Sessions interface {
 	Watch(f func(session.Notice))
 }
 
-var _ Sessions = (*session.Manager)(nil)
+// MaxFile is the most of a file File gives.
+const MaxFile = 32 << 20

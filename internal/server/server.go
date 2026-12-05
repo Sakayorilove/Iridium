@@ -66,8 +66,9 @@ type Server struct {
 	// ss: every operation on one session, wherever it is (internal/sessions): far, which says
 	// where; feed, this Iridium's sessions' notices for the Iridiums it runs sessions for.
 	ss   sessions.Sessions
-	far  *sessions.Router
-	feed *sessions.Feed
+	far      *sessions.Router
+	feed     *sessions.Feed
+	farSaved farSaved
 	hub *hub.Hub
 
 	turns  origins    // whose turn each session runs (origin.go)
@@ -217,6 +218,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
 	s.ch = channel.New(s.st, s.ss, logf)
+	s.loadFar()
 	// Known to have a message taken back before it is written: an agent given something between
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add

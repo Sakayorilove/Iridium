@@ -137,6 +137,9 @@ func (r *Router) RunsItself(id, text string) bool   { return r.at(id).RunsItself
 func (r *Router) SessionPresets(ctx context.Context, id string) (api.Presets, error) {
 	return r.at(id).SessionPresets(ctx, id)
 }
+func (r *Router) File(ctx context.Context, id, ref string) (api.FileRef, []byte, error) {
+	return r.at(id).File(ctx, id, ref)
+}
 func (r *Router) SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (string, bool, error) {
 	return r.at(id).SendAs(ctx, id, want, text, from, steer, images...)
 }

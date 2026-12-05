@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -230,22 +228,6 @@ func (s *Server) directPipe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-}
-
-// linkMember checks a member asked for as another Iridium's agent: app is one here, connected to
-// drive, and shares login.
-func (s *Server) linkMember(req api.NewMember) error {
-	info, ok := s.gate().Endpoint(req.App)
-	if !ok || info.Type != linkAppType {
-		return fmt.Errorf("%w: no such Iridium: %q", errBadLink, req.App)
-	}
-	if !slices.Contains(s.sharesOf(req.App), req.Login) {
-		return fmt.Errorf("%w: %s does not share %q", errBadLink, info.Name, req.Login)
-	}
-	if !s.direct.drives(req.App) {
-		return errLinkOld
-	}
-	return nil
 }
 
 var (

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -83,7 +84,33 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return p, true
 }
 
+// farFile serves a file a session another Iridium runs names, as that Iridium gives it (no
+// thumbnail made of it here: the picture whole); info, what it is alone. False: no such session.
+func (s *Server) farFile(w http.ResponseWriter, r *http.Request, info bool) bool {
+	id, ref := r.PathValue("id"), r.PathValue("ref")
+	if s.far.Far(id) == "" {
+		return false
+	}
+	f, b, err := s.ss.File(r.Context(), id, ref)
+	if err != nil {
+		s.fileError(w, err)
+		return true
+	}
+	if info {
+		reply(w, http.StatusOK, f)
+		return true
+	}
+	if f.Mime != "" {
+		w.Header().Set("Content-Type", f.Mime)
+	}
+	http.ServeContent(w, r, f.Name, time.UnixMilli(f.Mtime), bytes.NewReader(b))
+	return true
+}
+
 func (s *Server) fileGet(w http.ResponseWriter, r *http.Request) {
+	if s.farFile(w, r, false) {
+		return
+	}
 	if p, ok := s.lookup(w, r); ok {
 		s.files.ServeFile(w, r, p)
 	}
@@ -99,12 +126,18 @@ func (s *Server) fileThumb(w http.ResponseWriter, r *http.Request) {
 		}
 		side = n
 	}
+	if s.farFile(w, r, false) {
+		return
+	}
 	if p, ok := s.lookup(w, r); ok {
 		s.files.Thumb(w, r, p, side)
 	}
 }
 
 func (s *Server) fileInfo(w http.ResponseWriter, r *http.Request) {
+	if s.farFile(w, r, true) {
+		return
+	}
 	p, ok := s.lookup(w, r)
 	if !ok {
 		return
