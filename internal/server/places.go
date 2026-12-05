@@ -33,7 +33,7 @@ func (s *Server) base(c caller) (machine, cwd string, ok bool) {
 	if c.session == "" {
 		return "", "", false
 	}
-	st, err := s.m.State(c.session)
+	st, err := s.ss.State(c.session)
 	if err != nil {
 		return "", "", false
 	}

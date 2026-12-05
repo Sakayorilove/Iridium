@@ -30,7 +30,7 @@ func (s *Server) askApproval(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	st, err := s.m.AskApproval(r.Context(), id, req.Reason)
+	st, err := s.ss.AskApproval(r.Context(), id, req.Reason)
 	if err != nil {
 		s.error(w, err)
 		return
@@ -56,7 +56,7 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 		if ss.Status != api.StatusWaiting {
 			continue
 		}
-		st, err := s.m.State(ss.ID)
+		st, err := s.ss.State(ss.ID)
 		if err != nil {
 			continue
 		}

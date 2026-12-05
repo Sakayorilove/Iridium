@@ -153,7 +153,7 @@ func (s *Server) cronAgents(at time.Time) {
 		if done {
 			continue
 		}
-		if st, err := s.m.State(m.Channel); err != nil || st.Archived {
+		if st, err := s.ss.State(m.Channel); err != nil || st.Archived {
 			continue
 		}
 		text := fmt.Sprintf("定时 %s → @%s", at.Format("15:04"), m.Nick)

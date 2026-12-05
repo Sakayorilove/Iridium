@@ -32,7 +32,7 @@ func (s *Server) askManual(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	st, err := s.m.AskManual(r.Context(), id, req.Reason, req.Steps)
+	st, err := s.ss.AskManual(r.Context(), id, req.Reason, req.Steps)
 	if err != nil {
 		s.error(w, err)
 		return
@@ -51,7 +51,7 @@ func (s *Server) manualState(w http.ResponseWriter, r *http.Request) {
 		}
 		d = time.Duration(min(n, 60)) * time.Second
 	}
-	st, err := s.m.ManualState(r.Context(), r.PathValue("id"), d)
+	st, err := s.ss.ManualState(r.Context(), r.PathValue("id"), d)
 	if err != nil {
 		s.error(w, err)
 		return
@@ -65,7 +65,7 @@ var errManualByAgent = &access.Denied{Reason: "only a person answers an ask for 
 // mayAnswerAsk: c may answer session id's ask request, as mayAnswer says; one for manual mode
 // only a person.
 func (s *Server) mayAnswerAsk(c caller, id, request string) error {
-	if c.byAgent() && s.m.AskKind(id, request) == session.AskManual {
+	if c.byAgent() && s.ss.AskKind(id, request) == session.AskManual {
 		return errManualByAgent
 	}
 	if !s.nonGuest(c) {

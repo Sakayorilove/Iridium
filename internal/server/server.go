@@ -39,6 +39,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/term"
 	"github.com/kumoSleeping/iridium/internal/transcript"
@@ -61,7 +62,9 @@ type Server struct {
 	probeWait time.Duration
 
 	cfg config.Config
-	m   *session.Manager
+	m   *session.Manager // this Iridium's own: its list, its agents, what is no one session's
+	// ss: every operation on one session, wherever it is (internal/sessions).
+	ss  sessions.Sessions
 	hub *hub.Hub
 
 	turns  origins    // whose turn each session runs (origin.go)
@@ -194,7 +197,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf, terms: term.NewRegistry()}
+	s := &Server{cfg: cfg, m: m, ss: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf, terms: term.NewRegistry()}
 	h.Set("terms", 0)
 	s.calls.st = s.st
 	s.calls.open()
@@ -208,7 +211,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.openLinks()
 	s.reloadSecrets()
 	m.SetAnnotate(s.files.AnnotateBlocks) // a page of messages and a state's tail name files
-	s.ch = channel.New(s.st, m, logf)
+	s.ch = channel.New(s.st, s.ss, logf)
 	// Known to have a message taken back before it is written: an agent given something between
 	// the two was told of none, then never (recalledFor; TestReactionsAndRecall, one run in twenty).
 	s.ch.OnRecall = s.recalls.add
@@ -249,16 +252,16 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetSelf(s.selfText)
 	m.SetSpeaks(func(id, ch string) bool { return s.ch.Speaks(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
-	m.Watch(s.sat.Notice)
-	m.Watch(s.faceFollows)
+	s.ss.Watch(s.sat.Notice)
+	s.ss.Watch(s.faceFollows)
 	// Each agent turn's tools counted: turns of words alone passed on are paused (deliver.MaxIdle).
-	m.Watch(s.chain.saw)
+	s.ss.Watch(s.chain.saw)
 	// A call held for its agent's background tasks is let go once they are over (calls.settle).
-	m.Watch(s.tasksChanged)
+	s.ss.Watch(s.tasksChanged)
 	// Which input each agent was handed last, as it is handed (guest.go handed).
-	m.Watch(s.handed.notice)
+	s.ss.Watch(s.handed.notice)
 	// Whose turn each runs, kept across a restart while it goes on (origin.go).
-	m.Watch(s.originNotice)
+	s.ss.Watch(s.originNotice)
 	lctx, lstop := context.WithCancel(context.Background())
 	s.stopList = lstop
 	go s.watchList(lctx)
@@ -324,7 +327,7 @@ func (s *Server) Handler(local bool) http.Handler {
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/manual", s.use(s.manualState))
 	// The session's agent's own commands (an app sets its menu from them).
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/commands", func(w http.ResponseWriter, r *http.Request) {
-		st, err := s.m.State(r.PathValue("id"))
+		st, err := s.ss.State(r.PathValue("id"))
 		if err != nil {
 			s.error(w, err)
 			return
@@ -461,7 +464,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 	}
 	// The agent that starts it, if one does: in it, and the one that says its first words.
 	by := ""
-	if st, err := s.m.State(req.Caller); req.Members == nil && req.Caller != "" && err == nil && !st.Archived && !st.Subagent && !st.Bare {
+	if st, err := s.ss.State(req.Caller); req.Members == nil && req.Caller != "" && err == nil && !st.Archived && !st.Subagent && !st.Bare {
 		by = st.Session.ID
 	}
 	first := api.NewMember{Agent: req.Agent, Model: req.Model, Mode: req.Mode, Effort: req.Effort, Preset: req.Preset, Attach: req.Attach,
@@ -485,7 +488,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 		}
 		return "", err
 	}
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		s.unmake(id)
 		return "", &createError{err}
@@ -590,7 +593,7 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 }
 
 func (s *Server) get(w http.ResponseWriter, r *http.Request) {
-	st, err := s.m.State(r.PathValue("id"))
+	st, err := s.ss.State(r.PathValue("id"))
 	if err != nil {
 		s.error(w, err)
 		return
@@ -637,7 +640,7 @@ func (s *Server) channelFor(ctx context.Context, c caller, id string) (string, e
 		}
 		return "", err
 	}
-	cst, err := s.m.State(ch)
+	cst, err := s.ss.State(ch)
 	if err == nil {
 		_, err = s.addAgent(ctx, c, ch, cst, api.NewMember{Session: id, On: makerOn(c)})
 	}
@@ -716,7 +719,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 
 // isCommand: text is /clear or a command of session id's agent, which goes straight to it.
 func (s *Server) isCommand(id, text string) bool {
-	return strings.HasPrefix(strings.TrimSpace(text), "/") && (session.IsClear(text) || s.m.IsCommand(id, text))
+	return strings.HasPrefix(strings.TrimSpace(text), "/") && (session.IsClear(text) || s.ss.IsCommand(id, text))
 }
 
 // command gives session to its own command (isCommand), said in channel ch as c ("": to the
@@ -756,12 +759,12 @@ func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req
 		req.ID = session.NewInputID()
 	}
 	s.noteInput(to, req.ID, s.originFor(c, via))
-	input, queued, err := s.m.SendAs(ctx, to, req.ID, satori.ForwardWords(text), from, true, images...)
+	input, queued, err := s.ss.SendAs(ctx, to, req.ID, satori.ForwardWords(text), from, true, images...)
 	if err != nil {
 		s.unnoteInput(req.ID)
 		return api.SendReply{}, err
 	}
-	return api.SendReply{Input: input, Queued: queued, Command: s.m.RunsItself(to, text)}, nil
+	return api.SendReply{Input: input, Queued: queued, Command: s.ss.RunsItself(to, text)}, nil
 }
 
 func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
@@ -790,7 +793,7 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 	s.logf("server: %s: interrupt asked by %s", id, who)
 	// Who stopped it, for the line its channel gets (kumo, 2026-11-28: not a bare 无回复).
 	marked := c.session != id && s.markStopped(c, id)
-	err := s.m.Interrupt(ctx, id)
+	err := s.ss.Interrupt(ctx, id)
 	if err != nil && marked {
 		s.stoppedBy.Delete(id)
 	}
@@ -803,7 +806,7 @@ func (s *Server) stopTask(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	id := r.PathValue("id")
 	s.logf("server: %s: task %s stop asked", id, r.PathValue("task"))
-	err := s.m.StopTask(ctx, id, r.PathValue("task"))
+	err := s.ss.StopTask(ctx, id, r.PathValue("task"))
 	if errors.Is(err, session.ErrBadRequest) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -817,14 +820,14 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 	if c := callerOf(r); c.session != id {
 		s.markStopped(c, id)
 	}
-	s.done(w, s.m.Stop(r.Context(), id))
+	s.done(w, s.ss.Stop(r.Context(), id))
 }
 
 // markStopped keeps who stops session id's turn (c, not its own agent), by name, for the lines its
 // calls get (closeCalls); only for a turn at work: one already over is not this stop's, and a
 // mark left by it would name a later turn's silence. Whether it was kept.
 func (s *Server) markStopped(c caller, id string) bool {
-	if st, err := s.m.State(id); err != nil || st.Status == api.StatusIdle {
+	if st, err := s.ss.State(id); err != nil || st.Status == api.StatusIdle {
 		return false
 	}
 	s.stoppedBy.Store(id, stopperName(s, c.session, c))

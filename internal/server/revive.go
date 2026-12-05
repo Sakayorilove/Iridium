@@ -65,7 +65,7 @@ func (s *Server) reviveDrive(app, id string, o serverlink.Offer, open serverlink
 	if here == "" {
 		return "", false
 	}
-	st, err := s.m.State(here)
+	st, err := s.ss.State(here)
 	if err != nil || (o.Agent != "" && st.Agent != api.Agent(o.Agent)) {
 		return "", false
 	}

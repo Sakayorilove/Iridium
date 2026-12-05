@@ -26,7 +26,7 @@ func (s *Server) carryRecord(here string, open serverlink.Open, f func(agent.Eve
 		return b
 	}
 	offered := func() agent.Event {
-		st, err := s.m.State(here)
+		st, err := s.ss.State(here)
 		if err != nil {
 			return nil
 		}

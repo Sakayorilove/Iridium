@@ -22,7 +22,7 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "n: a picture's place among its result's")
 		return
 	}
-	mime, data, err := s.m.Image(r.Context(), r.PathValue("id"), q.Get("at"), n)
+	mime, data, err := s.ss.Image(r.Context(), r.PathValue("id"), q.Get("at"), n)
 	switch {
 	case errors.Is(err, session.ErrNoImage):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_image", err.Error())

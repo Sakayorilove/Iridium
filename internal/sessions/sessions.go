@@ -1,0 +1,66 @@
+// Package sessions is what the server asks of one agent session, wherever it is: this Iridium's
+// own (session.Manager), or another's over a link. The server holds a Sessions and never asks
+// which: the one place that decides is what is given it.
+package sessions
+
+import (
+	"context"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/agent"
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/session"
+)
+
+// Sessions is every operation on one session, by its ID (a card's names its session).
+type Sessions interface {
+	// Reading it.
+	State(id string) (*api.SessionState, error)
+	// Where is its row, cheaply (no record read): whether there is one, whose, where.
+	Where(id string) (api.Session, bool)
+	Messages(id string, before, after int64) (api.MessagePage, error)
+	Raw(id string, before, after int64) (api.MessagePage, error)
+	Full(id, at string) (string, error)
+	Image(ctx context.Context, id, at string, n int) (name string, data []byte, err error)
+	InTurn(id string) (in, known bool)
+	AskKind(id, request string) string
+	IsCommand(id, text string) bool
+	RunsItself(id, text string) bool
+	SessionPresets(ctx context.Context, id string) (api.Presets, error)
+
+	// Speaking to it, its queue, its turn.
+	SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error)
+	SendIfRunning(ctx context.Context, id, want string, line assemble.Injection) (bool, error)
+	EditQueued(id, input, text string) error
+	DeleteQueued(id, input string) error
+	Requeue(ctx context.Context, id string, inputs []string) error
+	Continue(ctx context.Context, id string) error
+	Steer(ctx context.Context, id, input string) error
+	Interrupt(ctx context.Context, id string) error
+	Stop(ctx context.Context, id string) error
+	StopTask(ctx context.Context, id, task string) error
+	Answer(ctx context.Context, id string, a api.Answer) error
+	AnswerCard(ctx context.Context, a api.CardAnswer) error
+	Press(ctx context.Context, id, from, button string, u session.PressUser) (app string, err error)
+
+	// Its settings.
+	SetModel(ctx context.Context, id, model string) error
+	SetEffort(ctx context.Context, id, effort string) error
+	SetPreset(ctx context.Context, id, preset string) error
+	SetUltracode(ctx context.Context, id string, on bool) error
+
+	// Its owner's alone: never asked over a link.
+	SetMode(ctx context.Context, id, mode string) error
+	Rules(id string) ([]api.AllowRule, error)
+	ClearRules(id string) error
+	Shell(ctx context.Context, id, line, cwd string) (api.ShellStarted, error)
+	AskApproval(ctx context.Context, id, reason string) (api.ApprovalState, error)
+	AskManual(ctx context.Context, id, reason string, steps int) (api.ManualState, error)
+	ManualState(ctx context.Context, id string, wait time.Duration) (api.ManualState, error)
+
+	// Watch is told every notice of every session from now on, in order per session.
+	Watch(f func(session.Notice))
+}
+
+var _ Sessions = (*session.Manager)(nil)

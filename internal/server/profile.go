@@ -255,7 +255,7 @@ func (s *Server) agentProfile(id string) api.Profile {
 	key := store.ChannelProfileKey(id)
 	p := s.st.Profile(key)
 	out := api.Profile{ID: store.AgentMember(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Nick(id), Persona: p.Persona, Role: s.st.RoleOf(id)}
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err == nil {
 		out.Agent, out.Status = st.Agent, st.Status
 		out.Model = s.sessionName(st)
@@ -268,7 +268,7 @@ func (s *Server) agentProfile(id string) api.Profile {
 // agent's (roomKey); a face it has not been given, its agent's.
 func (s *Server) channelProfile(ch string) api.Profile {
 	out := api.Profile{ID: ch, Kind: api.CardKindChannel, Name: s.channelName(ch)}
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		st = nil
 	}
@@ -297,7 +297,7 @@ func (s *Server) shares(c caller, id string) bool {
 		return true
 	}
 	for _, ch := range append([]string{id}, s.ch.In(id)...) {
-		if st, err := s.m.State(ch); err == nil && s.seenBy(c, st.Session) && s.inChannel(c, ch) == nil {
+		if st, err := s.ss.State(ch); err == nil && s.seenBy(c, st.Session) && s.inChannel(c, ch) == nil {
 			return true
 		}
 	}
@@ -328,7 +328,7 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 	if err != nil {
 		return "", "", err
 	}
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	// An agent of a channel a guest enters: its card, not its session (guest.go).
 	if err != nil || st.Bare || !s.seenBy(c, st.Session) && !s.seesUser(c, store.AgentMember(id)) {
 		return "", "", fmt.Errorf("%w: no member %q (an agent's nick, a session's id, a login's name)", errNoSession, name)
@@ -395,7 +395,7 @@ func (s *Server) patchAgent(c caller, id, in string, p api.ProfilePatch) error {
 	if !s.shares(c, id) {
 		return errNotMember
 	}
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return err
 	}
@@ -495,7 +495,7 @@ func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.Pr
 	key := s.roomKey(ch)
 	prof := s.st.Profile(key)
 	dir := ""
-	if st, err := s.m.State(ch); err == nil && st.Machine == "" {
+	if st, err := s.ss.State(ch); err == nil && st.Machine == "" {
 		dir = st.Cwd
 	}
 	faces, err := s.setFace(c, key, &prof, p.Avatar, dir, "")
@@ -596,7 +596,7 @@ func (s *Server) memberCardGet(w http.ResponseWriter, r *http.Request) {
 	p.Mine = s.shares(c, id)
 	out := api.MemberCard{Profile: p, Said: s.saidBy(c, store.AgentMember(id), id)}
 	for _, mc := range s.selfChannels(id, 8) {
-		if st, err := s.m.State(mc.Channel); err == nil && s.seenBy(c, st.Session) {
+		if st, err := s.ss.State(mc.Channel); err == nil && s.seenBy(c, st.Session) {
 			out.Channels = append(out.Channels, mc)
 		}
 	}
@@ -915,7 +915,7 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 	}
 	var hits []api.RecallHit
 	for _, ch := range s.recallChannels(r.Context(), c, c.session, req.All) {
-		st, err := s.m.State(ch)
+		st, err := s.ss.State(ch)
 		if err != nil || !s.seenBy(c, st.Session) {
 			continue
 		}
@@ -951,7 +951,7 @@ func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 	}
 	var out []api.RecallHit
 	for _, ch := range chs {
-		st, err := s.m.State(ch)
+		st, err := s.ss.State(ch)
 		if err != nil || !s.seenBy(c, st.Session) {
 			continue
 		}

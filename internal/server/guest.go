@@ -204,7 +204,7 @@ func (s *Server) launchIn(c caller, ch string, machine string) bool {
 	if !c.byAgent() || c.session == "" || ch == "" || !s.ch.Speaks(ch, c.session) || !s.entersHere(c, ch) {
 		return false
 	}
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	return err == nil && (machine == "" || machine == st.Machine)
 }
 
@@ -219,7 +219,7 @@ func (s *Server) launches(c caller, req *api.NewSession) bool {
 // mayAnswerAsGuest: c, a guest, answers ask request of session id: a person (no agent), a
 // question (guestAnswers), of a turn it started itself, in a channel it sees.
 func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
-	if c.byAgent() || !guestAnswers(s.m.AskKind(id, request)) {
+	if c.byAgent() || !guestAnswers(s.ss.AskKind(id, request)) {
 		return errGuest
 	}
 	if o, ok := s.askOriginOf(id, request); !ok || o.ID() != c.ID() || o.App != c.App {
@@ -400,7 +400,7 @@ func (s *Server) unattended(chs []string) []api.GuestWarn {
 			name = own.Name
 		}
 		for _, a := range s.ch.Agents(ch) {
-			st, err := s.m.State(a)
+			st, err := s.ss.State(a)
 			if err != nil {
 				continue
 			}
@@ -555,7 +555,7 @@ func (s *Server) ownMemory(c caller, r *http.Request) bool {
 
 // seesID: c sees session (or channel) id.
 func (s *Server) seesID(c caller, id string) bool {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	return err == nil && s.seenBy(c, st.Session)
 }
 

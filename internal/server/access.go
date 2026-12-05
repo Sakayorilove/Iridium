@@ -267,7 +267,7 @@ func forbid(w http.ResponseWriter, err error) bool {
 // agent's session it sees only as one beside it in a channel (fellow) not, but its own and a
 // channel with no agent of its own (Bare) yes. No agent is kept from anyone (docs/api.md "身份").
 func (s *Server) using(c caller, id string) (*api.SessionState, error) {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return nil, err
 	}

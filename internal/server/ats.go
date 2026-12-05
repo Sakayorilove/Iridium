@@ -129,7 +129,7 @@ func (s *Server) names(ch string, seq int64, text string, author string) []strin
 	if seq <= 0 || (!strings.Contains(text, "@") && !strings.Contains(text, "<at")) {
 		return nil
 	}
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		return nil
 	}

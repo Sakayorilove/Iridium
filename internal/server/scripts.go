@@ -290,7 +290,7 @@ func (s *Server) scriptTry(w http.ResponseWriter, r *http.Request) {
 // scriptHere: scripts run at the host, in the channel's folder; a channel of another computer
 // has none.
 func (s *Server) scriptHere(ch string) error {
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		return err
 	}
@@ -353,7 +353,7 @@ func (s *Server) scriptBy(c caller) string {
 	if c.session != "" {
 		by.Member, by.Session, by.Nick = store.AgentMember(c.session), c.session, s.ch.Nick(c.session)
 		by.Name = by.Nick
-		if st, err := s.m.State(c.session); err == nil {
+		if st, err := s.ss.State(c.session); err == nil {
 			by.Model = cmp.Or(st.Model, st.Pick)
 			by.Name = cmp.Or(by.Nick, s.sessionName(st))
 		}
@@ -511,7 +511,7 @@ func (s *Server) runScript(x store.Script, j scriptJob) store.ScriptRun {
 		s.scriptsChanged(x.Channel)
 		return run
 	}
-	st, err := s.m.State(x.Channel)
+	st, err := s.ss.State(x.Channel)
 	if err != nil {
 		run.Code, run.Err = -1, err.Error()
 		return keep()
@@ -625,7 +625,7 @@ func (s *Server) scriptCaller(x store.Script) caller {
 // message that ran it woke already is not woken again by it (one thing, once).
 func (s *Server) scriptSay(x store.Script, text string, lk link, quote int64, cause *scriptJob) (int64, error) {
 	ch := x.Channel
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		return 0, err
 	}
@@ -722,7 +722,7 @@ func (s *Server) heard(ch string, seq int64, text, member, name string, lk link)
 	if err != nil || len(xs) == 0 {
 		return
 	}
-	if st, err := s.m.State(ch); err != nil || st.Archived {
+	if st, err := s.ss.State(ch); err != nil || st.Archived {
 		return
 	}
 	body := strings.TrimSpace(text)
@@ -798,7 +798,7 @@ func (s *Server) eventHeard(ch string, seq int64, ev *channel.Event, text string
 	if len(kinds) == 0 {
 		return
 	}
-	if st, err := s.m.State(ch); err != nil || st.Archived {
+	if st, err := s.ss.State(ch); err != nil || st.Archived {
 		return
 	}
 	s.eventWakes(ch, seq, ev, text, kinds)
@@ -822,7 +822,7 @@ func (s *Server) sayCommand(c caller, from, ch string, req api.Send) (api.SendRe
 	if err := s.inChannel(c, ch); err != nil {
 		return api.SendReply{}, err
 	}
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		return api.SendReply{}, err
 	}
@@ -890,7 +890,7 @@ func (s *Server) cronTick(at time.Time) {
 			if done {
 				break
 			}
-			if st, err := s.m.State(x.Channel); err != nil || st.Archived {
+			if st, err := s.ss.State(x.Channel); err != nil || st.Archived {
 				break
 			}
 			s.fire(x, scriptJob{trigger: "cron", lk: s.chain.person(x.Channel, satori.NoteUser)})

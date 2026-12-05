@@ -205,7 +205,7 @@ func (b satoriBackend) User(id string) (satori.User, bool) {
 
 func (b satoriBackend) Sessions(ctx context.Context) ([]api.Session, error) { return b.s.m.List(ctx) }
 
-func (b satoriBackend) Session(id string) (*api.SessionState, error) { return b.s.m.State(id) }
+func (b satoriBackend) Session(id string) (*api.SessionState, error) { return b.s.ss.State(id) }
 
 // KnownModels are the models kept for agent a at machine, for a session that says none.
 func (b satoriBackend) KnownModels(a api.Agent, machine string) []api.Model {
@@ -309,7 +309,7 @@ func (b satoriBackend) Workspaces() ([]api.Workspace, error) {
 // Sees: the caller sees the session (seenBy).
 func (b satoriBackend) Sees(c satori.Caller, id string) bool {
 	// Where it is alone, not its whole state: asked for every event of every connection.
-	at, ok := b.s.m.Where(id)
+	at, ok := b.s.ss.Where(id)
 	return ok && b.s.seenBy(callerAs(c), at)
 }
 
@@ -319,10 +319,10 @@ func (b satoriBackend) SeesListed(c satori.Caller, ss api.Session) bool {
 }
 
 func (b satoriBackend) Messages(id string, before, after int64) (api.MessagePage, error) {
-	return b.s.m.Messages(id, before, after)
+	return b.s.ss.Messages(id, before, after)
 }
 
-func (b satoriBackend) Full(id, at string) (string, error) { return b.s.m.Full(id, at) }
+func (b satoriBackend) Full(id, at string) (string, error) { return b.s.ss.Full(id, at) }
 
 // sourceTag is what the agent sees a login's message as from: "<app>·<login>".
 func sourceTag(c satori.Caller) string {
@@ -381,7 +381,7 @@ func (b satoriBackend) Answer(ctx context.Context, c satori.Caller, a api.CardAn
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	return b.s.m.AnswerCard(ctx, a)
+	return b.s.ss.AnswerCard(ctx, a)
 }
 
 // SeesAsk: c answers session id's asks in a channel its agent is in (mayAnswer).
@@ -402,7 +402,7 @@ func (b satoriBackend) Press(ctx context.Context, c satori.Caller, sid, from, id
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return b.s.m.Press(ctx, sid, from, id, session.PressUser{ID: c.Login, Name: c.LoginName})
+	return b.s.ss.Press(ctx, sid, from, id, session.PressUser{ID: c.Login, Name: c.LoginName})
 }
 
 func (b satoriBackend) Upload(c satori.Caller, id, name string, size int64, body io.Reader) (string, error) {
@@ -558,9 +558,9 @@ func (b satoriBackend) EditQueued(c satori.Caller, id, input string, text *strin
 		return err
 	}
 	if text == nil {
-		return b.s.m.DeleteQueued(id, input)
+		return b.s.ss.DeleteQueued(id, input)
 	}
-	return b.s.m.EditQueued(id, input, *text)
+	return b.s.ss.EditQueued(id, input, *text)
 }
 
 // Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
@@ -585,7 +585,7 @@ func (b satoriBackend) Named(id string) []satori.Mention {
 			}
 		}
 	}
-	at, ok := b.s.m.Where(id)
+	at, ok := b.s.ss.Where(id)
 	if !ok {
 		return out
 	}

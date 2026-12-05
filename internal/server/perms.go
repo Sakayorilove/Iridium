@@ -244,7 +244,7 @@ func (s *Server) mayWake(c caller, ch, agent string) bool {
 	if s.nonGuest(c) || s.ch == nil {
 		return s.nonGuest(c)
 	}
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil || !s.seenBy(c, st.Session) {
 		return false
 	}
@@ -344,7 +344,7 @@ var errNoSession = fmt.Errorf("%w", session.ErrNotFound)
 
 // seeing is session id if the caller sees it.
 func (s *Server) seeing(c caller, id string) (*api.SessionState, error) {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +463,7 @@ func (s *Server) stateFilter(c caller) func(key string, v []byte) []byte {
 		case strings.HasPrefix(key, "session:"), strings.HasPrefix(key, "context:"), strings.HasPrefix(key, "reads:"), strings.HasPrefix(key, "viewers:"):
 			_, id, _ := strings.Cut(key, ":")
 			// Not there (or gone): nothing, to one that does not see every session.
-			if st, err := s.m.State(id); err != nil || !s.seenBy(c, st.Session) {
+			if st, err := s.ss.State(id); err != nil || !s.seenBy(c, st.Session) {
 				return []byte("null")
 			}
 		}

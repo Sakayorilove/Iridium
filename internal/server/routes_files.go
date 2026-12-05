@@ -15,27 +15,28 @@ import (
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
 	"github.com/kumoSleeping/iridium/internal/place"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
 // newFiles is the file service over the manager's sessions, its guard denying the state and
 // config directories and the agents' homes, all but the state directory's uploads.
-func newFiles(cfg config.Config, m *session.Manager, logf func(string, ...any)) *files.Service {
+func newFiles(cfg config.Config, ss sessions.Sessions, logf func(string, ...any)) *files.Service {
 	state := cfg.StatePath()
 	deny := pathsafe.Deny(state, filepath.Dir(config.DefaultPath()), cfg.ClaudeDir())
 	return files.New(files.Options{
 		State:    state,
 		Guard:    pathsafe.New(nil, deny, []string{files.UploadsFallback(state)}),
-		Sessions: sessionsOf{m},
+		Sessions: sessionsOf{ss},
 		Keep:     cfg.Uploads.Keep.D(),
 		MaxFile:  cfg.Uploads.MaxFile,
 		Logf:     logf,
 	})
 }
 
-type sessionsOf struct{ m *session.Manager }
+type sessionsOf struct{ ss sessions.Sessions }
 
 func (a sessionsOf) Cwd(id string) (string, error) {
-	st, err := a.m.State(id)
+	st, err := a.ss.State(id)
 	if err != nil {
 		return "", err
 	}
@@ -43,7 +44,7 @@ func (a sessionsOf) Cwd(id string) (string, error) {
 }
 
 func (a sessionsOf) After(id string, at int64) (api.MessagePage, error) {
-	return a.m.Raw(id, -1, at)
+	return a.ss.Raw(id, -1, at)
 }
 
 // fileRoutes are the files a session names, uploads, and (local: the unix socket only)

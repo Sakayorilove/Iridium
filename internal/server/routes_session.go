@@ -47,7 +47,7 @@ func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.SetModel(ctx, r.PathValue("id"), req.Model))
+	s.settle(w, s.ss.SetModel(ctx, r.PathValue("id"), req.Model))
 }
 
 func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +57,7 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.SetMode(ctx, r.PathValue("id"), req.Mode))
+	s.settle(w, s.ss.SetMode(ctx, r.PathValue("id"), req.Mode))
 }
 
 func (s *Server) setPreset(w http.ResponseWriter, r *http.Request) {
@@ -67,14 +67,14 @@ func (s *Server) setPreset(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.SetPreset(ctx, r.PathValue("id"), req.Preset))
+	s.settle(w, s.ss.SetPreset(ctx, r.PathValue("id"), req.Preset))
 }
 
 // presets are the agent presets the session may run with: those its agent registers where it runs.
 func (s *Server) presets(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	l, err := s.m.SessionPresets(ctx, r.PathValue("id"))
+	l, err := s.ss.SessionPresets(ctx, r.PathValue("id"))
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -89,7 +89,7 @@ func (s *Server) setEffort(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.SetEffort(ctx, r.PathValue("id"), req.Effort))
+	s.settle(w, s.ss.SetEffort(ctx, r.PathValue("id"), req.Effort))
 }
 
 func (s *Server) setUltracode(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +99,7 @@ func (s *Server) setUltracode(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.SetUltracode(ctx, r.PathValue("id"), req.Ultracode))
+	s.settle(w, s.ss.SetUltracode(ctx, r.PathValue("id"), req.Ultracode))
 }
 
 // attach puts an app's Satori elements at a place on the session's page (DELETE, or empty content:
@@ -134,17 +134,17 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 func (s *Server) continueQueue(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.Continue(ctx, r.PathValue("id")))
+	s.settle(w, s.ss.Continue(ctx, r.PathValue("id")))
 }
 
 func (s *Server) steer(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	s.settle(w, s.m.Steer(ctx, r.PathValue("id"), r.PathValue("input")))
+	s.settle(w, s.ss.Steer(ctx, r.PathValue("id"), r.PathValue("input")))
 }
 
 func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
-	l, err := s.m.Rules(r.PathValue("id"))
+	l, err := s.ss.Rules(r.PathValue("id"))
 	if err != nil {
 		s.fault(w, err)
 		return
@@ -153,5 +153,5 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) clearRules(w http.ResponseWriter, r *http.Request) {
-	s.settle(w, s.m.ClearRules(r.PathValue("id")))
+	s.settle(w, s.ss.ClearRules(r.PathValue("id")))
 }

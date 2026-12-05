@@ -42,7 +42,7 @@ func (s *Server) unreadOf(p person) api.ChannelUnreads {
 	}
 	c := caller{Identity: gate.Identity{App: p.app, Login: p.login, Name: p.name}}
 	for _, r := range rows {
-		st, err := s.m.State(r.Channel)
+		st, err := s.ss.State(r.Channel)
 		if err != nil || !s.seenBy(c, st.Session) {
 			continue
 		}

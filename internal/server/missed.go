@@ -66,7 +66,7 @@ func (k *calls) stale(session string, running []string) {
 
 func (s *Server) settleMissed() {
 	for _, id := range s.calls.olds() {
-		st, err := s.m.State(id)
+		st, err := s.ss.State(id)
 		// At work still: its turn goes on, and says its words where it was called as it writes
 		// them (calls.answering). Waiting on an ask it raised too: its turn is not over, the
 		// person's answer goes on with it, and its end closes the call (it was told

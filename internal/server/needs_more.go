@@ -29,7 +29,7 @@ type moreNeeds struct {
 func (s *Server) wireNeeds() {
 	s.more = &moreNeeds{askSeen: map[string]int64{}}
 	s.asks.more = s.askNeeds
-	s.m.Watch(func(n session.Notice) {
+	s.ss.Watch(func(n session.Notice) {
 		switch n.Kind {
 		case session.NoticeAsk, session.NoticeAskDone, session.NoticeStatus, session.NoticeTurnEnd, session.NoticeError:
 			s.asks.poke()
@@ -87,7 +87,7 @@ func (s *Server) needsFor(c caller, l []api.Need) []api.Need {
 				}
 				continue
 			}
-			if st, err := s.m.State(n.Session); err == nil && s.mayUse(c, st.Session) {
+			if st, err := s.ss.State(n.Session); err == nil && s.mayUse(c, st.Session) {
 				out = append(out, n)
 			}
 		default:

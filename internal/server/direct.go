@@ -160,7 +160,7 @@ func (s *Server) directOpen(ctx context.Context, conn *serverlink.WS, id string)
 	o := serverlink.Open{Login: l.Login, Nick: s.ch.Nick(id)}
 	o.Have, o.Head = s.m.FarHave(id)
 	o.Resume = l.Resume
-	if st, err := s.m.State(id); err == nil {
+	if st, err := s.ss.State(id); err == nil {
 		o.Model, o.Effort = st.Pick, st.Effort
 	}
 	_ = conn.Write(ctx, serverlink.Frame{S: id, Open: &o})
@@ -266,17 +266,17 @@ func (x linkLocal) Drive(ctx context.Context, app, id string, o serverlink.Offer
 // setAsB sets on session here the model and effort B has set for it: B's to choose (kumo,
 // 2026-12-05), as for a session of B's own.
 func (s *Server) setAsB(ctx context.Context, here string, open serverlink.Open) {
-	st, err := s.m.State(here)
+	st, err := s.ss.State(here)
 	if err != nil {
 		return
 	}
 	if open.Model != "" && open.Model != st.Pick {
-		if err := s.m.SetModel(ctx, here, open.Model); err != nil {
+		if err := s.ss.SetModel(ctx, here, open.Model); err != nil {
 			s.logf("server: session %s driven for a link: its model %q: %v", here, open.Model, err)
 		}
 	}
 	if open.Effort != "" && open.Effort != st.Effort {
-		if err := s.m.SetEffort(ctx, here, open.Effort); err != nil {
+		if err := s.ss.SetEffort(ctx, here, open.Effort); err != nil {
 			s.logf("server: session %s driven for a link: its effort %q: %v", here, open.Effort, err)
 		}
 	}
@@ -285,7 +285,7 @@ func (s *Server) setAsB(ctx context.Context, here string, open serverlink.Open) 
 func (x linkLocal) drive(ctx context.Context, app, id string, o serverlink.Offer, open serverlink.Open) (string, error) {
 	s := x.s
 	if here := s.st.Kept(drivesKey(app, id)); here != "" {
-		if _, err := s.m.State(here); err == nil {
+		if _, err := s.ss.State(here); err == nil {
 			return here, nil
 		}
 	}
@@ -324,30 +324,30 @@ func (x linkLocal) Tell(ctx context.Context, app, here string, c wire.Command) e
 	s := x.s
 	switch {
 	case c.Send != nil:
-		_, _, err := s.m.SendAs(ctx, here, c.Send.ID, c.Send.Text, "link", false, c.Send.Images...)
+		_, _, err := s.ss.SendAs(ctx, here, c.Send.ID, c.Send.Text, "link", false, c.Send.Images...)
 		return err
 	case c.Interrupt:
-		return s.m.Interrupt(ctx, here)
+		return s.ss.Interrupt(ctx, here)
 	case c.Answer != nil:
-		return s.m.Answer(ctx, here, *c.Answer)
+		return s.ss.Answer(ctx, here, *c.Answer)
 	case c.Model != nil:
-		return s.m.SetModel(ctx, here, *c.Model)
+		return s.ss.SetModel(ctx, here, *c.Model)
 	case c.Effort != nil:
-		return s.m.SetEffort(ctx, here, *c.Effort)
+		return s.ss.SetEffort(ctx, here, *c.Effort)
 	}
 	return nil
 }
 
 // Model is the model session here runs, as its name is shown.
 func (x linkLocal) Model(here string) string {
-	st, err := x.s.m.State(here)
+	st, err := x.s.ss.State(here)
 	if err != nil {
 		return ""
 	}
 	return st.Model
 }
 
-func (x linkLocal) Rest(ctx context.Context, here string) error { return x.s.m.Stop(ctx, here) }
+func (x linkLocal) Rest(ctx context.Context, here string) error { return x.s.ss.Stop(ctx, here) }
 
 var _ serverlink.Driven = linkLocal{}
 var _ = agents.Link

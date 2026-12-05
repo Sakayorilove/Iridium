@@ -537,7 +537,7 @@ func (s *Server) turnEnded(id string, taken []string, self, background bool) {
 	// this turn, not of the message that waited behind it.
 	if waiting := s.calls.queued(id); len(waiting) > 0 {
 		go func() {
-			if err := s.m.Requeue(context.Background(), id, waiting); err != nil {
+			if err := s.ss.Requeue(context.Background(), id, waiting); err != nil {
 				s.logf("server: %s: the calls that waited for its turn: %v", id, err)
 			}
 		}()
@@ -550,7 +550,7 @@ var heldGrace = 30 * time.Second
 
 // tasksOf are the background tasks of session id's agent that run now.
 func (s *Server) tasksOf(id string) []string {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return nil
 	}
@@ -586,7 +586,7 @@ func (s *Server) sweepLater(id string) {
 // agent's own came for: one stopped, its process gone, one whose end the agent said nothing of.
 // With a turn going on, that turn's end settles them (turnEnded).
 func (s *Server) sweepHeld(id string) {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err == nil && (st.Status == api.StatusRunning || st.Status == api.StatusCompacting || st.Status == api.StatusStarting) {
 		return
 	}
@@ -684,7 +684,7 @@ func (s *Server) tellSilent(by, id, nick string, c called) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if _, _, err := s.m.SendAs(ctx, by, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
+	if _, _, err := s.ss.SendAs(ctx, by, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
 		s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, by, id, err)
 	}
 }
@@ -702,10 +702,10 @@ func (s *Server) agentSaid(ch string, seq int64) bool {
 // turnError is why session id's last turn ended in an error, in a few words: its process ended
 // badly (its state's error), or the turn's last block is the API's error. "" for none.
 func (s *Server) turnError(id string) string {
-	if st, err := s.m.State(id); err == nil && st.Status == api.StatusError && st.Error != "" {
+	if st, err := s.ss.State(id); err == nil && st.Status == api.StatusError && st.Error != "" {
 		return errorWords(s.MaskText(st.Error))
 	}
-	p, err := s.m.Messages(id, -1, -1)
+	p, err := s.ss.Messages(id, -1, -1)
 	if err != nil {
 		return ""
 	}
@@ -871,7 +871,7 @@ func (s *Server) answersIn(c caller, id string) bool {
 	}
 	if !s.nonGuest(c) {
 		// The asks of its own turns alone, in a channel it enters (mayAnswerAsGuest).
-		st, err := s.m.State(id)
+		st, err := s.ss.State(id)
 		if err != nil || !slices.ContainsFunc(st.Asks, func(a api.Ask) bool {
 			o, ok := s.askOriginOf(id, a.RequestID)
 			return ok && o.ID() == c.ID() && o.App == c.App
@@ -881,7 +881,7 @@ func (s *Server) answersIn(c caller, id string) bool {
 		return slices.ContainsFunc(append([]string{id}, s.ch.In(id)...), func(ch string) bool { return s.entersHere(c, ch) })
 	}
 	for _, ch := range s.ch.In(id) {
-		st, err := s.m.State(ch)
+		st, err := s.ss.State(ch)
 		if err == nil && s.seenBy(c, st.Session) && s.inChannel(c, ch) == nil {
 			return true
 		}
@@ -899,7 +899,7 @@ func memberOf(c caller) string {
 
 // harnessOf names session's harness, for a nick.
 func (s *Server) harnessOf(id string) string {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return ""
 	}
@@ -922,7 +922,7 @@ func (s *Server) seeingChannel(c caller, ch string) (string, *api.SessionState, 
 	if err != nil {
 		return "", nil, err
 	}
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		return "", nil, err
 	}
@@ -943,7 +943,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 		am := api.ChannelMember{Member: m.Member, Session: m.Session, Nick: m.Nick, Seen: m.Seen}
 		if m.Agent() {
 			am.On = m.On()
-			if st, err := s.m.State(m.Session); err == nil {
+			if st, err := s.ss.State(m.Session); err == nil {
 				am.Agent, am.Status, am.Cwd, am.Machine = st.Agent, st.Status, st.Cwd, st.Machine
 				s.keepChoices(st)
 				am.Name = s.sessionName(st)
@@ -1143,7 +1143,7 @@ func (s *Server) counts(ch, session string) bool {
 	if session == ch {
 		return true
 	}
-	st, err := s.m.State(session)
+	st, err := s.ss.State(session)
 	return err == nil && !st.Archived
 }
 
@@ -1427,7 +1427,7 @@ func (s *Server) peoplePut(w http.ResponseWriter, r *http.Request) {
 // said in it. An agent that cannot
 // be started leaves the channel without it, and a line of Iridium's in the channel says so.
 func (s *Server) setUp(ctx context.Context, c caller, id string, setup api.ChannelSetup, first string) error {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return err
 	}
@@ -1632,11 +1632,11 @@ func (s *Server) askChoices(ctx context.Context, c caller, kind api.Agent, machi
 		}
 		// One that says its models (pi says them only while it runs: an idle one has its
 		// efforts alone, and is passed over).
-		if st, err := s.m.State(ss.ID); err == nil && len(st.Models) > 0 {
+		if st, err := s.ss.State(ss.ID); err == nil && len(st.Models) > 0 {
 			s.keepChoices(st)
 			// An agent with presets (dsh): its list kept beside, for the invite menu.
 			if info, _ := agents.Get(kind); info.Presets {
-				if p, err := s.m.SessionPresets(ctx, ss.ID); err == nil && len(p.Presets) > 0 {
+				if p, err := s.ss.SessionPresets(ctx, ss.ID); err == nil && len(p.Presets) > 0 {
 					if b, err := json.Marshal(p); err == nil {
 						_ = s.st.Keep("presets:"+string(kind)+":"+machine, string(b))
 					}
@@ -1721,7 +1721,7 @@ func (s *Server) memberRow(ch, member string) (channel.Member, bool) {
 
 // agentName is what session id's agent runs as now.
 func (s *Server) agentName(id string) string {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return ""
 	}
@@ -1920,7 +1920,7 @@ func (s *Server) channelFaceIn(src faceSrc, ch string, st *api.SessionState) (im
 
 // AgentAvatar is where the face of session id's agent is fetched; "" if it has none.
 func (s *Server) AgentAvatar(id string) string {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return ""
 	}
@@ -1936,7 +1936,7 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errNoSession) {
 		// An agent of a channel a guest enters: its face alone, not its session (guest.go).
 		if id := r.PathValue("id"); s.seesUser(c, store.AgentMember(id)) { // its whole id
-			if x, e := s.m.State(id); e == nil {
+			if x, e := s.ss.State(id); e == nil {
 				ch, st, err = id, x, nil
 			}
 		}
@@ -2088,7 +2088,7 @@ func (s *Server) readsOf(ch string) api.ChannelReads {
 			continue
 		}
 		rd := api.Reader{Member: m.Member, Nick: m.Nick, Seq: m.Seen}
-		if st, err := s.m.State(m.Session); err == nil {
+		if st, err := s.ss.State(m.Session); err == nil {
 			rd.Agent, rd.Name = st.Agent, s.sessionName(st)
 		}
 		out.Readers = append(out.Readers, rd)
@@ -2330,7 +2330,7 @@ type written struct {
 // the agent is neither held to what it has seen of the channel (docs/channels.md "发送检查")
 // nor given it.
 func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, req api.Send, relay *written) (api.SendReply, error) {
-	st, err := s.m.State(ch)
+	st, err := s.ss.State(ch)
 	if err != nil {
 		return api.SendReply{}, err
 	}
@@ -2432,7 +2432,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		if relay != nil {
 			of.From, of.To = relay.from, relay.to
 		} else {
-			if sst, err := s.m.State(sender); err == nil {
+			if sst, err := s.ss.State(sender); err == nil {
 				of.To = sst.End
 			}
 			of.From = s.calls.spoke(sender, ch, of.To)
@@ -2521,7 +2521,7 @@ func (s *Server) channelName(ch string) string {
 
 // channelPlace is the folder of channel ch: its session's, or its own where it is no session's.
 func (s *Server) channelPlace(ch string) (place.Place, bool) {
-	if st, err := s.m.State(ch); err == nil && st.Cwd != "" {
+	if st, err := s.ss.State(ch); err == nil && st.Cwd != "" {
 		return place.Place{App: st.Machine, Path: st.Cwd}, true
 	}
 	for _, c := range s.ch.Owns() {
@@ -2602,7 +2602,7 @@ func (s *Server) irGiven(session, ch string, in assemble.Injection) {
 // compactedSince: session's agent compacted its context after line of its record.
 func (s *Server) compactedSince(session string, line int64) bool {
 	for at := line; ; {
-		p, err := s.m.Messages(session, -1, at)
+		p, err := s.ss.Messages(session, -1, at)
 		if err != nil {
 			return true // not known: as if it had
 		}
@@ -2722,7 +2722,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 			sum = *w
 		}
 		// At another machine: its files are there.
-		if st, err := s.m.State(a.Session); err == nil && st.Machine != "" {
+		if st, err := s.ss.State(a.Session); err == nil && st.Machine != "" {
 			place := st.Machine
 			if info, ok := s.gate().Endpoint(st.Machine); ok && info.Name != "" {
 				place = info.Name
@@ -2731,7 +2731,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 		}
 		cc.Work = append(cc.Work, assemble.Work{Who: a.Nick, Did: sum})
 	}
-	if st, err := s.m.State(to); err == nil && st.Machine != "" && !s.m.HasIR(to) {
+	if st, err := s.ss.State(to); err == nil && st.Machine != "" && !s.m.HasIR(to) {
 		cc.Pull = false // at another machine, with no ir to read the channel with
 	}
 	// Still under the name Iridium gave it: it names itself first, where it has ir to. A role's
@@ -2752,7 +2752,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	var keys []string
 	for _, a := range list {
 		ca := assemble.ChannelAgent{Nick: a.Nick}
-		if st, err := s.m.State(a.Session); err == nil {
+		if st, err := s.ss.State(a.Session); err == nil {
 			ca.Agent, ca.Model, ca.Effort = string(st.Agent), satori.ModelID(*st), cmp.Or(st.Effort, st.EffortNow)
 			// Run by another Iridium: it works there, not in the channel's folder.
 			if l, ok := s.linkedOf(a.Session); ok && st.Agent == agents.Link {
@@ -2803,7 +2803,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 		givenAt, cc.Recalled, cc.Edited = at, s.recalledFor(to, ch, me.Seen), s.editedFor(to, ch, me.Seen)
 	})
 	var line int64 // where its record is as it is given this
-	if st, err := s.m.State(to); err == nil {
+	if st, err := s.ss.State(to); err == nil {
 		line = st.End
 	}
 	// The standing words again only when they changed, were never given here, or may be gone
@@ -2874,7 +2874,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 			steer = false
 		}
 	}
-	_, queued, err := s.m.SendAs(ctx, to, id, in.String(), from, steer, images...)
+	_, queued, err := s.ss.SendAs(ctx, to, id, in.String(), from, steer, images...)
 	if err != nil {
 		s.unnoteInput(id)
 		// Not given: not kept as given, or the next time would take the standing words as had.
@@ -2924,7 +2924,7 @@ func (s *Server) overhearOne(ctx context.Context, ch, to string, seq int64, who 
 		return
 	}
 	pull := s.m.HasIR(to)
-	if st, err := s.m.State(to); err == nil && st.Machine != "" && !pull {
+	if st, err := s.ss.State(to); err == nil && st.Machine != "" && !pull {
 		pull = false
 	}
 	in, err := assemble.ChannelOverhear(assemble.Overhear{
@@ -2942,7 +2942,7 @@ func (s *Server) overhearOne(ctx context.Context, ch, to string, seq int64, who 
 	}
 	unseen, _, _, _, _, uerr := s.unread(ch, me, seq, by)
 	id := session.NewInputID()
-	sent, err := s.m.SendIfRunning(ctx, to, id, in)
+	sent, err := s.ss.SendIfRunning(ctx, to, id, in)
 	if err != nil {
 		s.logf("server: channel %s: overhear %d to %s: %v", ch, seq, to, err)
 		return
@@ -3178,7 +3178,7 @@ func (s *Server) answer(id string, m channel.Message) {
 		}
 		w := &written{final: final}
 		if ok {
-			if st, err := s.m.State(id); err == nil {
+			if st, err := s.ss.State(id); err == nil {
 				w.to = st.End
 			}
 			w.from = s.calls.spoke(id, c.Channel, w.to)
@@ -3552,7 +3552,7 @@ func (b satoriBackend) EditGiven(c satori.Caller, ch string, seq int64, old stri
 	s := b.s
 	n := 0
 	for _, id := range s.ch.Agents(ch) {
-		st, err := s.m.State(id)
+		st, err := s.ss.State(id)
 		if err != nil {
 			continue
 		}
@@ -3572,13 +3572,13 @@ func (b satoriBackend) EditGiven(c satori.Caller, ch string, seq int64, old stri
 				return n, err
 			}
 			if text != nil {
-				if err := s.m.EditQueued(id, in.Input, givenWith(st.Queue[i].Text, seq, old, *text)); err != nil {
+				if err := s.ss.EditQueued(id, in.Input, givenWith(st.Queue[i].Text, seq, old, *text)); err != nil {
 					return n, err
 				}
 				n++
 				continue
 			}
-			if err := s.m.DeleteQueued(id, in.Input); err != nil {
+			if err := s.ss.DeleteQueued(id, in.Input); err != nil {
 				return n, err
 			}
 			n++
@@ -3794,7 +3794,7 @@ func (s *Server) archivedOf(ch string) []api.ChannelMember {
 		if !ok || s.ch.Speaks(ch, id) {
 			continue
 		}
-		st, err := s.m.State(id)
+		st, err := s.ss.State(id)
 		if err != nil || !st.Archived {
 			continue
 		}

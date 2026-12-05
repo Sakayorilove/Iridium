@@ -186,7 +186,7 @@ func (s *Server) shellRun(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := agentCtx(r)
 	defer cancel()
-	st, err := s.m.Shell(ctx, r.PathValue("id"), req.Line, req.Cwd)
+	st, err := s.ss.Shell(ctx, r.PathValue("id"), req.Line, req.Cwd)
 	if err != nil {
 		s.shellError(w, err)
 		return

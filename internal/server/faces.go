@@ -96,7 +96,7 @@ func (s *Server) facesNow() map[string]string {
 		if !x.Hosted && !x.Bare {
 			continue
 		}
-		st, err := s.m.State(x.ID)
+		st, err := s.ss.State(x.ID)
 		if err != nil {
 			continue
 		}
@@ -123,7 +123,7 @@ func (s *Server) facesFor(c caller, v []byte) []byte {
 		id := strings.TrimPrefix(k, "c:")
 		ok, known := seen[id]
 		if !known {
-			st, err := s.m.State(id)
+			st, err := s.ss.State(id)
 			ok = err == nil && s.seenBy(c, st.Session)
 			seen[id] = ok
 		}

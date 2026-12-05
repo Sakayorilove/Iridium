@@ -265,7 +265,7 @@ func (s *Server) inTurn(id string) (in, known bool) {
 	if s.m == nil {
 		return false, false
 	}
-	return s.m.InTurn(id)
+	return s.ss.InTurn(id)
 }
 
 // turnOrigin is whose turn t of session id is: the lesser of whose it is as a whole, of its

@@ -196,7 +196,7 @@ func appName(name string) string {
 }
 
 func (x linkLocal) Exists(here string) bool {
-	st, err := x.s.m.State(here)
+	st, err := x.s.ss.State(here)
 	return err == nil && !st.Archived
 }
 
@@ -343,7 +343,7 @@ func (x linkLocal) Stop(ctx context.Context, app, here, user, name string) error
 		}
 		s.logf("server: %s: interrupt asked by %s %s (a link)", a, app, name)
 		marked := s.markStopped(c, a)
-		if err := s.m.Interrupt(ctx, a); err != nil {
+		if err := s.ss.Interrupt(ctx, a); err != nil {
 			if marked {
 				s.stoppedBy.Delete(a)
 			}

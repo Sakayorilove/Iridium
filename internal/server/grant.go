@@ -100,7 +100,7 @@ func (s *Server) machineDenied(ctx context.Context, machine string, shell bool, 
 
 // sessionTitle is session id's name as a person reads it; its id's start if none.
 func (s *Server) sessionTitle(id string) string {
-	if st, err := s.m.State(id); err == nil && st != nil {
+	if st, err := s.ss.State(id); err == nil && st != nil {
 		if st.Name != "" {
 			return st.Name
 		}

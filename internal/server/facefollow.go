@@ -14,7 +14,7 @@ func (s *Server) faceFollows(n session.Notice) {
 	}
 	// Apart from the notice: it may be told with the session's locks held.
 	go func(id string) {
-		st, err := s.m.State(id)
+		st, err := s.ss.State(id)
 		if err != nil {
 			return
 		}

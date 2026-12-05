@@ -399,7 +399,7 @@ func (s *Server) useSecrets(w http.ResponseWriter, r *http.Request) {
 		if !c.machine() {
 			switch api.SecretScope(sec.Scope) {
 			case api.ScopeWorkspaces:
-				st, err := s.m.State(session)
+				st, err := s.ss.State(session)
 				if err != nil || !slices.Contains(sec.Workspaces, st.Workspace) {
 					forbid(w, errors.New(n+" is not for this session's workspace"))
 					return
@@ -453,7 +453,7 @@ func (s *Server) allowSecretUse(cf api.Need, forSession bool) {
 		return
 	}
 	proc := 0
-	if st, err := s.m.State(cf.Session); err == nil {
+	if st, err := s.ss.State(cf.Session); err == nil {
 		proc = st.Proc
 	}
 	a := v.sessions[cf.Session]
@@ -478,7 +478,7 @@ func (v *vault) allowed(s *Server, session, name string) bool {
 	if !ok || !a.names[name] {
 		return false
 	}
-	if st, err := s.m.State(session); err == nil && (st.Proc != a.proc || (st.Hosted && !st.Live)) {
+	if st, err := s.ss.State(session); err == nil && (st.Proc != a.proc || (st.Hosted && !st.Live)) {
 		v.mu.Lock()
 		delete(v.sessions, session)
 		v.mu.Unlock()

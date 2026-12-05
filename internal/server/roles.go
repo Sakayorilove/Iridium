@@ -115,7 +115,7 @@ func (s *Server) roleFault(w http.ResponseWriter, err error) {
 
 // roleFrom fills r with what session id runs as now: its agent, model and preset.
 func (s *Server) roleFrom(r *store.Role, id string) error {
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return err
 	}
@@ -210,7 +210,7 @@ func (s *Server) keepCard(id, key string) error {
 	if _, _, ok := s.face(key, ""); ok {
 		return nil
 	}
-	st, err := s.m.State(id)
+	st, err := s.ss.State(id)
 	if err != nil {
 		return nil
 	}
