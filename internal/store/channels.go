@@ -11,10 +11,10 @@ import (
 	"github.com/kumoSleeping/iridium/internal/search"
 )
 
-// Channels (docs/channels.md): a channel is where people and agents talk; a session's own has
-// the session's id, one that is no session's an id of its own (channels). It keeps what was said, each message under its number (seq, from 1, never
-// reused), and who is in it. An agent's own record (its thinking, its tool calls) is not here:
-// only what it said, read in from that record up to channel_sync's offset.
+// Channels (docs/channels.md): a channel is where people and agents talk. It keeps what was said,
+// each message under its number (seq, from 1, never reused), and who is in it. An agent's own
+// record (its thinking, its tool calls) is not here: only what it said where it was called
+// (docs/route.md). The schema below is migration 32's as it was; later ones changed it.
 const channelsSchema = `CREATE TABLE IF NOT EXISTS channel_members (
 		channel   TEXT NOT NULL,
 		member    TEXT NOT NULL,
@@ -63,11 +63,7 @@ type ChannelMember struct {
 // ChannelMessage is one message of a channel. Kind: "user" (a person's), "said" (an agent's
 // words), "ask", "error", "note" (Iridium's own line). Data: JSON, the kind's own (files, who is
 // named, the activity). Ref: where it is from, unique in the channel: an input's id, a block of
-// an agent's record "b:<session>:<at>", an ask's card. Origin: who began the chain it is in.
-// SaidIn: of a message of a session's own channel, the channel its agent's words (or work) were
-// said in as well, where they were called (docs/relay.md): no part of its own channel to those
-// who read it; "" for one said here. A column of its own, not in Data: what rewrites the data
-// as an agent writes never takes it off.
+// an agent's work "w:<session>:<n>", an ask's card. Origin: who began the chain it is in.
 type ChannelMessage struct {
 	Channel string
 	Seq     int64
@@ -81,21 +77,16 @@ type ChannelMessage struct {
 	At      int64
 	Edited  int64
 	Gone    bool
-	SaidIn  string
 }
 
-const messageCols = `channel, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone, said_in`
+const messageCols = `channel, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone`
 
 func scanMessage(r interface{ Scan(...any) error }) (ChannelMessage, error) {
 	var m ChannelMessage
 	var hop int // a column nothing writes any more
-	err := r.Scan(&m.Channel, &m.Seq, &m.Author, &m.Name, &m.Kind, &m.Text, &m.Data, &m.Ref, &m.Origin, &hop, &m.At, &m.Edited, &m.Gone, &m.SaidIn)
+	err := r.Scan(&m.Channel, &m.Seq, &m.Author, &m.Name, &m.Kind, &m.Text, &m.Data, &m.Ref, &m.Origin, &hop, &m.At, &m.Edited, &m.Gone)
 	return m, err
 }
-
-// shownOnly is what keeps a query to the messages of a channel that are its own (not SaidIn
-// another).
-const shownOnly = ` AND said_in = ''`
 
 // AddChannelMessage appends m to its channel under the next number, which it returns. One with
 // a Ref the channel already has is not added again: added false, the number it has.
@@ -120,8 +111,8 @@ func (s *Store) AddChannelMessage(m ChannelMessage) (seq int64, added bool, err 
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1 FROM channel_messages WHERE channel = ?`, m.Channel).Scan(&seq); err != nil {
 		return 0, false, err
 	}
-	res, err := tx.Exec(`INSERT INTO channel_messages (`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
-		m.Channel, seq, m.Author, m.Name, m.Kind, m.Text, m.Data, m.Ref, m.Origin, 0, m.At, m.SaidIn)
+	res, err := tx.Exec(`INSERT INTO channel_messages (`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`,
+		m.Channel, seq, m.Author, m.Name, m.Kind, m.Text, m.Data, m.Ref, m.Origin, 0, m.At)
 	if err != nil {
 		return 0, false, err
 	}
@@ -208,9 +199,8 @@ func indexChannelMessages(tx *sql.Tx) error {
 }
 
 // SearchChannelMessages are the messages of channel that have all of words (search.Query), the
-// latest limit of them, in order; none for words with no term. all: those said in another
-// channel too (SaidIn), else not.
-func (s *Store) SearchChannelMessages(channel, words string, limit int, all bool) ([]ChannelMessage, error) {
+// latest limit of them, in order; none for words with no term.
+func (s *Store) SearchChannelMessages(channel, words string, limit int) ([]ChannelMessage, error) {
 	q := search.Query(words)
 	out := []ChannelMessage{}
 	if q == "" {
@@ -219,13 +209,9 @@ func (s *Store) SearchChannelMessages(channel, words string, limit int, all bool
 	if limit <= 0 {
 		limit = 50
 	}
-	only := ""
-	if !all {
-		only = ` AND m.said_in = ''`
-	}
-	rows, err := s.db.Query(`SELECT * FROM (SELECT m.channel, m.seq, m.author, m.name, m.kind, m.text, m.data, m.ref, m.origin, m.hop, m.at, m.edited_at, m.gone, m.said_in
+	rows, err := s.db.Query(`SELECT * FROM (SELECT m.channel, m.seq, m.author, m.name, m.kind, m.text, m.data, m.ref, m.origin, m.hop, m.at, m.edited_at, m.gone
 		FROM channel_fts f JOIN channel_messages m ON m.rowid = f.rowid
-		WHERE f.terms MATCH ? AND m.channel = ? AND m.gone = 0`+only+` ORDER BY m.seq DESC LIMIT ?) ORDER BY seq`, q, channel, limit)
+		WHERE f.terms MATCH ? AND m.channel = ? AND m.gone = 0 ORDER BY m.seq DESC LIMIT ?) ORDER BY seq`, q, channel, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -262,31 +248,20 @@ func (s *Store) oneMessage(q string, args ...any) (ChannelMessage, bool, error) 
 }
 
 // ChannelMessages are up to limit messages of channel in order: those after seq `after` (after
-// >= 0), else the last ones before seq `before` (before <= 0: the latest). Gone ones are left out;
-// those said in another channel too (SaidIn) are in.
+// >= 0), else the last ones before seq `before` (before <= 0: the latest). Gone ones are left out.
 func (s *Store) ChannelMessages(channel string, before, after int64, limit int) ([]ChannelMessage, error) {
-	return s.channelMessages(channel, before, after, limit, "")
-}
-
-// ShownChannelMessages is ChannelMessages of the channel's own messages alone: none said in
-// another channel too (SaidIn).
-func (s *Store) ShownChannelMessages(channel string, before, after int64, limit int) ([]ChannelMessage, error) {
-	return s.channelMessages(channel, before, after, limit, shownOnly)
-}
-
-func (s *Store) channelMessages(channel string, before, after int64, limit int, only string) ([]ChannelMessage, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	var rows *sql.Rows
 	var err error
 	if after >= 0 {
-		rows, err = s.db.Query(`SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND seq > ? AND gone = 0`+only+` ORDER BY seq LIMIT ?`, channel, after, limit)
+		rows, err = s.db.Query(`SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND seq > ? AND gone = 0 ORDER BY seq LIMIT ?`, channel, after, limit)
 	} else {
 		if before <= 0 {
 			before = 1 << 62
 		}
-		rows, err = s.db.Query(`SELECT * FROM (SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND seq < ? AND gone = 0`+only+` ORDER BY seq DESC LIMIT ?) ORDER BY seq`, channel, before, limit)
+		rows, err = s.db.Query(`SELECT * FROM (SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND seq < ? AND gone = 0 ORDER BY seq DESC LIMIT ?) ORDER BY seq`, channel, before, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -341,70 +316,6 @@ func (s *Store) ChannelHasKind(channel, kind string) bool {
 	var n int
 	_ = s.db.QueryRow(`SELECT 1 FROM channel_messages WHERE channel = ? AND kind = ? AND gone = 0 LIMIT 1`, channel, kind).Scan(&n)
 	return n == 1
-}
-
-// MarkSaidIn says message seq of channel was said in channel there too (ChannelMessage.SaidIn);
-// false if it was so already, or is not there.
-func (s *Store) MarkSaidIn(channel string, seq int64, there string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE channel_messages SET said_in = ? WHERE channel = ? AND seq = ? AND said_in = ''`, there, channel, seq)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
-}
-
-// SaidIn is where message seq of channel was said as well (ChannelMessage.SaidIn); "" none.
-func (s *Store) SaidIn(channel string, seq int64) string {
-	var there string
-	_ = s.db.QueryRow(`SELECT said_in FROM channel_messages WHERE channel = ? AND seq = ?`, channel, seq).Scan(&there)
-	return there
-}
-
-// ChannelMarked: channel has a message said in another channel too (SaidIn).
-func (s *Store) ChannelMarked(channel string) bool {
-	var n int
-	return s.db.QueryRow(`SELECT 1 FROM channel_messages WHERE channel = ? AND said_in != '' LIMIT 1`, channel).Scan(&n) == nil
-}
-
-// ChannelOwnWords: channel has words of its own: a person's or an agent's, not gone, not said in
-// another channel too (SaidIn).
-func (s *Store) ChannelOwnWords(channel string) bool {
-	var n int
-	return s.db.QueryRow(`SELECT 1 FROM channel_messages WHERE channel = ? AND kind IN ('user', 'said') AND gone = 0 AND said_in = '' LIMIT 1`, channel).Scan(&n) == nil
-}
-
-// UnanchoredMessages are channel's latest messages by author with no Ref, newest first: what
-// was said live and not yet found in the agent's record.
-func (s *Store) UnanchoredMessages(channel, author string, limit int) ([]ChannelMessage, error) {
-	rows, err := s.db.Query(`SELECT `+messageCols+` FROM channel_messages WHERE channel = ? AND author = ? AND ref = '' ORDER BY seq DESC LIMIT ?`, channel, author, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ChannelMessage
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// AnchorMessage says message seq of channel is from ref (and has data, if not ""): false if
-// another message is already from it.
-func (s *Store) AnchorMessage(channel string, seq int64, ref, data string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE OR IGNORE channel_messages SET ref = ?, data = CASE WHEN ? = '' THEN data ELSE ? END WHERE channel = ? AND seq = ?`, ref, data, data, channel, seq)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	if n > 0 && data != "" {
-		err = s.reindex(channel, seq)
-	}
-	return n > 0, err
 }
 
 // EditChannelMessage changes message seq's text.
@@ -623,7 +534,7 @@ func (s *Store) ChannelReads(channel string) ([]ChannelRead, error) {
 
 // Unread is how much of a channel a reader has not read: how far it has (Read), the channel's last
 // message (End), and how many words after Read were not its own (N: a person's or an agent's,
-// "user" and "said", none taken back, none said in another channel too: SaidIn).
+// "user" and "said", none taken back).
 type Unread struct {
 	Channel      string
 	Read, End, N int64
@@ -643,7 +554,7 @@ func (s *Store) UnreadOf(reader string, mine ...string) ([]Unread, error) {
 	rows, err := s.db.Query(`SELECT r.channel, r.seq,
 		(SELECT COALESCE(MAX(m.seq), 0) FROM channel_messages m WHERE m.channel = r.channel),
 		(SELECT COUNT(*) FROM channel_messages m WHERE m.channel = r.channel AND m.seq > r.seq AND m.gone = 0
-			AND m.said_in = '' AND m.kind IN ('user', 'said') AND m.author NOT IN (`+marks+`))
+			AND m.kind IN ('user', 'said') AND m.author NOT IN (`+marks+`))
 		FROM channel_reads r WHERE r.reader = ?`, args...)
 	if err != nil {
 		return nil, err
@@ -850,25 +761,6 @@ func (s *Store) DeleteChannel(id string) error {
 		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM channels WHERE id = ?`, id)
-	return err
-}
-
-// ---- reading an agent's record in ----
-
-// ChannelSync is how far session's record has been read into its channel: offset, the line
-// after the last block read; pending, what its agent did since it last spoke (JSON, the
-// channel package's); ok false: never read.
-func (s *Store) ChannelSync(session string) (offset int64, pending string, ok bool, err error) {
-	err = s.db.QueryRow(`SELECT offset, pending FROM channel_sync WHERE session = ?`, session).Scan(&offset, &pending)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", false, nil
-	}
-	return offset, pending, err == nil, err
-}
-
-func (s *Store) SetChannelSync(session string, offset int64, pending string) error {
-	_, err := s.db.Exec(`INSERT INTO channel_sync (session, offset, pending) VALUES (?, ?, ?)
-		ON CONFLICT (session) DO UPDATE SET offset = excluded.offset, pending = excluded.pending`, session, offset, pending)
 	return err
 }
 

@@ -220,13 +220,3 @@ func (s *Service) Reactions(channel string, seqs []int64) map[int64][]store.Reac
 	}
 	return by
 }
-
-// Numbers are the numbers in channel of the messages that are from refs (as far as it has read
-// its record in), by ref.
-func (s *Service) Numbers(channel string, refs []string) map[string]int64 {
-	out, err := s.st.SeqsByRef(channel, refs)
-	if err != nil {
-		s.logf("channel %s: numbers: %v", channel, err)
-	}
-	return out
-}

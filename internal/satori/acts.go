@@ -101,22 +101,6 @@ func (s *Service) withReactions(c Caller, ch string, ms []Message) {
 	}
 }
 
-// BlockData is what block.list adds to a block of a session's record that is a message of its
-// own channel too: its number there, its reactions.
-type BlockData struct {
-	Seq       int64         `json:"seq"`
-	Reactions []ReactionSum `json:"reactions,omitempty"`
-}
-
-// blockRef is what a block of session's record is in its channel (channel.Service's refs): a
-// person's words by their input, an agent's by its place.
-func blockRef(session string, b api.Block) string {
-	if b.Kind == api.BlockKindUser && b.ID != "" {
-		return b.ID
-	}
-	return "b:" + session + ":" + b.At
-}
-
 // ---- message.delete ----
 
 // recall takes back message m of channel st (message.delete of a message said there) as c: what
@@ -194,7 +178,6 @@ func (s *Service) reactionTarget(c Caller, body []byte, mustAct bool) (reactionR
 	if err != nil {
 		return req, nil, channel_.Message{}, User{}, nil, err
 	}
-	s.log.Touch(st.ID)
 	m, ok := s.logged(st.ID, req.MessageID)
 	if !ok || !channel_.Recallable(m) {
 		return req, nil, channel_.Message{}, User{}, nil, errNoMessage(req.MessageID)

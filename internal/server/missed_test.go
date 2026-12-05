@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/route"
 )
 
 // An agent's reply written while no daemon listened is said where it was called once the next
@@ -37,12 +38,14 @@ func TestMissedReplySaid(t *testing.T) {
 	if count() != 0 {
 		t.Fatalf("said in the channel with no call: %v", l.said("web", ch))
 	}
-	l.s.calls.add(second, called{Channel: ch, Seq: 1, old: true})
+	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1})
+	l.reopenCalls()
 	l.s.settleMissed()
 	l.waitSaid("web", ch, "ok: #", "the answer")
 	l.noCalls(second)
 	// Looked for again (another call kept from before): the channel has those words.
-	l.s.calls.add(second, called{Channel: ch, Seq: 1, old: true})
+	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1})
+	l.reopenCalls()
 	l.s.settleMissed()
 	l.noCalls(second)
 	time.Sleep(200 * time.Millisecond)

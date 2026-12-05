@@ -390,7 +390,7 @@ func moveOne(tx *sql.Tx, session, ch string, info OwnInfo, d OwnDefaults) (OwnMo
 					ref = "own:" + session + ":" + strconv.FormatInt(r.seq, 10)
 				}
 			}
-			res, err := tx.Exec(`INSERT INTO channel_messages (`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
+			res, err := tx.Exec(`INSERT INTO channel_messages (`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				ch, r.seq, r.author, r.name, r.kind, r.text, data, ref, r.origin, r.hop, r.at, r.edited, r.gone)
 			if err != nil {
 				return m, 0, err

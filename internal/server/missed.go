@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -12,12 +12,12 @@ import (
 
 // A turn that ended while no daemon listened (kumo, 2026-11-25: an update as an agent wrote its
 // last words): the output it was read from is replayed into the record with no notice, so its
-// end closed no call and its last words, read into its own channel as any others, were said
-// nowhere else. The agent had answered; the channel it was called in never had it.
+// end closed no call and its last words were written nowhere. The agent had answered; the
+// channel it was called in never had it.
 //
 // Once the sessions are taken up, each one at rest that still has a call from before this process
-// (calls.open: old) has the last thing it said since it was called said there as its reply, unless
-// the channel has those words of it already, and the call closed.
+// (route.Router.Olds) has the last thing its record has it say since it was called said there as
+// its reply, unless the channel has those words of it already, and the call closed.
 
 // missedAfter is how long after it starts the daemon looks for them: the sessions taken up, what
 // they wrote meanwhile read.
@@ -32,53 +32,20 @@ func (s *Server) missedLoop(ctx context.Context) {
 	s.settleMissed()
 }
 
-// olds are the sessions with a call kept from before this process, or one held for background
-// tasks (called.Held), which may have ended meanwhile.
-func (k *calls) olds() []string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	var out []string
-	for id, cs := range k.of {
-		for _, c := range cs {
-			if c.old || c.Held {
-				out = append(out, id)
-				break
-			}
-		}
-	}
-	return out
-}
-
-// stale makes session's held calls with none of their tasks among running old ones: kept from
-// before this process, their tasks over while nobody listened, and so the turn that told of them.
-func (k *calls) stale(session string, running []string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	cs := k.load(session)
-	for i := range cs {
-		c := &cs[i]
-		if c.Held && !c.idle && !slices.ContainsFunc(c.Tasks, func(t string) bool { return slices.Contains(running, t) }) {
-			c.Held, c.Tasks, c.old = false, nil, true
-		}
-	}
-	k.save(session)
-}
-
 func (s *Server) settleMissed() {
-	for _, id := range s.calls.olds() {
+	for _, id := range s.route.Olds() {
 		st, err := s.ss.State(id)
-		// At work still: its turn goes on, and says its words where it was called as it writes
-		// them (calls.answering). Waiting on an ask it raised too: its turn is not over, the
-		// person's answer goes on with it, and its end closes the call (it was told
-		// 「无回复」 with its question open, and the reply after the answer said nowhere).
+		// At work still: its turn goes on, and writes its words where it was called as it writes
+		// them. Waiting on an ask it raised too: its turn is not over, the person's answer goes on
+		// with it, and its end closes the call (it was told 「无回复」 with its question open, and
+		// the reply after the answer said nowhere).
 		if err != nil || st.Status == api.StatusRunning || st.Status == api.StatusCompacting || st.Status == api.StatusStarting ||
 			st.Status == api.StatusWaiting || len(st.Asks) > 0 {
 			continue
 		}
 		// Held for tasks that are over: as any call whose turn ended meanwhile. With one running
 		// still, it stays held for the turn that reports it.
-		s.calls.stale(id, s.tasksOf(id))
-		s.ch.Touch(id) // what it wrote meanwhile, into its own channel
+		s.route.Stale(id, s.tasksOf(id))
 		s.answers.add(id, func() { s.missed(id) })
 	}
 }
@@ -87,43 +54,51 @@ func (s *Server) settleMissed() {
 // turn of answers.
 func (s *Server) missed(id string) {
 	unlock := s.chain.lock(id)
-	c, ok := s.calls.answering(id, nil, false, nil)
+	c, ok := s.route.Missed(id)
 	unlock()
-	if ok && c.old && c.Channel != id && s.ch.Speaks(c.Channel, id) {
-		if m, ok := s.lastSaidSince(id, c.From); ok && !s.saidThere(c.Channel, id, m.Text) {
+	if ok && s.ch.Speaks(c.Channel, id) {
+		if text, to, ok := s.lastSaidSince(id, c.Line); ok && !s.saidThere(c.Channel, id, text) {
 			s.logf("server: channel %s: %s's reply to #%d, written while nobody listened, said now", c.Channel, id, c.Seq)
+			from := s.route.Spoke(id, "", c.Channel, to)
 			// As a reply heard live is (routeSaid): said there, given to whom it names. Queued
 			// after this, before the calls close.
-			s.routeSaid(s.ch.Final(m))
+			s.sat.Said(c.Channel, id, text, "", channel.Data{Final: true, From: from, To: to})
 		}
 	}
 	s.answers.add(id, func() {
 		unlock := s.chain.lock(id)
-		over := s.calls.take(id, func(c called) bool { return c.old })
+		over := s.route.CloseOld(id)
 		unlock()
 		s.closeCalls(id, over)
 	})
 }
 
-// lastSaidSince is the last thing session's agent said in its own channel, of its record from
-// line from on.
-func (s *Server) lastSaidSince(session string, from int64) (channel.Message, bool) {
-	rows, err := s.ch.List(session, 0, -1, 30)
-	if err != nil {
-		return channel.Message{}, false
-	}
-	me := store.AgentMember(session)
-	for i := len(rows) - 1; i >= 0; i-- {
-		m := rows[i]
-		if m.Gone || m.Kind != channel.KindSaid || m.Author != me || m.D.Sent || m.D.Block == "" {
-			continue
+// lastSaidSince is the last words session's agent wrote in its record from line from on, whole,
+// and how far the record goes now.
+func (s *Server) lastSaidSince(session string, from int64) (text string, to int64, ok bool) {
+	off := from
+	for {
+		p, err := s.ss.Messages(session, -1, off)
+		if err != nil {
+			return "", 0, false
 		}
-		if line(m.D.Block) < from {
-			break
+		for _, b := range p.Blocks {
+			if b.Kind != api.BlockKindAssistant || strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			text, ok = b.Text, true
+			if b.Length > len([]rune(b.Text)) {
+				if full, err := s.ss.Full(session, b.At); err == nil {
+					text = full
+				}
+			}
 		}
-		return m, true
+		to = max(to, p.End)
+		if p.End <= off || len(p.Blocks) == 0 {
+			return text, to, ok
+		}
+		off = p.End
 	}
-	return channel.Message{}, false
 }
 
 // saidThere: channel ch has text as words of session's agent among its latest.

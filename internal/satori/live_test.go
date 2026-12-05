@@ -33,6 +33,7 @@ func liveEvents(t *testing.T, w *ws, n int) []Event {
 func TestLiveMessage(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
+	r.called("s1", "c1", 2)
 	old := r.dial(nil)
 	old.send(OpIdentify, Identify{Token: "ir_good"})
 	old.want(OpReady, nil)
@@ -91,7 +92,7 @@ func TestLiveMessage(t *testing.T) {
 	}
 	// Listed: the one message, its work with it.
 	var l List[Message]
-	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "s1"}, &l); status != 200 {
+	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "c1"}, &l); status != 200 {
 		t.Fatal(status, e)
 	}
 	got := l.Data[len(l.Data)-1]
@@ -105,6 +106,7 @@ func TestLiveMessage(t *testing.T) {
 func TestLiveWorkFirst(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
+	r.called("s1", "c1", 2)
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good", Live: true})
 	w.want(OpReady, nil)
@@ -135,6 +137,7 @@ func TestLiveWorkFirst(t *testing.T) {
 func TestLiveNothing(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
+	r.called("s1", "c1", 2)
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good", Live: true})
 	w.want(OpReady, nil)
@@ -145,7 +148,7 @@ func TestLiveNothing(t *testing.T) {
 		t.Fatalf("%+v %+v", evs[0], evs[1])
 	}
 	var l List[Message]
-	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "s1"}, &l); status != 200 || len(l.Data) != 2 {
+	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "c1"}, &l); status != 200 || len(l.Data) != 2 {
 		t.Fatalf("listed: %d %+v %+v", status, e, l.Data)
 	}
 }
@@ -155,6 +158,7 @@ func TestLiveNothing(t *testing.T) {
 func TestLiveStepWithoutTurnStartSetsFrom(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 5)
+	r.called("s1", "c1", 2)
 	r.f.mu.Lock()
 	r.f.sessions["s1"].End = 50
 	r.f.mu.Unlock()
@@ -174,6 +178,7 @@ func TestLiveStepWithoutTurnStartSetsFrom(t *testing.T) {
 func TestLiveUserRecordedSplitsCarrierAndBoundsWork(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
+	r.called("s1", "c1", 2)
 	r.f.mu.Lock()
 	r.f.sessions["s1"].End = 100
 	r.f.mu.Unlock()
@@ -202,7 +207,7 @@ func TestLiveUserRecordedSplitsCarrierAndBoundsWork(t *testing.T) {
 
 	// User posts a steer in the channel BEFORE the agent accepts it: another tool call must still
 	// stay on carrier #3 (honest: not falsely split before NoticeUserRecorded).
-	if _, _, err := r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "s1", Author: "u1", Kind: channel.KindUser, Text: "status?"}}); err != nil {
+	if _, _, err := r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: "u1", Kind: channel.KindUser, Text: "status?"}}); err != nil {
 		t.Fatal(err)
 	}
 	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeTool, Tool: "Bash"})
@@ -232,96 +237,33 @@ func TestLiveUserRecordedSplitsCarrierAndBoundsWork(t *testing.T) {
 	}
 }
 
-// TwinNow with passing=true persists live work steps on the shared-channel twin so an HTTP
-// reload or asynchronous Settle never rolls steps back to 0 ("Thinking").
-func TestLiveTwinPersistsSteps(t *testing.T) {
-	r := newRig(t)
-	r.f.addSession("ch", 1)
-	r.f.addSession("a2", 1)
-	src := channel.Message{
-		ChannelMessage: store.ChannelMessage{Channel: "a2", Seq: 2, Author: "agent:a2", Kind: channel.KindWork},
-		D:              channel.Data{Session: "a2", Work: &channel.Work{Steps: 0, Running: true, At: 1000, From: 10}},
-	}
-	seq := r.s.Twin("ch", src, "")
-	if seq == 0 {
-		t.Fatal("Twin returned seq 0")
-	}
-	updated := src
-	updated.D.Work = &channel.Work{Steps: 3, Running: true, Tool: "Read", At: 1000, From: 10}
-	r.s.TwinNow("ch", seq, updated, true, "")
-
-	var l List[Message]
-	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "ch"}, &l); status != 200 {
-		t.Fatal(status, e)
-	}
-	got := l.Data[len(l.Data)-1]
-	if !strings.Contains(got.Content, `steps="3"`) || !strings.Contains(got.Content, `tool="Read"`) {
-		t.Fatalf("twin steps not persisted: %q", got.Content)
-	}
-}
-
-// A message of an agent's own channel said in another channel too (SaidElsewhere, docs/relay.md):
-// made there as it began to be written, it is taken away from those told of it; nothing more of
-// it is told there, as it grows or once whole, to those that take messages live or whole; listed
-// only with _data.all, which says where it was said.
-func TestSaidElsewhere(t *testing.T) {
+// A turn no call woke (words typed in the agent's own terminal): written in no channel, nothing
+// told; its record alone has it.
+func TestLiveNoCall(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
-	whole := r.dial(nil)
-	whole.send(OpIdentify, Identify{Token: "ir_good"})
-	whole.want(OpReady, nil)
+	r.called("s2", "c1", 2) // another's channel
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good", Live: true})
 	w.want(OpReady, nil)
-	n := func(k session.NoticeKind, text string) {
-		r.s.Notice(session.Notice{Session: "s1", Kind: k, Text: text})
+	for _, n := range []session.Notice{
+		{Session: "s1", Kind: session.NoticeTurnStart, Turn: "t1"},
+		{Session: "s1", Kind: session.NoticeWriting, Turn: "t1", Text: "on my own"},
+		{Session: "s1", Kind: session.NoticeMessage, Turn: "t1", Text: "on my own"},
+		{Session: "s1", Kind: session.NoticeTool, Turn: "t1", Tool: "Bash"},
+		{Session: "s1", Kind: session.NoticeTurnEnd, Turn: "t1", Text: "done"},
+	} {
+		r.s.Notice(n)
 	}
-	n(session.NoticeTurnStart, "")
-	if c := liveEvents(t, w, 1)[0]; c.Type != "message-created" || c.Message.ID != "3" {
-		t.Fatalf("its turn begun: %+v %+v", c, c.Message)
-	}
-	r.s.SaidElsewhere("s1", 3, "room")
-	r.s.SaidElsewhere("s1", 3, "room") // once only
-	if d := liveEvents(t, w, 1)[0]; d.Type != "message-deleted" || d.Message.ID != "3" {
-		t.Fatalf("taken away: %+v %+v", d, d.Message)
-	}
-	n(session.NoticeWriting, "I will look.")
-	r.f.addBlock("s1", api.Block{Kind: api.BlockKindAssistant, Text: "I will look."})
-	n(session.NoticeMessage, "I will look.")
-	n(session.NoticeTurnEnd, "")
 	r.s.Settled(3 * time.Second)
-	r.s.Note("s1", "a line after", "", nil)
-	for _, c := range []*ws{w, whole} {
-		ev := liveEvents(t, c, 1)[0]
-		if ev.Type != "message-created" || ev.Message.Content != "a line after" {
-			t.Errorf("told of the message said elsewhere: %+v %+v", ev, ev.Message)
-		}
+	r.s.Note("c1", "a line after", "", nil)
+	if ev := liveEvents(t, w, 1)[0]; ev.Message == nil || ev.Message.Content != "a line after" {
+		t.Errorf("told of a turn no call woke: %+v %+v", ev, ev.Message)
 	}
-	var l List[Message]
-	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "s1"}, &l); status != 200 {
-		t.Fatal(status, e)
+	if n := r.s.log.End("c1"); n != 3 {
+		t.Errorf("written in a channel: %d", n)
 	}
-	for _, m := range l.Data {
-		if m.ID == "3" {
-			t.Errorf("listed: %+v", m)
-		}
-	}
-	if status, e := r.as("u1", "message.list", map[string]any{"channel_id": "s1", "_data": map[string]any{"all": true}}, &l); status != 200 {
-		t.Fatal(status, e)
-	}
-	found := false
-	for _, m := range l.Data {
-		if d, ok := m.Data.(map[string]any); ok && m.ID == "3" {
-			found = d["said_in"] == "room"
-		}
-	}
-	if !found {
-		t.Errorf("not listed with all, or not where it was said: %+v", l.Data)
-	}
-	if status, _ := r.as("u1", "message.get", map[string]any{"channel_id": "s1", "message_id": "3"}, nil); status != 422 {
-		t.Errorf("message.get of it: %d", status)
-	}
-	if status, _ := r.as("u1", "message.get", map[string]any{"channel_id": "s1", "message_id": "3", "_data": map[string]any{"all": true}}, nil); status != 200 {
-		t.Errorf("message.get of it with all: %d", status)
+	if n := r.s.log.End("s1"); n != 0 {
+		t.Errorf("written under its session's id: %d", n)
 	}
 }

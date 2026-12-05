@@ -14,6 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
@@ -74,13 +75,18 @@ func (l *live) running(id string) {
 	}
 }
 
+// reopenCalls reads the calls from the store as a new process does.
+func (l *live) reopenCalls() {
+	r := route.New(l.s.st)
+	r.Home, r.Logf = l.s.homeOf, l.t.Logf
+	l.s.route = r
+}
+
 // noCalls waits until session id's agent has no call open.
 func (l *live) noCalls(id string) {
 	l.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		l.s.calls.mu.Lock()
-		n := len(l.s.calls.load(id))
-		l.s.calls.mu.Unlock()
+		n := len(l.s.route.Open(id))
 		if n == 0 {
 			return
 		}
@@ -196,7 +202,7 @@ func TestChannelCallClosedWhenCutShort(t *testing.T) {
 	l.ownTurn(second, "its own work HOLD")
 	l.running(second)
 	// Open while the turn runs, as a message that joined it leaves it.
-	l.s.calls.add(second, called{Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000001"})
+	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000001"})
 	l.want(200, "web", "POST", "/v1/internal/sessions/"+second+"/stop", nil, nil)
 	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	l.noCalls(second)
@@ -218,10 +224,8 @@ func TestChannelCallClosedWhenCutShort(t *testing.T) {
 func TestCallsOldClosed(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	l.s.calls.add(second, called{Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000002"})
-	// As a new process reads them.
-	l.s.calls.of = nil
-	l.s.calls.open()
+	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000002"})
+	l.reopenCalls() // as a new process reads them
 	// A turn of another channel: the one made for what a person says to it alone.
 	code, own := l.send("web", second, api.Send{Text: "a new turn"})
 	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
@@ -709,7 +713,7 @@ func TestChannelRelayByInput(t *testing.T) {
 }
 
 // What an agent says with ir, and what is said for it, is an agent's words in the channel
-// (kind "said": told as progress, or reply when said for it at its turn's end), and is given
+// (kind "said": told as progress, or reply when written for it at its turn's end), and is given
 // to whom it names once.
 func TestChannelAgentWordsAreSaid(t *testing.T) {
 	t.Parallel()
@@ -759,7 +763,8 @@ func TestChannelAgentWordsAreSaid(t *testing.T) {
 			}
 		}
 	}
-	if kinds["over to @claude"] != "said sent" || kinds["ok"] != "said final sent" {
+	// Sent: said with ir, not written as its turn went (docs/route.md).
+	if kinds["over to @claude"] != "said sent" || kinds["ok"] != "said final" {
 		t.Errorf("the kinds of what the second agent said: %+v", kinds)
 	}
 	var page satori.BidiList[satori.Message]
@@ -898,8 +903,8 @@ func TestChannelStoppedNotSilent(t *testing.T) {
 }
 
 // One called in a channel whose turn failed, as its agent told it (every agent but Claude, whose
-// record says): the channel is told why, and its own channel has its error line (otae-c,
-// 2026-11-29: dsh, pi stopped with no word of why).
+// record says): the channel is told why (otae-c, 2026-11-29: dsh, pi stopped with no word of
+// why).
 func TestChannelTurnFailedTold(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
@@ -907,9 +912,15 @@ func TestChannelTurnFailedTold(t *testing.T) {
 		t.Fatalf("calling it: %d %+v", code, r)
 	}
 	l.running(second)
-	l.s.sat.Notice(session.Notice{Session: second, Kind: session.NoticeTurnEnd, Failed: "401 Unauthorized: invalid api key"})
+	var c route.Call
+	for deadline := time.Now().Add(5 * time.Second); c.Turn == ""; time.Sleep(20 * time.Millisecond) {
+		c, _ = l.s.route.Working(second)
+		if time.Now().After(deadline) {
+			t.Fatal("its call is bound to no turn")
+		}
+	}
+	l.s.sat.Notice(session.Notice{Session: second, Turn: c.Turn, Kind: session.NoticeTurnEnd, Failed: "401 Unauthorized: invalid api key"})
 	l.waitSaid("web", ch, "iridium", "@claude2 出错：认证失败")
-	l.waitSaid("web", second, "401 Unauthorized: invalid api key")
 }
 
 // People spelled another way are not news: one login gathered into everyone (or its app's all)

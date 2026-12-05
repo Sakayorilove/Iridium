@@ -29,6 +29,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -174,359 +175,31 @@ func (c *chains) pass(ch, session string, l link) {
 	r.at[session] = link{hop: cur.hop, idle: cur.idle}
 }
 
-// called is a channel an agent was called in by a subscription: for message seq; spoke, it has
-// said something there since.
-type called struct {
-	Channel string `json:"channel"`
-	Seq     int64  `json:"seq"`
-	Spoke   bool   `json:"spoke,omitempty"`
-	// From: the line its own record was at when it was called: where what it does for the call
-	// begins.
-	From int64 `json:"from,omitempty"`
-	// Input: the input the call was given to the agent as. The call is closed by the end of the
-	// turn that took that input, not by one that ends while it still waits in the queue. None:
-	// a call kept before calls had one, closed by any turn's end.
-	Input string `json:"input,omitempty"`
-	// React: it was a reaction it was given (docs/channels.md "表情"): saying nothing for it is
-	// no silence to tell of.
-	React bool `json:"react,omitempty"`
-	// Held: the turn that took it ended with background tasks of its own still running (a
-	// subagent, a command): it stays open past that turn, and what the agent writes in a turn it
-	// begins by itself as one of them ends (no input of ours) is said in its channel too (kumo,
-	// 2026-11-26: such a report stayed in the agent's own session). Tasks: those it waits for
-	// still. With none left it is closed by the end of the turn the agent begins itself, or after
-	// heldGrace with no such turn (a task stopped, its process gone).
-	Held  bool     `json:"held,omitempty"`
-	Tasks []string `json:"tasks,omitempty"`
-	// idle: held, none of its tasks running, and being waited out (sweepHeld).
-	idle bool
-	// old: read from the store as this process began, its input given to the agent by then:
-	// the turn that took it may have ended while nobody listened (calls.began).
-	old bool
-}
-
-// calls are the calls each session's agent has open: made as it is given a channel's message,
-// closed as the turn that took it ends (turnEnded). What the agent writes is said in the channel
-// of the latest it has taken (answering). Kept in the store too (callsKey), so that a turn going
-// on across a restart still has its words said where it was called (the user, 2026-11-13).
-type calls struct {
-	mu sync.Mutex
-	of map[string][]called
-	st *store.Store
-}
-
-func callsKey(session string) string { return "calls:" + session }
-
-// open reads every session's calls from the store, as the process begins: those whose input
-// the agent had been given by then are old.
-func (k *calls) open() {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.of == nil {
-		k.of = map[string][]called{}
-	}
-	kept, err := k.st.KeptUnder(callsKey(""))
-	if err != nil {
-		return
-	}
-	for key, v := range kept {
-		var cs []called
-		if v == "" || json.Unmarshal([]byte(v), &cs) != nil {
-			continue
-		}
-		for i := range cs {
-			// One held for its tasks is no turn's leftover: they may run on past this process
-			// (settleMissed looks at it once the sessions are taken up).
-			cs[i].old = !cs[i].Held && !waits(k.st, cs[i], nil)
-		}
-		k.of[strings.TrimPrefix(key, callsKey(""))] = cs
-	}
-}
-
-// waits: call c's input still waits in its session's queue (waiting: those a turn's end named),
-// so no turn has taken it yet.
-func waits(st *store.Store, c called, waiting []string) bool {
-	if c.Input == "" {
-		return false
-	}
-	if slices.Contains(waiting, c.Input) {
-		return true
-	}
-	if st == nil {
-		return false
-	}
-	_, state, ok := st.InputOf(c.Input)
-	return ok && state != "sent"
-}
-
-// load is session's calls, from the store if not had yet; with k.mu held.
-func (k *calls) load(session string) []called {
-	if k.of == nil {
-		k.of = map[string][]called{}
-	}
-	if cs, ok := k.of[session]; ok || k.st == nil {
-		return cs
-	}
-	var cs []called
-	if kept := k.st.Kept(callsKey(session)); kept != "" {
-		_ = json.Unmarshal([]byte(kept), &cs)
-	}
-	k.of[session] = cs
-	return cs
-}
-
-// save keeps session's calls as they are now; with k.mu held.
-func (k *calls) save(session string) {
-	cs := k.of[session]
-	if len(cs) == 0 {
-		delete(k.of, session)
-	}
-	if k.st == nil {
-		return
-	}
-	v := ""
-	if len(cs) > 0 {
-		b, _ := json.Marshal(cs)
-		v = string(b)
-	}
-	_ = k.st.Keep(callsKey(session), v)
-}
-
-func (k *calls) add(session string, c called) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.of[session] = append(k.load(session), c)
-	k.save(session)
-}
-
-// current is the channel session's agent works for now: that of its latest open call; "" none.
-func (k *calls) current(session string) string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	cs := k.load(session)
-	if len(cs) == 0 {
-		return ""
-	}
-	return cs[len(cs)-1].Channel
-}
-
-// queued are the inputs of session's open calls that wait in its queue still: no turn took them.
-func (k *calls) queued(session string) []string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	var out []string
-	for _, c := range k.load(session) {
-		if !c.Held && waits(k.st, c, nil) {
-			out = append(out, c.Input)
-		}
-	}
-	return out
-}
-
-// answering is session's latest open call whose input its agent had been given (taken: the
-// inputs given before the words it wrote, answers.took): what it wrote answers that call, and is
-// said in its channel. Not one given after (its last turn's words heard late, as the next turn
-// takes the call: kumo, 2026-11-17), nor one still queued. One kept from before this process,
-// its input given by then, was taken: a turn going on across a restart still answers it.
-//
-// One held for its background tasks (called.Held) is answered only by words written with no
-// input given since the last turn's end (self: a turn the agent began itself, as a task ended):
-// a turn that took something else answers that. Of several held, the latest with a task that is
-// over (running: those going on now), else the latest.
-func (k *calls) answering(session string, taken []string, self bool, running func() []string) (called, bool) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	cs := k.load(session)
-	for i := len(cs) - 1; i >= 0; i-- {
-		if !cs[i].Held && wasGiven(k.st, cs[i], taken) {
-			return cs[i], true
-		}
-	}
-	if !self {
-		return called{}, false
-	}
-	if i := reported(cs, running); i >= 0 {
-		return cs[i], true
-	}
-	return called{}, false
-}
-
-// reported is which of cs, held calls among them, a turn the agent began itself answers: the
-// latest with a task that is over, else the latest held; -1 with none held. running is asked
-// only with several held.
-func reported(cs []called, running func() []string) int {
-	last, n := -1, 0
-	for i := range cs {
-		if cs[i].Held {
-			last, n = i, n+1
-		}
-	}
-	if n < 2 {
-		return last
-	}
-	now := running()
-	for i := len(cs) - 1; i >= 0; i-- {
-		if cs[i].Held && slices.ContainsFunc(cs[i].Tasks, func(t string) bool { return !slices.Contains(now, t) }) {
-			return i
-		}
-	}
-	return last
-}
-
-// settle: a turn of session's agent ended, running the background tasks that go on past it;
-// given says which calls it had taken; self: it took no input (the agent began it itself). The
-// calls that are over are taken off and given back. A call it took stays open, held, while tasks
-// begun for it run: those running that no held call waits for are the latest taken call's (or,
-// begun in a turn of the agent's own, the held call that turn answered). A held call with none
-// left is over as a turn of the agent's own ends; as another turn ends it is waited out (wait:
-// sweepHeld is due), the turn that reports it may yet come. late: tasks ran as the turn ended and
-// none does now (over before this was looked at): the turn that reports them is yet to come, the
-// call it took is held and waited out as well.
-func (k *calls) settle(session string, given func(called) bool, running []string, self, late bool) (over []called, wait bool) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	cs := k.load(session)
-	answered := -1
-	if self {
-		answered = reported(cs, func() []string { return running })
-	}
-	free := slices.Clone(running)
-	fresh := -1
-	for i := range cs {
-		c := &cs[i]
-		switch {
-		case c.Held:
-			c.Tasks = slices.DeleteFunc(c.Tasks, func(t string) bool { return !slices.Contains(running, t) })
-			free = slices.DeleteFunc(free, func(t string) bool { return slices.Contains(c.Tasks, t) })
-		case given(*c):
-			fresh = i
-		}
-	}
-	if (len(free) > 0 || late) && fresh >= 0 {
-		cs[fresh].Held, cs[fresh].Tasks = true, free
-	} else if len(free) > 0 && answered >= 0 {
-		cs[answered].Tasks = append(cs[answered].Tasks, free...)
-	}
-	var kept []called
-	for _, c := range cs {
-		switch {
-		case c.Held && len(c.Tasks) > 0:
-			c.idle = false
-			kept = append(kept, c)
-		case c.Held && (!self || late):
-			wait = wait || !c.idle
-			c.idle = true
-			kept = append(kept, c)
-		case c.Held || given(c):
-			over = append(over, c)
-		default:
-			kept = append(kept, c)
-		}
-	}
-	k.of[session] = kept
-	k.save(session)
-	return over, wait
-}
-
-// lapsed: one of session's held calls has none of its tasks among running, and was not known
-// so before: sweepHeld is due.
-func (k *calls) lapsed(session string, running []string) (due bool) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	cs := k.load(session)
-	for i := range cs {
-		c := &cs[i]
-		if c.Held && !c.idle && !slices.ContainsFunc(c.Tasks, func(t string) bool { return slices.Contains(running, t) }) {
-			c.idle, due = true, true
-		}
-	}
-	return due
-}
-
-// holds: session has a call held for its background tasks.
-func (k *calls) holds(session string) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return slices.ContainsFunc(k.load(session), func(c called) bool { return c.Held })
-}
-
-// wasGiven: call c's input was given to its agent, taken naming those given lately. One kept from
-// before this process (old), held for its tasks (the turn that took it is over), from before
-// calls had an input, or whose input the store no longer has (not waiting either), was.
-func wasGiven(st *store.Store, c called, taken []string) bool {
-	if c.old || c.Held || c.Input == "" || slices.Contains(taken, c.Input) {
-		return true
-	}
-	if st == nil {
-		return false
-	}
-	_, _, ok := st.InputOf(c.Input)
-	return !ok
-}
-
-// spoke: session's agent said something in channel, its record at line to by then. It gives
-// the line the stretch that led to it began at (nil: not called there; 0 is a line, that of a
-// session called before its record had any), and the next begins at to.
-func (k *calls) spoke(session, channel string, to int64) (from *int64) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	cs := k.load(session)
-	for i := range cs {
-		if c := &cs[i]; c.Channel == channel {
-			if from == nil || c.From < *from {
-				from = new(c.From)
-			}
-			c.Spoke, c.From = true, to
-		}
-	}
-	k.save(session)
-	return from
-}
-
-// take are those of session's open calls that closes says are over, which are then closed; the
-// rest stay open.
-func (k *calls) take(session string, closes func(called) bool) []called {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	var out, kept []called
-	for _, c := range k.load(session) {
-		if closes(c) {
-			out = append(out, c)
-		} else {
-			kept = append(kept, c)
-		}
-	}
-	k.of[session] = kept
-	k.save(session)
-	return out
-}
-
 // turnBegan: a turn of session's agent began. Its old calls (kept from before this process,
 // their input given by then) were for a turn that ended while nobody listened: what this turn
 // says is not their answer. Each is closed as one nothing was said for.
 func (s *Server) turnBegan(id string) {
 	unlock := s.chain.lock(id)
-	over := s.calls.take(id, func(c called) bool { return c.old })
+	over := s.route.CloseOld(id)
 	unlock()
 	s.closeCalls(id, over)
 	s.halts.over(id)
 }
 
-// turnEnded: a turn of session's agent ended (also one cut short, its process gone); taken, the
-// inputs it had been given by then (answers.given, as the end was told). The calls it took are
-// over; the others, still queued or given after (a message steered in as the turn ended, which
-// the next turn takes), stay open for the turn that takes them. What it wrote was said where it
-// was called as it wrote it (answer); a call it said nothing for leaves a line in its channel.
+// turnEnded: turn of session id's agent ended (also one cut short, its process gone). The calls
+// it took are over; the others, still queued or given after (a message steered in as the turn
+// ended, which the next turn takes), stay open for the turn that takes them. What it wrote was
+// written where it was called as it wrote it (docs/route.md); a call it said nothing for leaves
+// a line in its channel.
 //
 // Background tasks of its own that go on past the turn (a subagent, a command) keep the call it
-// took open (calls.settle): the agent begins a turn itself as one ends, and what it writes then
-// is its answer too. self: this turn took no input, the agent began it. background: tasks of
-// its agent went on as it ended.
-func (s *Server) turnEnded(id string, taken []string, self, background bool) {
+// took open (route.Router.Ended): the agent begins a turn itself as one ends, and what it writes
+// then is its answer too. background: tasks of its agent went on as it ended.
+func (s *Server) turnEnded(id, turn string, background bool) {
 	running := s.tasksOf(id)
 	// Not while it is being given a message: that call is made once the message is its.
 	unlock := s.chain.lock(id)
-	over, wait := s.calls.settle(id, func(c called) bool { return wasGiven(s.st, c, taken) }, running, self, background && len(running) == 0)
+	over, wait := s.route.Ended(id, turn, running, background)
 	unlock()
 	s.closeCalls(id, over)
 	if wait {
@@ -535,7 +208,7 @@ func (s *Server) turnEnded(id string, taken []string, self, background bool) {
 	// A call that waited for this turn (another channel's, deliverAs): its own turn now, whether
 	// this one ended by itself or was stopped. A stop pauses what waits in the queue; it was of
 	// this turn, not of the message that waited behind it.
-	if waiting := s.calls.queued(id); len(waiting) > 0 {
+	if waiting := s.route.Queued(id); len(waiting) > 0 {
 		go func() {
 			if err := s.ss.Requeue(context.Background(), id, waiting); err != nil {
 				s.logf("server: %s: the calls that waited for its turn: %v", id, err)
@@ -565,12 +238,12 @@ func (s *Server) tasksOf(id string) []string {
 // them, and none of its tasks left, the call is waited out. Not done here: the notice is told on
 // the session's own goroutine.
 func (s *Server) tasksChanged(n session.Notice) {
-	if n.Kind != session.NoticeTasks || !s.calls.holds(n.Session) {
+	if n.Kind != session.NoticeTasks || !s.route.Holds(n.Session) {
 		return
 	}
 	id := n.Session
 	s.answers.add(id, func() {
-		if s.calls.lapsed(id, s.tasksOf(id)) {
+		if s.route.Lapsed(id, s.tasksOf(id)) {
 			s.sweepLater(id)
 		}
 	})
@@ -592,19 +265,17 @@ func (s *Server) sweepHeld(id string) {
 	}
 	running := s.tasksOf(id)
 	unlock := s.chain.lock(id)
-	over := s.calls.take(id, func(c called) bool {
-		return c.Held && c.idle && !slices.ContainsFunc(c.Tasks, func(t string) bool { return slices.Contains(running, t) })
-	})
+	over := s.route.Sweep(id, running)
 	unlock()
 	s.closeCalls(id, over)
 }
 
 // homeOf is the channel session id's agent was started for, when that is the one channel it is
-// in beside its own: where what it writes in a turn it began itself is said when no call is
-// open for it (a wake-up it set itself, a task's end told late). "" for any other.
+// in: where what it writes in a turn it began itself is written when no call is open for it (a
+// wake-up it set itself, a task's end told late; route.Router.Home). "" for any other.
 func (s *Server) homeOf(id string) string {
 	sp := s.spawnedOf(id)
-	if sp == nil || sp.Channel == "" || sp.Channel == id {
+	if sp == nil || sp.Channel == "" {
 		return ""
 	}
 	if in := s.ch.In(id); len(in) != 1 || in[0] != sp.Channel {
@@ -613,24 +284,39 @@ func (s *Server) homeOf(id string) string {
 	return sp.Channel
 }
 
-// answering is the call what session id's agent wrote answers (calls.answering), with the
-// inputs it had been given by then and whether it had been given none since its last turn's
-// end (answers.given). No call open and the turn its own: its home channel (homeOf), as a call
-// of no message.
-func (s *Server) answering(id string, taken []string, self bool) (called, bool) {
-	c, ok := s.calls.answering(id, taken, self, func() []string { return s.tasksOf(id) })
-	if !ok && self {
-		if ch := s.homeOf(id); ch != "" {
-			return called{Channel: ch}, true
-		}
+// routeOf is the channel what session id's agent writes in turn is written in (satori.Routes):
+// that of the call the turn answers (route.Router.Of), where its agent is in it still; "" none.
+func (s *Server) routeOf(id, turn string) string {
+	c, ok := s.route.Of(id, turn, func() []string { return s.tasksOf(id) })
+	if !ok || !s.ch.Speaks(c.Channel, id) {
+		return ""
 	}
-	return c, ok
+	return c.Channel
+}
+
+// stretch is m, words session's agent says in its turn where it was called (satori.Stretch),
+// with the stretch of its record that led to them (channel.Data.From, To): from where it was
+// called, or last spoke there, to its record's end now. Its calls there have it spoke.
+func (s *Server) stretch(m channel.Message, turn string) channel.Message {
+	id, ok := store.SessionOfMember(m.Author)
+	if !ok || m.Kind != channel.KindSaid || m.D.Sent {
+		return m
+	}
+	var to int64
+	if st, err := s.ss.State(id); err == nil {
+		to = st.End
+	}
+	from := s.route.Spoke(id, turn, m.Channel, to)
+	if got, ok := s.ch.Revise(m.Channel, m.Seq, nil, func(d *channel.Data) { d.From, d.To = from, to }); ok {
+		return got
+	}
+	return m
 }
 
 // closeCalls closes calls over of session id, whose turn ended (turnEnded): each it said nothing
 // for is told in its channel; one whose turn was stopped (by a person, another agent) as stopped,
 // not as said nothing.
-func (s *Server) closeCalls(id string, over []called) {
+func (s *Server) closeCalls(id string, over []route.Call) {
 	done := map[string]bool{}
 	// Stopped by someone: said so, by whom, not as a silence (kumo, 2026-11-28).
 	var by any
@@ -645,13 +331,8 @@ func (s *Server) closeCalls(id string, over []called) {
 		done[c.Channel] = true
 		nick := s.ch.Nick(id)
 		// Its turn ended in an error (no balance left, a key refused): the channel is told why
-		// (kumo, 2026-11-15: not a bare 无回复). As its agent told it (every agent but Claude,
-		// whose record has it): its own channel has its error line already.
-		told := s.halts.why(id)
-		if told != "" && c.Channel == id {
-			continue
-		}
-		why, words := cmp.Or(errorWords(s.MaskText(told)), s.turnError(id)), ""
+		// (kumo, 2026-11-15: not a bare 无回复), as its agent told it, or its record has it.
+		why, words := cmp.Or(errorWords(s.MaskText(s.halts.why(id))), s.turnError(id)), ""
 		// Called by another agent and nothing to say: nothing is told either (kumo, 2026-11-16);
 		// only one a person called, one stopped, or one whose turn failed, leaves its line.
 		if !stopped && why == "" && (c.React || s.agentSaid(c.Channel, c.Seq)) {
@@ -677,7 +358,7 @@ func (s *Server) closeCalls(id string, over []called) {
 
 // tellSilent tells session by, which started session id for c's channel, that id said nothing
 // there for c.
-func (s *Server) tellSilent(by, id, nick string, c called) {
+func (s *Server) tellSilent(by, id, nick string, c route.Call) {
 	in, err := assemble.ChannelSilent(nick, cmp.Or(s.channelName(c.Channel), c.Channel), c.Seq)
 	if err != nil {
 		return
@@ -1226,20 +907,11 @@ func (s *Server) lastSaid(m channel.Message) *api.LastSaid {
 }
 
 // channelLast are the last words session id is listed with, where they are not its record's
-// (rec); a channel's row is made whole by bareChannels. A session's own channel is its record
-// (docs/relay.md): its record's last words, unless a person's words there are newer (one found
-// on this computer, written at its own terminal), or the last words were taken back; or its
-// agent said words in other channels, which its record has too: then its channel's last of its
-// own.
+// (rec); a channel's row is made whole by bareChannels. A session's row is its record's last
+// words, unless a person's words kept under its id are newer, or the last words were taken back.
 func (s *Server) channelLast(id string, rec *api.LastSaid) (*api.LastSaid, bool) {
 	if _, is := s.ch.Own(id); is {
 		return nil, false
-	}
-	if s.ch.Marked(id) {
-		if m, ok := s.ch.Latest(id); ok {
-			return s.lastSaid(m), true
-		}
-		return nil, true
 	}
 	if m, ok := s.ch.Latest(id); ok && m.Kind == channel.KindUser && (rec == nil || m.At > rec.At) {
 		return s.lastSaid(m), true
@@ -2268,13 +1940,6 @@ func (s *Server) agentsOf(ch string) ([]deliver.Agent, map[string]channel.Member
 	return out, by
 }
 
-// sendChannel says req in channel ch (several agents) as c and gives it to the agents it wakes.
-// A person needs the right to use each agent the message names; one
-// that would merely receive everything is passed over without it.
-func (s *Server) sendChannel(ctx context.Context, c caller, from, ch string, req api.Send) (api.SendReply, error) {
-	return s.sendChannelAs(ctx, c, from, ch, req, nil)
-}
-
 // BehindMax is how many messages an agent may not have seen of a channel and still speak in it
 // with ir; with more, or with one that names it, it is told to read them first.
 const BehindMax = 12
@@ -2328,23 +1993,11 @@ func (s *Server) stopped(ch string, seq int64, limit int, origin string) {
 	s.sat.Note(ch, text, origin, ev)
 }
 
-// written is what an agent wrote in its turn, said where it was called (answer), not sent by it
-// with ir. final: its turn's last words. from, to: the stretch of its record that led to them.
-type written struct {
-	final bool
-	from  *int64
-	to    int64
-	// twin: the message of that channel that is these words already, said there as they were
-	// being written (liveSaid); 0 none.
-	twin int64
-}
-
-// sendChannelAs is sendChannel. relay: the words are what an agent wrote, said for it where it
-// was called (answer), not sent by it with ir: said whatever comes of passing them on (a line of
-// the channel says whom they did not reach, as for what an agent says in its own channel), and
-// the agent is neither held to what it has seen of the channel (docs/channels.md "发送检查")
-// nor given it.
-func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, req api.Send, relay *written) (api.SendReply, error) {
+// sendChannel says req in channel ch (several agents) as c and gives it to the agents it wakes. An
+// agent speaking with ir is held to what it has seen of the channel (docs/channels.md "发送检查").
+// A person needs the right to use each agent the message names; one
+// that would merely receive everything is passed over without it.
+func (s *Server) sendChannel(ctx context.Context, c caller, from, ch string, req api.Send) (api.SendReply, error) {
 	st, err := s.ss.State(ch)
 	if err != nil {
 		return api.SendReply{}, err
@@ -2376,32 +2029,29 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		u = satori.User{ID: store.AgentMember(sender)}
 		_, by := s.agentsOf(ch)
 		me := by[sender]
-		given = me.Seen
-		if relay == nil {
-			// What it has not seen is given to it now: with the refusal, or with the answer once
-			// the message is sent. Its place moves as far as what it is given, no further.
-			msgs, did, _, named, upTo, err := s.unread(ch, me, 0, by)
+		// What it has not seen is given to it now: with the refusal, or with the answer once the
+		// message is sent. Its place moves as far as what it is given, no further.
+		msgs, did, _, named, upTo, err := s.unread(ch, me, 0, by)
+		if err != nil {
+			return api.SendReply{}, err
+		}
+		cc := assemble.Channel{ID: ch, Plan: strategy.Fold(msgs, strategy.Default), Zone: time.Local, Did: did, Session: sender}
+		if named || len(msgs) > BehindMax {
+			in, err := assemble.ChannelBehind(cc, len(msgs), named)
 			if err != nil {
 				return api.SendReply{}, err
 			}
-			cc := assemble.Channel{ID: ch, Plan: strategy.Fold(msgs, strategy.Default), Zone: time.Local, Did: did, Session: sender}
-			if named || len(msgs) > BehindMax {
-				in, err := assemble.ChannelBehind(cc, len(msgs), named)
-				if err != nil {
-					return api.SendReply{}, err
-				}
-				s.irGiven(sender, ch, in)
-				s.seen(ch, sender, upTo)
-				return api.SendReply{}, &behindError{in.String()}
-			}
-			if in, err := assemble.ChannelUnseen(cc); err == nil {
-				unseen = in.String()
-				if unseen != "" {
-					s.irGiven(sender, ch, in)
-				}
-			}
-			given = upTo
+			s.irGiven(sender, ch, in)
+			s.seen(ch, sender, upTo)
+			return api.SendReply{}, &behindError{in.String()}
 		}
+		if in, err := assemble.ChannelUnseen(cc); err == nil {
+			unseen = in.String()
+			if unseen != "" {
+				s.irGiven(sender, ch, in)
+			}
+		}
+		given = upTo
 	}
 	// Answering a message (<quote>): kept with it, and given to whom it wakes; it calls no one
 	// (docs/channels.md "叫起谁": only the @ in the words do).
@@ -2413,15 +2063,14 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		}
 		quote = q.Seq
 	}
-	// An agent's words wake those subscribed to it only as its turn's last; on its way (and with
-	// ir), only whom they name.
-	final := relay != nil && relay.final
-	who := deliver.From{Member: readerOf(c), Session: sender, Quiet: sender != "" && !final}
+	// An agent's words said with ir wake only whom they name (those subscribed to it, only its
+	// turn's last: routeSaid).
+	who := deliver.From{Member: readerOf(c), Session: sender, Quiet: sender != ""}
 	if sender != "" {
 		who.Member = store.AgentMember(sender)
 	}
 	routed, namedNicks, texts, limit := s.wakes(req.Text, who, lk, list)
-	if limit != 0 && relay == nil {
+	if limit != 0 {
 		return api.SendReply{}, errTooFar(limit)
 	}
 	var wake []string
@@ -2437,30 +2086,20 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	if req.ID == "" {
 		req.ID = session.NewInputID()
 	}
-	// An agent's words are an agent's (kind "said"), marked as sent; its turn's last are final.
-	of := channel.Data{Quote: quote, Sent: sender != "", Final: sender != "" && final}
+	// An agent's words are an agent's (kind "said"), marked as sent.
+	of := channel.Data{Quote: quote, Sent: sender != ""}
 	// Its files, as the page draws them (the words given to the agents name them already).
 	of.Files = s.files.Refs(ch, req.Attachments)
 	if sender != "" && sender != ch {
 		// Where it is from: the stretch of the agent's own record since it was called here.
 		of.Session = sender
-		if relay != nil {
-			of.From, of.To = relay.from, relay.to
-		} else {
-			if sst, err := s.ss.State(sender); err == nil {
-				of.To = sst.End
-			}
-			of.From = s.calls.spoke(sender, ch, of.To)
+		if sst, err := s.ss.State(sender); err == nil {
+			of.To = sst.End
 		}
+		of.From = s.route.Spoke(sender, "", ch, of.To)
 	}
 	of.Device = s.deviceOfCaller(c)
-	var seq int64
-	if relay != nil && relay.twin != 0 {
-		seq = s.sat.Settle(st.Session, relay.twin, req.ID, req.Text, lk.origin, of)
-	}
-	if seq == 0 {
-		seq = s.sat.Input(st.Session, req.ID, req.Text, u, lk.origin, of)
-	}
+	seq := s.sat.Input(st.Session, req.ID, req.Text, u, lk.origin, of)
 	if seq == 0 {
 		return api.SendReply{}, errors.New("the channel did not take the message")
 	}
@@ -2475,9 +2114,6 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		lk = s.chain.person(ch, c.ID())
 		go s.heard(ch, seq, req.Text, readerOf(c), u.Name, lk)
 	} else {
-		if final {
-			go s.heard(ch, seq, req.Text, store.AgentMember(sender), s.ch.Nick(sender), lk)
-		}
 		// An agent's words reach the others under its nick, as routeSaid gives them, not its
 		// ir's tag (a session's id: kumo, 2026-11-16).
 		from = session.From(gate.HostID, "@"+s.ch.Nick(sender))
@@ -2500,7 +2136,7 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 		sent++
 		out.Queued = out.Queued || queued
 	}
-	if sent == 0 && firstErr != nil && relay == nil {
+	if sent == 0 && firstErr != nil {
 		s.ch.Unsay(ch, seq)
 		s.unnames(ch, seq, named)
 		return api.SendReply{}, firstErr
@@ -2882,13 +2518,17 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	// the first channel too, was said in the second). For the channel it is at work for, and in
 	// a turn no channel called it for, it joins the turn as before.
 	steer := true
-	if taken, self := s.answers.given(to); !self {
-		if c, ok := s.answering(to, taken, false); ok && c.Channel != ch {
-			steer = false
-		}
+	if c, ok := s.route.Working(to); ok && c.Channel != ch {
+		steer = false
+	}
+	// The call made before it is given: the turn that takes it is told as it is (route.Watch).
+	call, err := s.route.Add(route.Call{Session: to, Input: id, Channel: ch, Seq: seq, Line: line, React: react != nil})
+	if err != nil {
+		s.logf("server: channel %s: keeping the call of %s: %v", ch, to, err)
 	}
 	_, queued, err := s.ss.SendAs(ctx, to, id, in.String(), from, steer, images...)
 	if err != nil {
+		s.route.Drop(call)
 		s.unnoteInput(id)
 		// Not given: not kept as given, or the next time would take the standing words as had.
 		if err := s.st.RemoveInjection(to, id); err != nil {
@@ -2901,7 +2541,6 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	} else {
 		s.seen(ch, to, seq)
 	}
-	s.calls.add(to, called{Channel: ch, Seq: seq, From: line, Input: id, React: react != nil})
 	s.chain.pass(ch, to, lk)
 	return queued, nil
 }
@@ -2933,7 +2572,7 @@ func (s *Server) overhearOne(ctx context.Context, ch, to string, seq int64, who 
 	if !ok {
 		return
 	}
-	if s.calls.current(to) != ch {
+	if s.route.Current(to) != ch {
 		return
 	}
 	pull := s.m.HasIR(to)
@@ -2987,7 +2626,7 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 	for _, m := range rows {
 		// One an agent is writing now is not said yet: it, and what came after it, is given
 		// once it is whole (docs/next/ui.md).
-		if m.D.Writing && m.Author != me.Member && m.SaidIn == "" {
+		if m.D.Writing && m.Author != me.Member {
 			break
 		}
 		upTo = max(upTo, m.Seq)
@@ -3000,17 +2639,6 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 			continue
 		}
 		id, agent := store.SessionOfMember(m.Author)
-		if m.SaidIn != "" {
-			// Its agent's words said in another channel (docs/relay.md): not said here; what it
-			// did for them is still what it did meanwhile.
-			if a := m.D.Activity; agent && a != nil {
-				if work[id] == nil {
-					work[id] = &activity.Activity{}
-				}
-				work[id].Sum(*a)
-			}
-			continue
-		}
 		msgs = append(msgs, strategy.Msg{Seq: m.Seq, Who: whoOf(m, by), Agent: agent, Text: fileNames(satori.ForwardWords(m.Text), m.D.Files), At: m.At})
 		if me.Nick != "" && len(deliver.Mentions(m.Text, []string{me.Nick})) > 0 {
 			named = true
@@ -3108,15 +2736,19 @@ func (s *Server) goOn(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// routeSaid: an agent said m in its channel. In a channel of several, the agents it names are
-// given it; after too many agents in a row, nobody is, and the channel says so.
+// routeSaid: an agent said m in its turn, in the channel that called it (docs/route.md). Its
+// place there goes past its own words where they follow what it was given; the agents it names
+// are given it, and with its turn's last words (Final) those subscribed to it; after too many
+// agents in a row, nobody is, and the channel says so.
 func (s *Server) routeSaid(m channel.Message) {
 	sender, ok := store.SessionOfMember(m.Author)
-	// What it sent with ir (or wrote where it was called) was given to whom it names as it was sent.
+	// What it sent with ir was given to whom it names as it was sent.
 	if !ok || m.Kind != channel.KindSaid || m.D.Sent {
 		return
 	}
-	s.answer(sender, m)
+	if _, by := s.agentsOf(m.Channel); by[sender].Seen+1 == m.Seq {
+		s.seen(m.Channel, sender, m.Seq)
+	}
 	// The logins it names (ats.go), once it is on its way to the agents it names: what is said
 	// after it is told after this returns.
 	defer s.names(m.Channel, m.Seq, m.Text, "")
@@ -3165,80 +2797,11 @@ func (s *Server) passOn(m channel.Message, sender string) {
 	}()
 }
 
-// answer: session id's agent wrote m in its own channel. Called in another channel and
-// answering there (calls.answering), it is said there too, as it was written: what an agent
-// writes is said where it was called, as a person answers where they were spoken to (kumo,
-// 2026-11-17). Which inputs it had been given by then is taken now, in order with its words;
-// the rest is done in its turn of answers, after what it wrote before and before its turn's end
-// closes the call. Said there, m is no part of its own channel any more (marked: docs/relay.md);
-// so too where those words were said there already (the same words read twice).
-func (s *Server) answer(id string, m channel.Message) {
-	taken, self := s.answers.given(id)
-	text, nick, final := m.Text, s.ch.Nick(id), m.D.Final
-	s.answers.add(id, func() {
-		// A message being given to it has its call made by the time this lock is had (deliverTo).
-		unlock := s.chain.lock(id)
-		c, ok := s.answering(id, taken, self)
-		// Its own channel may have the same words twice (heard live, then read from its record
-		// as another): they are said for a call once.
-		there := ok && c.Channel != m.Channel && s.ch.Speaks(c.Channel, id)
-		ok = there && s.answers.first(id, c, text, m.Seq)
-		// Marked in its own channel only (what an agent writes is written there first).
-		mark := func(where string) {
-			if m.Channel == id {
-				s.sat.SaidElsewhere(id, m.Seq, where)
-			}
-		}
-		w := &written{final: final}
-		if ok {
-			if st, err := s.ss.State(id); err == nil {
-				w.to = st.End
-			}
-			w.from = s.calls.spoke(id, c.Channel, w.to)
-		}
-		unlock()
-		tw, has := s.twins.of(id, m.Seq)
-		if !ok {
-			// Said there as it was written, and not to be sent there after all: it stays as written.
-			if has {
-				whole := m
-				whole.D.Writing = false
-				s.sat.TwinNow(tw.channel, tw.seq, whole, false, "")
-				mark(tw.channel)
-			} else if there {
-				mark(c.Channel) // said there already
-			}
-			return
-		}
-		if has && tw.channel == c.Channel {
-			w.twin = tw.seq
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		if rep, err := s.sendChannelAs(ctx, caller{Identity: localIdentity, socket: true, agent: true, session: id}, session.From(gate.HostID, "@"+nick), c.Channel, api.Send{Text: text}, w); err != nil {
-			s.logf("server: channel %s: saying what %s wrote: %v", c.Channel, id, err)
-		} else if rep.Seq != 0 {
-			if !has || tw.channel != c.Channel {
-				// Record the message made here as m's twin so any work added to m after this
-				// updates this message instead of making a second one.
-				s.twins.put(id, m.Seq, twin{c.Channel, rep.Seq})
-			}
-			mark(c.Channel)
-		}
-	})
-}
-
-// answers is, for each agent, what is done of its turns in order: what it wrote said where it
-// was called, its turn's start and end closing calls (server.go), one at a time; and the inputs
-// it was given lately (took), in order with what it says.
+// answers is, for each agent, what is done of its turns in order: its turn's start and end
+// closing calls (server.go), a missed reply said (missed.go), one at a time.
 type answers struct {
-	mu    sync.Mutex
-	of    map[string][]func()
-	taken map[string][]string
-	// fresh: how many inputs each agent was given since its last turn ended. None: a turn going
-	// on is one it began itself (a background task of its ended).
-	fresh  map[string]int
-	said   map[string][]saidFor
+	mu     sync.Mutex
+	of     map[string][]func()
 	closed bool
 	wg     sync.WaitGroup
 }
@@ -3257,69 +2820,6 @@ func (a *answers) close() {
 	case <-done:
 	case <-time.After(5 * time.Second):
 	}
-}
-
-// saidFor is words said for a call (its channel and number).
-type saidFor struct {
-	channel string
-	seq     int64
-	text    string
-	own     int64 // the message of its own channel these words are
-}
-
-// first: text, message own of its own channel, is not yet said for call c of session's agent; it
-// is now. The last few are kept. One message is said in a channel once, whichever call of it is
-// answered: a turn that ended with no more words (stopped, say) said its last ones again for a
-// call made meanwhile (kumo, 2026-11-25: the same words twice, under two of his messages).
-func (a *answers) first(session string, c called, text string, own int64) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.said == nil {
-		a.said = map[string][]saidFor{}
-	}
-	for _, x := range a.said[session] {
-		if x.channel == c.Channel && channel.Same(x.text, text) && (x.seq == c.Seq || (own != 0 && x.own == own)) {
-			return false
-		}
-	}
-	l := append(a.said[session], saidFor{c.Channel, c.Seq, text, own})
-	a.said[session] = l[max(0, len(l)-keptTaken):]
-	return true
-}
-
-// keptTaken is how many inputs given are kept for each agent.
-const keptTaken = 64
-
-// took: session's agent is given input now (session.NoticeTaken).
-func (a *answers) took(session, input string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.taken == nil {
-		a.taken = map[string][]string{}
-	}
-	t := append(a.taken[session], input)
-	a.taken[session] = t[max(0, len(t)-keptTaken):]
-	if a.fresh == nil {
-		a.fresh = map[string]int{}
-	}
-	a.fresh[session]++
-}
-
-// given are the inputs session's agent was given lately, as told so far; self: none since its
-// last turn ended.
-func (a *answers) given(session string) (taken []string, self bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return slices.Clone(a.taken[session]), a.fresh[session] == 0
-}
-
-// ended is given as a turn of session's agent ends: what follows is of the next turn.
-func (a *answers) ended(session string) (taken []string, self bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	self = a.fresh[session] == 0
-	delete(a.fresh, session)
-	return slices.Clone(a.taken[session]), self
 }
 
 // add queues do for session's agent; the first queued starts the one that does them.
@@ -3595,7 +3095,7 @@ func (b satoriBackend) EditGiven(c satori.Caller, ch string, seq int64, old stri
 				return n, err
 			}
 			n++
-			s.calls.take(id, func(c called) bool { return c.Input == in.Input })
+			s.route.Close(id, func(c route.Call) bool { return c.Input == in.Input })
 			if err := s.st.RemoveInjection(id, in.Input); err != nil {
 				s.logf("server: channel %s: forgetting what %s was not given: %v", ch, id, err)
 			}
@@ -3675,94 +3175,6 @@ func avatarBody(w http.ResponseWriter, r *http.Request) ([]byte, string, bool) {
 		return nil, "", false
 	}
 	return img, v, true
-}
-
-// liveSaid: session's agent is saying m in its own channel (satori.OnLive): as it begins, as it
-// grows, as its work goes on. Called in another channel and answering there, it is said there
-// as it is written too (docs/next/ui.md): a twin of it, made when it is first told and kept as
-// it is from then on; answer makes the twin the message sent there once the words are whole.
-func (s *Server) liveSaid(m channel.Message, passing bool) {
-	id, ok := store.SessionOfMember(m.Author)
-	if !ok || m.Channel != id {
-		return
-	}
-	taken, self := s.answers.given(id)
-	s.answers.add(id, func() {
-		if tw, has := s.twins.of(id, m.Seq); has {
-			s.sat.TwinNow(tw.channel, tw.seq, m, passing, "")
-			return
-		}
-		// Taken away meanwhile (made as its turn began, of a turn whose first words were another
-		// message): no twin of it.
-		if _, there := s.ch.Get(m.Channel, m.Seq); !there {
-			return
-		}
-		unlock := s.chain.lock(id)
-		c, ok := s.answering(id, taken, self)
-		ok = ok && c.Channel != m.Channel && s.ch.Speaks(c.Channel, id)
-		unlock()
-		if !ok {
-			return
-		}
-		if seq := s.sat.Twin(c.Channel, m, s.chain.of(c.Channel, id).origin); seq != 0 {
-			s.twins.put(id, m.Seq, twin{c.Channel, seq})
-			// Said there as it is written: no part of its own channel (docs/relay.md).
-			s.sat.SaidElsewhere(id, m.Seq, c.Channel)
-		}
-	})
-}
-
-// liveGone: m, told by liveSaid, is no more (a message made as a turn began, of a turn that
-// came to nothing): its twin goes with it.
-func (s *Server) liveGone(m channel.Message) {
-	id, ok := store.SessionOfMember(m.Author)
-	if !ok || m.Channel != id {
-		return
-	}
-	s.answers.add(id, func() {
-		tw, has := s.twins.of(id, m.Seq)
-		if has {
-			s.sat.DropTwin(tw.channel, tw.seq)
-		}
-	})
-}
-
-// twin is a message of another channel that is one an agent says in its own.
-type twin struct {
-	channel string
-	seq     int64
-}
-
-// twins are, by agent session and the number of a message of its own channel, its twin; those
-// of a turn are dropped as the next begins.
-type twins struct {
-	mu sync.Mutex
-	by map[string]map[int64]twin
-}
-
-func (t *twins) of(session string, seq int64) (twin, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	tw, ok := t.by[session][seq]
-	return tw, ok
-}
-
-func (t *twins) put(session string, seq int64, tw twin) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.by == nil {
-		t.by = map[string]map[int64]twin{}
-	}
-	if t.by[session] == nil {
-		t.by[session] = map[int64]twin{}
-	}
-	t.by[session][seq] = tw
-}
-
-func (t *twins) drop(session string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.by, session)
 }
 
 // ---- the agents a channel archived ----
@@ -3880,11 +3292,4 @@ func (s *Server) memberRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	s.membersChanged()
 	reply(w, http.StatusOK, out)
-}
-
-// in reports whether session's agent has a call open in channel ch.
-func (k *calls) in(session, ch string) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return slices.ContainsFunc(k.load(session), func(c called) bool { return c.Channel == ch })
 }

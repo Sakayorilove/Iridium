@@ -36,6 +36,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
 	"github.com/kumoSleeping/iridium/internal/remote"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
@@ -141,14 +142,15 @@ type Server struct {
 
 	viewers viewers // who is looking at each channel now (channels.go)
 	dms     dms     // the channels that are two people's (channels.go)
-	calls   calls   // the channels each agent was called in by a subscription (channels.go)
+	// route: the calls, each agent's wakes by a channel's message, and where its words go
+	// (docs/route.md); its store is s.st.
+	route *route.Router
 	// joining: the sessions started for a channel and not in it yet, each with that channel
 	// (channelOf): listed as in it from the first.
 	joining sync.Map
 	// ownMu: one at a time finds or makes the channel a session is spoken to in (channelFor).
 	ownMu   sync.Mutex
-	answers answers // what each agent writes, said in turn where it was called (channels.go)
-	twins   twins   // the messages of other channels that are ones agents are saying in their own (liveSaid)
+	answers answers // each agent's turns' starts and ends, and the calls they close, in order (channels.go)
 	recalls recalls // the channels a message was taken back in (reactions.go)
 	edits   recalls // the channels a message was changed in by its sender (reactions.go editedFor)
 	halts   halts   // why each session's last turn failed, as its agent told it (halts.go)
@@ -204,8 +206,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.wireSessions()
 	s.files = newFiles(cfg, s.ss, logf)
 	h.Set("terms", 0)
-	s.calls.st = s.st
-	s.calls.open()
+	s.route = route.New(s.st)
+	s.route.Home = s.homeOf
+	s.route.Logf = logf
 	s.voice = voice.New(logf)
 	s.voice.Changed = s.carryVoice
 	h.Set("voice", map[string][]voice.Member{})
@@ -225,19 +228,17 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.sat = satori.New(satoriBackend{s}, logf)
 	s.ch.OnPeople = s.sat.PeopleChanged
 	s.sat.Channels(s.ch)
+	// What an agent writes in a turn is written where the turn was called (docs/route.md).
+	s.sat.Routes(s.routeOf)
+	s.sat.Stretch(s.stretch)
 	s.sat.OnSaid(s.routeSaid)
 	s.sat.OnAsk(s.askCalls) // manual.go
-	s.sat.OnLive(s.liveSaid)
-	s.sat.OnLiveGone(s.liveGone)
-	// A turn's start and end in order with what its agent wrote (answers), so that its words
-	// are said where it was called before the call closes.
-	s.sat.OnTaken(s.answers.took)
-	s.sat.OnTurnStart(func(id string) { s.answers.add(id, func() { s.twins.drop(id); s.turnBegan(id) }) })
-	s.sat.OnTurnEnd(func(id, _ string, _ []string, background bool, failed string) {
-		taken, self := s.answers.ended(id)
+	// A turn's start and end in order, so that the calls it closes are closed one at a time.
+	s.sat.OnTurnStart(func(id, _ string) { s.answers.add(id, func() { s.turnBegan(id) }) })
+	s.sat.OnTurnEnd(func(id, turn, _ string, _ []string, background bool, failed string) {
 		s.answers.add(id, func() {
 			s.halts.fail(id, failed)
-			s.turnEnded(id, taken, self, background)
+			s.turnEnded(id, turn, background)
 		})
 	})
 	m.SetChannelOf(s.channelOf)
@@ -259,6 +260,8 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetSelf(s.selfText)
 	m.SetSpeaks(func(id, ch string) bool { return s.ch.Speaks(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
+	// The turn that takes each input known before what the agent writes is (route.Watch).
+	s.ss.Watch(func(n session.Notice) { s.route.Watch(n) })
 	s.ss.Watch(s.sat.Notice)
 	s.ss.Watch(s.faceFollows)
 	// Each agent turn's tools counted: turns of words alone passed on are paused (deliver.MaxIdle).
@@ -782,8 +785,8 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 	// closed as answered: nothing is said for it, no line that it said nothing.
 	if c := callerOf(r); c.session != "" && c.session == id {
 		unlock := s.chain.lock(id)
-		// Not one held for a background task: its report is yet to come (calls.settle).
-		s.calls.take(id, func(c called) bool { return !c.Held })
+		// Not one held for a background task: its report is yet to come (route.Router.Ended).
+		s.route.CloseAnswered(id)
 		unlock()
 	}
 	// Who asked (kumo, 2026-11-26: a turn stopped and no one had pressed anything): a browser's

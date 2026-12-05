@@ -16,6 +16,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/webapp"
@@ -158,7 +159,7 @@ func TestInviteAsGuest(t *testing.T) {
 		t.Fatalf("an agent of a guest's turn asks for an invite: %d", code)
 	}
 	l.s.noteOrigin(caller{Identity: gate.Identity{App: gate.WebApp, Login: w.kumo, Name: "kumo"}}, w.helperA, "")
-	l.s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
+	l.s.route.Add(route.Call{Session: w.helperA, Channel: w.a, Seq: 1})
 	var p api.Pending
 	l.want(202, "agent-in:"+w.helperA, "POST", "/v1/internal/invites", api.NewInvite{Name: "pal"}, &p)
 	if len(p.Need.Channels) != 1 || p.Need.Channels[0] != w.a {
@@ -251,7 +252,7 @@ func TestGuestLaunch(t *testing.T) {
 	if code := l.sat(in, "channel.create", body, nil); code != 403 {
 		t.Fatalf("a session of its own, called nowhere: %d", code)
 	}
-	l.s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
+	l.s.route.Add(route.Call{Session: w.helperA, Channel: w.a, Seq: 1})
 	if code := l.sat(in, "channel.create", body, nil); code != 403 {
 		t.Fatalf("a session of its own, called in A: %d", code)
 	}
@@ -396,7 +397,7 @@ func TestTellIn(t *testing.T) {
 	if s.tellIn(w.helperA, w.a) {
 		t.Fatal("A, where it was not called")
 	}
-	s.calls.add(w.helperA, called{Channel: w.a, Seq: 1})
+	s.route.Add(route.Call{Session: w.helperA, Channel: w.a, Seq: 1})
 	if !s.tellIn(w.helperA, w.a) {
 		t.Fatal("A, where it was called")
 	}

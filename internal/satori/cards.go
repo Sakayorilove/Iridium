@@ -411,7 +411,7 @@ func (s *Service) noteAnswer(id string, cd *api.Card, c Caller, a api.CardAnswer
 		if !ok {
 			continue
 		}
-		m, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { x := ans; d.Answer = &x }, "")
+		m, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { x := ans; d.Answer = &x })
 		if !ok {
 			continue
 		}

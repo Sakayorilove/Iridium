@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"strings"
 )
 
 // Reactions and messages taken back (docs/channels.md "表情" "撤回"). channel_reactions: who put
@@ -231,36 +230,4 @@ func (s *Store) LastGivenAt(session, channel string) int64 {
 	var at int64
 	_ = s.db.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM injections WHERE session = ? AND channel = ?`, session, channel).Scan(&at)
 	return at
-}
-
-// SeqsByRef are the numbers of the messages of channel (not gone) that are from refs, by ref.
-func (s *Store) SeqsByRef(channel string, refs []string) (map[string]int64, error) {
-	out := map[string]int64{}
-	for len(refs) > 0 {
-		part := refs[:min(len(refs), 400)]
-		refs = refs[len(part):]
-		args := []any{channel}
-		marks := make([]string, len(part))
-		for i, r := range part {
-			marks[i], args = "?", append(args, r)
-		}
-		rows, err := s.db.Query(`SELECT ref, seq FROM channel_messages WHERE channel = ? AND gone = 0 AND ref IN (`+strings.Join(marks, ",")+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var ref string
-			var seq int64
-			if err := rows.Scan(&ref, &seq); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[ref] = seq
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
 }

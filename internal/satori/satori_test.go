@@ -313,10 +313,32 @@ func logFor(t *testing.T, s *Service, f *fake) {
 }
 
 type rig struct {
-	t   *testing.T
-	f   *fake
-	s   *Service
-	srv *httptest.Server
+	t      *testing.T
+	f      *fake
+	s      *Service
+	srv    *httptest.Server
+	routes sync.Map // session: the channel its turns write in (called)
+}
+
+// called has session id's turns write in channel ch (docs/route.md; the server's routes), id one
+// of its members: a channel of the fake's, before messages said in it first.
+func (r *rig) called(id, ch string, before int) {
+	r.t.Helper()
+	if r.f.sessions[id] == nil {
+		r.f.addSession(id, 0)
+	}
+	if r.f.sessions[ch] == nil {
+		r.f.addSession(ch, 0)
+		for i := range before {
+			if _, _, err := r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
+				r.t.Fatal(err)
+			}
+		}
+	}
+	if _, err := r.s.log.Join(ch, id, nil, "", func(string) string { return "Claude" }); err != nil {
+		r.t.Fatal(err)
+	}
+	r.routes.Store(id, ch)
 }
 
 func newRig(t *testing.T) *rig {
@@ -325,7 +347,14 @@ func newRig(t *testing.T) *rig {
 	logFor(t, s, f)
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() { srv.Close(); s.Close() })
-	return &rig{t: t, f: f, s: s, srv: srv}
+	r := &rig{t: t, f: f, s: s, srv: srv}
+	s.Routes(func(id, _ string) string {
+		if ch, ok := r.routes.Load(id); ok {
+			return ch.(string)
+		}
+		return ""
+	})
+	return r
 }
 
 // call posts body to /v1/path as app (platform) speaking as login: status, reply.
@@ -477,9 +506,18 @@ func TestResources(t *testing.T) {
 		t.Errorf("block.get: %+v", m)
 	}
 
-	// The channel's messages: what was said, a message's number its id.
+	// The channel's messages: what was said, a message's number its id. A channel s1's agent is
+	// in, what it and a person said there.
+	r.called("s1", "c1", 0)
+	for i := range 7 {
+		author := "u1"
+		if i%2 == 1 {
+			author = "agent:s1"
+		}
+		r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c1", Author: author, Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}})
+	}
 	page = BidiList[Message]{}
-	r.as("u1", "message.list", map[string]string{"channel_id": "s1"}, &page)
+	r.as("u1", "message.list", map[string]string{"channel_id": "c1"}, &page)
 	if len(page.Data) != 7 || page.Data[0].ID != "1" || page.Data[6].ID != "7" || page.Prev != "" || page.XData.Start != 1 || page.XData.End != 7 {
 		t.Fatalf("latest: %+v", page)
 	}
@@ -487,28 +525,28 @@ func TestResources(t *testing.T) {
 		t.Errorf("the agent's: %+v", page.Data[1].User)
 	}
 	page = BidiList[Message]{}
-	r.as("u1", "message.list", map[string]any{"channel_id": "s1", "limit": 3}, &page)
+	r.as("u1", "message.list", map[string]any{"channel_id": "c1", "limit": 3}, &page)
 	if len(page.Data) != 3 || page.Data[0].ID != "5" || page.Prev != "5" || page.Next != "5" || !page.XData.More {
 		t.Fatalf("latest 3: %+v", page)
 	}
 	page = BidiList[Message]{}
-	r.as("u1", "message.list", map[string]any{"channel_id": "s1", "next": "5", "limit": 3, "order": "desc"}, &page)
+	r.as("u1", "message.list", map[string]any{"channel_id": "c1", "next": "5", "limit": 3, "order": "desc"}, &page)
 	if len(page.Data) != 3 || page.Data[0].ID != "4" || page.Data[2].ID != "2" || page.Prev != "2" {
 		t.Errorf("before 5, desc: %+v", page)
 	}
 	page = BidiList[Message]{}
-	r.as("u1", "message.list", map[string]any{"channel_id": "s1", "next": "1", "direction": "after", "limit": 2}, &page)
+	r.as("u1", "message.list", map[string]any{"channel_id": "c1", "next": "1", "direction": "after", "limit": 2}, &page)
 	if len(page.Data) != 2 || page.Data[0].ID != "2" || page.Next != "3" || page.Prev != "3" {
 		t.Errorf("after 1, 2: %+v", page)
 	}
 	// As ir api's k=v sends them: the count a string; a token given as a number.
-	for _, req := range []map[string]any{{"channel_id": "s1", "next": "1", "direction": "after", "limit": "2"}, {"channel_id": "s1", "next": 1, "direction": "after", "limit": 2}} {
+	for _, req := range []map[string]any{{"channel_id": "c1", "next": "1", "direction": "after", "limit": "2"}, {"channel_id": "c1", "next": 1, "direction": "after", "limit": 2}} {
 		page = BidiList[Message]{}
 		if status, e := r.as("u1", "message.list", req, &page); status != 200 || len(page.Data) != 2 || page.Data[0].ID != "2" || page.Next != "3" {
 			t.Errorf("after 1, 2, given %v: %d %v %+v", req, status, e, page)
 		}
 	}
-	if status, _ := r.as("u1", "message.list", map[string]any{"channel_id": "s1", "limit": "two"}, nil); status != 400 {
+	if status, _ := r.as("u1", "message.list", map[string]any{"channel_id": "c1", "limit": "two"}, nil); status != 400 {
 		t.Errorf("limit not a number: %d", status)
 	}
 	page = BidiList[Message]{}
@@ -516,12 +554,12 @@ func TestResources(t *testing.T) {
 		t.Errorf("blocks after 10, 2, as strings: %+v", page)
 	}
 	page = BidiList[Message]{}
-	r.as("u1", "message.list", map[string]any{"channel_id": "s1", "next": "3", "direction": "around", "limit": 2}, &page)
+	r.as("u1", "message.list", map[string]any{"channel_id": "c1", "next": "3", "direction": "around", "limit": 2}, &page)
 	if len(page.Data) != 4 || page.Data[0].ID != "1" || page.Data[3].ID != "4" || page.Prev != "" || page.Next != "4" {
 		t.Errorf("around 3: %+v", page)
 	}
 	m = Message{}
-	if r.as("u1", "message.get", map[string]string{"channel_id": "s1", "message_id": "4"}, &m); m.Content != "m3" || m.Channel.ID != "s1" {
+	if r.as("u1", "message.get", map[string]string{"channel_id": "c1", "message_id": "4"}, &m); m.Content != "m3" || m.Channel.ID != "c1" {
 		t.Errorf("message.get: %+v", m)
 	}
 	if r.as("u1", "user.get", map[string]string{"user_id": "agent:s1"}, &u); !u.IsBot || u.ID != "agent:s1" {
@@ -672,6 +710,7 @@ func TestHandshake(t *testing.T) {
 func TestEventsAndResume(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
+	r.called("s1", "c1", 2)
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good"})
 	w.want(OpReady, nil)
@@ -690,7 +729,7 @@ func TestEventsAndResume(t *testing.T) {
 	}
 	p, rep := evs[0], evs[2]
 	if p.Type != "message-created" || p.XData.Kind != "progress" || p.Message.ID != "3" || p.Login.User.ID != "u1" || evs[1].Login.User.ID != "u2" ||
-		p.Channel.ID != "s1" || p.Guild.ID != Loose || p.User.ID != "agent:s1" || p.XData.Origin != "app1" || evs[1].SN != p.SN+1 {
+		p.Channel.ID != "c1" || p.Guild.ID != Loose || p.User.ID != "agent:s1" || p.XData.Origin != "app1" || evs[1].SN != p.SN+1 {
 		t.Fatalf("progress: %+v %+v %+v", p, p.Message, p.XData)
 	}
 	if rep.XData.Kind != "reply" || rep.Message.Content != "done ******" || rep.Message.ID != "4" || rep.SN <= p.SN {
@@ -718,16 +757,16 @@ func TestEventsAndResume(t *testing.T) {
 	}
 	// message.get finds what was said live, kept with its events.
 	var m Message
-	if status, e := r.as("u1", "message.get", map[string]string{"channel_id": "s1", "message_id": rep.Message.ID}, &m); status != 200 || m.Content != "done ******" {
+	if status, e := r.as("u1", "message.get", map[string]string{"channel_id": "c1", "message_id": rep.Message.ID}, &m); status != 200 || m.Content != "done ******" {
 		t.Errorf("message.get of a live one: %d %+v %+v", status, e, m)
 	}
 	// Without sn: only what comes from now on.
 	w2 := r.dial(nil)
 	w2.send(OpIdentify, Identify{Token: "ir_good"})
 	w2.want(OpReady, nil)
-	r.f.addSession("s2", 0)
+	r.called("s2", "c2", 0)
 	r.f.mu.Lock()
-	r.f.hidden["s1"] = true // a session the logins do not see: nothing of it
+	r.f.hidden["c1"] = true // a channel the logins do not see: nothing of it
 	r.f.mu.Unlock()
 	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeError, Text: "unseen"})
 	r.s.Notice(session.Notice{Session: "s2", Kind: session.NoticeError, Text: "boom"})
@@ -741,6 +780,7 @@ func TestEventsAndResume(t *testing.T) {
 func TestAskButtons(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 0)
+	r.called("s1", "c1", 0)
 	ask := api.Ask{RequestID: "r1", Kind: "permission", Tool: "Bash", Input: map[string]any{"command": "ls"}}
 	r.f.sessions["s1"].Asks = []api.Ask{ask}
 	w := r.dial(nil)
@@ -756,7 +796,7 @@ func TestAskButtons(t *testing.T) {
 		t.Fatalf("the ask: %+v", ev.Message)
 	}
 	var m Message
-	if r.as("u1", "message.get", map[string]string{"channel_id": "s1", "message_id": card}, &m); m.ID != card {
+	if r.as("u1", "message.get", map[string]string{"channel_id": "c1", "message_id": card}, &m); m.ID != card {
 		t.Errorf("message.get of the ask: %+v", m)
 	}
 
@@ -770,7 +810,7 @@ func TestAskButtons(t *testing.T) {
 		t.Fatalf("answered: %+v", r.f.answers)
 	}
 	// Who answered and how, on the ask's message in the channel, with what it asked.
-	if l, ok := r.s.log.ByRef("s1", card); !ok || l.D.Answer == nil || l.D.Answer.By != "u2" || l.D.Answer.Option != "allow" || l.D.Answer.Label != "允许" {
+	if l, ok := r.s.log.ByRef("c1", card); !ok || l.D.Answer == nil || l.D.Answer.By != "u2" || l.D.Answer.Option != "allow" || l.D.Answer.Label != "允许" {
 		t.Errorf("the answer kept: %v %+v", ok, l.D.Answer)
 	} else if a := l.D.Asked; a == nil || a.Kind != "permission" || a.Tool != "Bash" || a.Summary != "ls" {
 		t.Errorf("what it asked: %+v", a)

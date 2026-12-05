@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/route"
 )
 
 // A call held for its tasks is waited out for three seconds in tests, not half a minute: long
@@ -15,11 +16,9 @@ import (
 func init() { heldGrace = 3 * time.Second }
 
 // held are session id's calls held for background tasks.
-func (l *live) held(id string) []called {
-	l.s.calls.mu.Lock()
-	defer l.s.calls.mu.Unlock()
-	var out []called
-	for _, c := range l.s.calls.load(id) {
+func (l *live) held(id string) []route.Call {
+	var out []route.Call
+	for _, c := range l.s.route.Open(id) {
 		if c.Held {
 			out = append(out, c)
 		}
@@ -32,9 +31,7 @@ func (l *live) held(id string) []called {
 func (l *live) waitHeld(id string, n int) string {
 	l.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		l.s.calls.mu.Lock()
-		all := len(l.s.calls.load(id))
-		l.s.calls.mu.Unlock()
+		all := len(l.s.route.Open(id))
 		if h := l.held(id); len(h) == n && all == n {
 			var st api.SessionState
 			if l.do("web", "GET", "/v1/internal/sessions/"+id, nil, &st); st.Status == api.StatusIdle {
@@ -244,7 +241,7 @@ func TestOwnTurnSaidInItsChannel(t *testing.T) {
 		t.Fatalf("send: %d", code)
 	}
 	task := l.waitHeld(second, 1)
-	l.s.calls.take(second, func(called) bool { return true })
+	l.s.route.Close(second, func(route.Call) bool { return true })
 	l.stopTask(second, task)
 	l.waitSaid("web", ch, "report: "+task)
 	l.idle(second)
@@ -269,18 +266,8 @@ func TestHeldCallAcrossRestart(t *testing.T) {
 	l.waitReply("web", own.Session, "ok: the report")
 	l.idle(second)
 	// That turn's end done with, as it was before the daemon stopped.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, self := l.s.answers.given(second); self {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("its turn's end was not told")
-		}
-	}
-	done := make(chan struct{})
-	l.s.answers.add(second, func() { close(done) })
-	<-done
-	l.s.calls.add(second, called{Channel: ch, Seq: 1, Spoke: true, Held: true, Tasks: []string{"gone"}})
+	l.settled(second)
+	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1, Spoke: true, Held: true, Tasks: []string{"gone"}})
 	if n := l.count(ch, "the report"); n != 0 {
 		t.Fatalf("said in the channel before it was looked for:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
@@ -301,92 +288,4 @@ func TestHeldCallAcrossRestart(t *testing.T) {
 	l.stopTask(second, task)
 	l.waitSaid("web", ch, "report: "+task)
 	l.noCalls(second)
-}
-
-// calls.settle and calls.answering, turn by turn.
-func TestCallsHeld(t *testing.T) {
-	t.Parallel()
-	all := func(called) bool { return true }
-	run := func(ts ...string) func() []string { return func() []string { return ts } }
-	k := &calls{}
-	k.add("s", called{Channel: "a", Seq: 1, Input: "i1", Spoke: true})
-
-	// A turn that took it ends with a task running: held, nothing over.
-	over, wait := k.settle("s", all, []string{"t1"}, false, false)
-	if len(over) != 0 || wait || !slices.Equal(k.of["s"][0].Tasks, []string{"t1"}) || !k.of["s"][0].Held {
-		t.Fatalf("held: over %v wait %v calls %+v", over, wait, k.of["s"])
-	}
-	// A turn that took an input answers no held call; one of the agent's own does.
-	if c, ok := k.answering("s", nil, false, run("t1")); ok {
-		t.Fatalf("a turn with an input answers the held call %+v", c)
-	}
-	if c, ok := k.answering("s", nil, true, run()); !ok || c.Channel != "a" {
-		t.Fatalf("its own turn answers %+v %v", c, ok)
-	}
-	// Another call taken meanwhile, its turn with a task of its own.
-	k.add("s", called{Channel: "b", Seq: 2, Input: "i2"})
-	if c, ok := k.answering("s", []string{"i2"}, false, run("t1")); !ok || c.Channel != "b" {
-		t.Fatalf("the turn that took the second answers %+v %v", c, ok)
-	}
-	over, wait = k.settle("s", all, []string{"t1", "t2"}, false, false)
-	if len(over) != 0 || wait || !slices.Equal(k.of["s"][1].Tasks, []string{"t2"}) || !slices.Equal(k.of["s"][0].Tasks, []string{"t1"}) {
-		t.Fatalf("two held: over %v calls %+v", over, k.of["s"])
-	}
-	// A third, with no task of its own: over as its turn ends, the held ones kept.
-	k.add("s", called{Channel: "b", Seq: 3, Input: "i3"})
-	over, _ = k.settle("s", all, []string{"t1", "t2"}, false, false)
-	if len(over) != 1 || over[0].Seq != 3 || len(k.of["s"]) != 2 {
-		t.Fatalf("the third: over %+v calls %+v", over, k.of["s"])
-	}
-	// The first's task over: the agent's own turn answers the first, not the later held one.
-	if c, ok := k.answering("s", nil, true, run("t2")); !ok || c.Channel != "a" {
-		t.Fatalf("with t1 over its own turn answers %+v %v", c, ok)
-	}
-	// That turn starts a task of its own: the call it answered waits for it.
-	over, wait = k.settle("s", all, []string{"t2", "t3"}, true, false)
-	if len(over) != 0 || wait || !slices.Equal(k.of["s"][0].Tasks, []string{"t3"}) {
-		t.Fatalf("a task begun in its own turn: over %v calls %+v", over, k.of["s"])
-	}
-	// t2 over within a turn that took an input: its call is waited out, not closed.
-	over, wait = k.settle("s", all, []string{"t3"}, false, false)
-	if len(over) != 0 || !wait || len(k.of["s"]) != 2 || !k.of["s"][1].idle {
-		t.Fatalf("over in another turn: over %v wait %v calls %+v", over, wait, k.of["s"])
-	}
-	// Known already: not due again.
-	if k.lapsed("s", []string{"t3"}) {
-		t.Fatal("due twice")
-	}
-	// The agent's own turn ends: the one with no task left is over, the other kept.
-	over, _ = k.settle("s", all, []string{"t3"}, true, false)
-	if len(over) != 1 || over[0].Channel != "b" || len(k.of["s"]) != 1 {
-		t.Fatalf("its own turn's end: over %+v calls %+v", over, k.of["s"])
-	}
-	// t3 over while it rests: due once.
-	if !k.lapsed("s", nil) || k.lapsed("s", nil) {
-		t.Fatal("a held call with no task left is due once")
-	}
-	over, _ = k.settle("s", all, nil, true, false)
-	if len(over) != 1 || len(k.of["s"]) != 0 {
-		t.Fatalf("the last: over %+v calls %+v", over, k.of["s"])
-	}
-
-	// Tasks ran as the turn ended and none does by the time it is looked at: held all the same,
-	// waited out; the agent's own turn then answers it and closes it.
-	k.add("s", called{Channel: "a", Seq: 4, Input: "i4"})
-	over, wait = k.settle("s", all, nil, false, true)
-	if len(over) != 0 || !wait || !k.of["s"][0].Held {
-		t.Fatalf("late: over %v wait %v calls %+v", over, wait, k.of["s"])
-	}
-	if c, ok := k.answering("s", nil, true, run()); !ok || c.Seq != 4 {
-		t.Fatalf("late: its own turn answers %+v %v", c, ok)
-	}
-	if over, _ = k.settle("s", all, nil, true, false); len(over) != 1 {
-		t.Fatalf("late: over %+v", over)
-	}
-	// A call not yet taken is no turn's: kept, never held.
-	k.add("s", called{Channel: "a", Seq: 5, Input: "i5"})
-	over, _ = k.settle("s", func(called) bool { return false }, []string{"t9"}, false, false)
-	if len(over) != 0 || k.of["s"][0].Held {
-		t.Fatalf("not taken: over %v calls %+v", over, k.of["s"])
-	}
 }

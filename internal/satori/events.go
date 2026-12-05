@@ -121,21 +121,6 @@ func (o *outbox) last() int64 {
 	return o.seq
 }
 
-// told: message id of session was told those who take messages live (live), those who take them
-// whole (whole), as far as the outbox keeps; neither for one it has nothing of.
-func (o *outbox) told(session, id string) (live, whole bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for _, e := range o.list {
-		if e.session != session || e.ev.Message == nil || e.ev.Message.ID != id {
-			continue
-		}
-		live = live || e.to != toWhole
-		whole = whole || e.to != toLive
-	}
-	return live, whole
-}
-
 // message is the latest message kept with id in session id.
 func (o *outbox) message(session, id string) (entry, bool) {
 	o.mu.Lock()
@@ -241,77 +226,65 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 		s.mu.Lock()
 		delete(s.held, n.Session)
 		s.origin[n.Session] = n.From
-		s.started[n.Session] = at
 		s.mu.Unlock()
 		s.rest(n.Session, origin)
-		// Told the turn began first: what is kept of the turn before (the twins of its messages
-		// where it was called) is let go before this turn's first message is made.
+		// Told the turn began first: the calls of before this process it does not answer are
+		// closed before this turn's first message is made.
 		if s.onBegan != nil {
-			s.onBegan(n.Session)
+			s.onBegan(n.Session, n.Turn)
 		}
 		if s.log != nil {
-			s.log.Listen(n.Session, at.Add(-2*time.Second).UnixMilli())
-			s.greet(n.Session, n.From)
+			s.greet(n.Session, s.turnOf(n.Session, n.Turn, n.From), n.From)
 		}
 	case session.NoticeTaken:
-		if s.onTaken != nil {
-			s.onTaken(n.Session, n.Text)
+		// Where it was called is known now, if it was not as its turn began.
+		s.mu.Lock()
+		st := s.live[n.Session]
+		s.mu.Unlock()
+		if st != nil && st.greet && st.turn == n.Turn {
+			s.greet(n.Session, st, origin)
 		}
-		s.regreet(n.Session, origin)
 	case session.NoticeUserRecorded:
-		s.userRecorded(n.Session, n.Before, n.After, origin)
+		s.userRecorded(n.Session, s.turnOf(n.Session, n.Turn, origin), n.Before, n.After, origin)
 	case session.NoticeWriting:
-		s.writing(n.Session, n.Text, origin)
+		s.writing(n.Session, s.turnOf(n.Session, n.Turn, origin), n.Text, origin)
 	case noticeWritten:
 		s.written(n.Session, origin)
 	case session.NoticeMessage:
-		if s.log != nil && s.log.Listening(n.Session) {
-			s.say(n.Session, n.Text, origin)
-		} else {
-			s.hear(n.Session, n.Text, origin)
-			s.heardLive(n.Session, origin)
-		}
+		s.say(n.Session, s.turnOf(n.Session, n.Turn, origin), n.Text, origin)
 	case session.NoticeTool:
 		// The channel's work lists transcript rows, not subcalls made inside a row's tool.
 		if n.ToolParent == "" {
+			st := s.turnOf(n.Session, n.Turn, origin)
 			s.flush(n.Session, "progress", origin)
-			s.step(n.Session, n.Tool, origin)
+			s.step(n.Session, st, n.Tool, origin)
 		}
 	case session.NoticeTurnEnd:
-		if s.log != nil && s.log.Listening(n.Session) {
-			// Its reply as the turn's end gives it, where it was not heard said (an agent that
-			// tells its last words only so).
-			if st := s.sayingOf(n.Session); n.Text != "" && !channel.Same(n.Text, held.Text) && (st.seq != 0 || !channel.Same(n.Text, st.last)) {
-				s.say(n.Session, n.Text, origin)
-			}
-		} else if n.Text != "" && !channel.Same(n.Text, held.Text) {
-			s.hear(n.Session, n.Text, origin)
-			s.heardLive(n.Session, origin)
+		// Its reply as the turn's end gives it, where it was not heard said (an agent that tells
+		// its last words only so).
+		if st := s.turnOf(n.Session, n.Turn, origin); n.Text != "" && !channel.Same(n.Text, held.m.Text) && (st.seq != 0 || !channel.Same(n.Text, st.last)) {
+			s.say(n.Session, st, n.Text, origin)
 		}
 		s.flush(n.Session, "reply", origin)
 		s.rest(n.Session, origin)
-		// Its turn failed (an API's error, as its agent told it): told in its own channel as its
-		// process ending badly is (otae-c, 2026-11-29: dsh, pi stopped with no word of why). The
-		// channels it is in beside are told by who called it there (server closeCalls).
-		if n.Failed != "" {
-			s.tellError(n.Session, []string{n.Session}, n.Failed, origin)
-		}
+		// Its turn failed (an API's error, as its agent told it): the channels it was called in
+		// are told by who called it there (server closeCalls), where it said nothing.
 		if s.onTurnEnd != nil {
-			s.onTurnEnd(n.Session, n.Text, n.Waiting, n.Background, n.Failed)
+			s.onTurnEnd(n.Session, n.Turn, n.Text, n.Waiting, n.Background, n.Failed)
 		}
 	case session.NoticeEnded:
 		s.rest(n.Session, origin)
 		// Cut short: nothing was its reply.
 		if s.onTurnEnd != nil {
-			s.onTurnEnd(n.Session, "", n.Waiting, false, "")
+			s.onTurnEnd(n.Session, n.Turn, "", n.Waiting, false, "")
 		}
 	case session.NoticeAsk:
 		st, err := s.b.Session(n.Session)
 		if err != nil || n.Ask == nil {
 			return
 		}
-		// Told in its own channel and in every one it is in beside (docs/channels.md "提问"):
-		// one card, answered from any of them, closing in all.
+		// Told in every channel it is in (docs/channels.md "提问"): one card, answered from any
+		// of them, closing in all.
 		m := s.askMessage(st.Session, *n.Ask)
 		m.Channel, m.Guild = nil, nil
 		m.CreatedAt = time.Now().UnixMilli()
@@ -320,7 +293,7 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 			l, noted := s.noteIn(ch, n.Session, channel.KindAsk, Plain(Parse(m.Content), nil), m.ID, n.From)
 			if noted {
 				// What it asked, kept past its close: drawn as a line of the conversation then.
-				if r, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { d.Asked = s.askedOf(st.Session.ID, *n.Ask) }, ""); ok {
+				if r, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { d.Asked = s.askedOf(st.Session.ID, *n.Ask) }); ok {
 					l = r
 				}
 			}
@@ -365,8 +338,8 @@ func (s *Service) handle(n session.Notice, at time.Time) {
 			s.emitTo(toLive, false, ss, "", Event{Type: "message-updated", Message: &lm, User: lm.User}, nil, "ask", "")
 		}
 	case session.NoticeError:
-		// Told where its asks are (kumo, 2026-11-15): its own channel and each it is in beside,
-		// so those who called it see why it stopped.
+		// Told where its asks are (kumo, 2026-11-15): each channel it is in, so those who called
+		// it see why it stopped.
 		s.tellError(n.Session, s.askChannels(n.Session), n.Text, origin)
 	}
 }
@@ -383,12 +356,12 @@ func (s *Service) tellError(session string, channels []string, text string, orig
 	}
 }
 
-// askChannels are the channels session's agent's asks are told in: its own, then each it is in
-// beside (docs/channels.md "提问").
+// askChannels are the channels session's agent's asks and errors are told in: each it is in
+// (docs/channels.md "提问").
 func (s *Service) askChannels(session string) []string {
-	out := []string{session}
+	var out []string
 	if s.log != nil {
-		out = append(out, s.log.In(session)...)
+		out = slices.Clone(s.log.In(session))
 	}
 	if r, ok := s.b.(Restrictor); ok {
 		out = slices.DeleteFunc(out, func(ch string) bool { return !r.TellIn(session, ch) })
@@ -396,12 +369,12 @@ func (s *Service) askChannels(session string) []string {
 	return out
 }
 
-// channelSession is session as the channel its agent's asks and errors are told in: its own.
-func (s *Service) channelSession(session string) api.Session {
-	if st, err := s.b.Session(session); err == nil {
+// channelSession is channel ch as a session's state has it, for its events.
+func (s *Service) channelSession(ch string) api.Session {
+	if st, err := s.b.Session(ch); err == nil {
 		return st.Session
 	}
-	return api.Session{ID: session}
+	return api.Session{ID: ch}
 }
 
 // emit keeps an event of session ss in the outbox, for the connections to send.
@@ -436,60 +409,9 @@ func (s *Service) emitTo(to int, passing bool, ss api.Session, of string, ev Eve
 	s.add(ss, entry{at: time.Now(), session: ss.ID, of: of, ev: ev, files: files, to: to, passing: passing})
 }
 
-// add keeps e, an event of ss, in the outbox; not one of a message of ss's channel said in
-// another channel too (elsewhere).
+// add keeps e, an event of ss, in the outbox.
 func (s *Service) add(ss api.Session, e entry) {
-	s.emu.Lock()
-	defer s.emu.Unlock()
-	if s.elsewhere(ss.ID, e.ev) {
-		return
-	}
 	s.out.add(e)
-}
-
-// elsewhere: ev tells of a message of channel ch (made, changed) that is said in another channel
-// too (channel.Service.Mark): no part of ch to anyone (docs/relay.md). Its words are told there.
-func (s *Service) elsewhere(ch string, ev Event) bool {
-	if s.log == nil || ev.Message == nil || (ev.Type != "message-created" && ev.Type != "message-updated") {
-		return false
-	}
-	n, err := strconv.ParseInt(ev.Message.ID, 10, 64)
-	return err == nil && n > 0 && s.log.SaidIn(ch, n) != ""
-}
-
-// SaidElsewhere: message seq of session's own channel, what its agent wrote (words, or work of
-// none yet), is said in channel there too, where the agent was called (the twin of it made as it
-// was written, or what the server said there for it): marked so (channel.Service.Mark), and no
-// part of its own channel from now on. Those who were told of it there (as it began to be
-// written; whole, once said) are told it is gone; nothing more of it is told there (elsewhere).
-// A message is made in its own channel before it is known where it is said: it comes and goes.
-func (s *Service) SaidElsewhere(session string, seq int64, there string) {
-	if s.log == nil || there == "" || there == session {
-		return
-	}
-	id := strconv.FormatInt(seq, 10)
-	// Marked and what was told of it looked at as one: an event of it kept before is among
-	// those, one after is not kept (add).
-	s.emu.Lock()
-	marked := s.log.Mark(session, seq, there)
-	live, whole := s.out.told(session, id)
-	s.emu.Unlock()
-	m, ok := s.log.Get(session, seq)
-	if !marked || !ok {
-		return
-	}
-	to := toAll
-	switch {
-	case live && !whole:
-		to = toLive
-	case whole && !live:
-		to = toWhole
-	}
-	ss := s.channelSession(session)
-	msg := Message{ID: id, User: s.authorOf(m, nil), CreatedAt: m.At, Data: logData(m)}
-	ev := Event{Type: "message-deleted", Message: &msg, User: msg.User, Timestamp: time.Now().UnixMilli(), Channel: s.channelMasked(ss), Guild: s.guildOf(ss),
-		XType: "iridium", XData: &EventData{Kind: logData(m).Kind}}
-	s.out.add(entry{at: time.Now(), session: session, ev: ev, to: to})
 }
 
 // hears: login c of an app (not the page's nor the host's) is told e, a message's event (its

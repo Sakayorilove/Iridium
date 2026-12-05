@@ -1,11 +1,8 @@
 // Package channel is the channels (docs/channels.md): where people and agents talk. A channel
-// keeps what was said in it, a message a number, and who is in it; an agent's own record (its
-// thinking, its tool calls) stays the agent's. What an agent said is read in from that record
-// (Sync), what a person said is written as it is sent (Say). A session has a channel of its own,
-// under the session's id: what its agent says in its turns is said there. A session may also be
-// in other channels (a subscription, members.go): there it sees only what is said, and what it
-// writes in a turn a message there called is said there too, as in its own. A channel may be no
-// session's (store.Channel): then all its agents are such.
+// keeps what was said in it, a message a number, and who is in it (members.go); an agent's own
+// record (its thinking, its tool calls) stays the agent's. What a person said is written as it is
+// sent (Say); what an agent writes in a turn a channel's message called is written there as it
+// writes it (Begin, BeginWork: docs/route.md), and nowhere else.
 package channel
 
 import (
@@ -14,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +28,7 @@ import (
 // Kinds of message.
 const (
 	KindUser  = "user"  // a person's words
-	KindSaid  = "said"  // an agent's words: of its turn, read from its record, or sent with ir (Data.Sent)
+	KindSaid  = "said"  // an agent's words: of a turn a call woke, or sent with ir (Data.Sent)
 	KindAsk   = "ask"   // an agent asks: a question, an approval, a plan
 	KindError = "error" // an agent's process ended badly
 	KindNote  = "note"  // Iridium's own line: who joined, a message not passed on
@@ -196,19 +192,19 @@ type Sessions interface {
 // Data is a message's own, by its kind.
 type Data struct {
 	// Session: the agent's session the message is from (its files are that session's); Block,
-	// its place in that record.
+	// its place in that record (messages from before docs/route.md).
 	Session string        `json:"session,omitempty"`
 	Block   string        `json:"block,omitempty"`
 	Files   []api.FileRef `json:"files,omitempty"`
-	// From, To: for what an agent said with ir (in a channel it is in by a subscription), the
-	// stretch of its own record (Session's) that led to it: the lines it spans. From nil: not
-	// known where it began (0 is a place: a session called first, its record empty then).
+	// From, To: for what an agent said (in its turn, or with ir), the stretch of its own record
+	// (Session's) that led to it: the lines it spans. From nil: not known where it began (0 is a
+	// place: a session called first, its record empty then).
 	From *int64 `json:"from,omitempty"`
 	To   int64  `json:"to,omitempty"`
 	// Final: the last thing the agent said in its turn.
 	Final bool `json:"final,omitempty"`
-	// Sent: an agent's words said with ir, or for it as its turn ended (then Final), not read
-	// from its record: given to whom they name as they were sent, not once more as said.
+	// Sent: an agent's words said with ir, not in its turn: given to whom they name as they were
+	// sent, not once more as said.
 	Sent bool `json:"sent,omitempty"`
 	// Quote: the message it answers.
 	Quote int64 `json:"quote,omitempty"`
@@ -361,15 +357,7 @@ type Service struct {
 	Numbered bool
 
 	mu    sync.Mutex
-	locks map[string]*sync.Mutex // a session's record is read in by one at a time
-	// listen: a session whose agent's turns are heard live (Listen): what its agent says from
-	// then on is a message as it is heard (Begin), never made from the record, which only says
-	// where each is. since: when its turn began (ms). await: those messages, in order, not yet
-	// found in the record. waited: the block of the record that waits for one, and since when.
-	listen map[string]bool
-	since  map[string]int64
-	await  map[string][]int64
-	waited map[string]waitedBlock
+	locks map[string]*sync.Mutex // a channel's message is changed by one at a time
 
 	jmu sync.Mutex // one agent joins at a time (Join)
 
@@ -384,7 +372,6 @@ type Service struct {
 	index *index
 
 	added      atomic.Pointer[func(Message)] // OnAdded
-	changes    atomic.Pointer[func(Message)] // OnChanged
 	listNotify atomic.Pointer[func(Message)] // OnList
 }
 
@@ -396,20 +383,6 @@ func (s *Service) OnList(f func(Message)) { s.listNotify.Store(&f) }
 func (s *Service) notifyList(m Message) {
 	if f := s.listNotify.Load(); f != nil {
 		(*f)(m)
-	}
-}
-
-// OnChanged has f told a message found in its agent's record after it was said live (its
-// block known now), apart from what found it.
-func (s *Service) OnChanged(f func(Message)) { s.changes.Store(&f) }
-
-func (s *Service) changedMessage(ch string, seq int64) {
-	// Told apart from here: this is under the session's lock, and who is told may read the
-	// channel.
-	if f := s.changes.Load(); f != nil {
-		if m, ok := s.Get(ch, seq); ok {
-			go (*f)(m)
-		}
 	}
 }
 
@@ -489,15 +462,15 @@ func New(st *store.Store, ss Sessions, logf func(string, ...any)) *Service {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Service{st: st, ss: ss, logf: logf, locks: map[string]*sync.Mutex{}, listen: map[string]bool{}, since: map[string]int64{}, await: map[string][]int64{}, waited: map[string]waitedBlock{}}
+	return &Service{st: st, ss: ss, logf: logf, locks: map[string]*sync.Mutex{}}
 }
 
-func (s *Service) lock(session string) func() {
+func (s *Service) lock(ch string) func() {
 	s.mu.Lock()
-	l := s.locks[session]
+	l := s.locks[ch]
 	if l == nil {
 		l = &sync.Mutex{}
-		s.locks[session] = l
+		s.locks[ch] = l
 	}
 	s.mu.Unlock()
 	l.Lock()
@@ -589,13 +562,12 @@ func (s *Service) Agents(channel string) []string {
 	return out
 }
 
-// Say appends m, a message said now, to its channel; the agents' records are read in first, so
-// that it comes after what they said before it. One with a Ref the channel has is not said twice.
+// Say appends m, a message said now, to its channel. One with a Ref the channel has is not said
+// twice.
 func (s *Service) Say(m Message) (Message, bool, error) {
 	if m.Channel == "" {
 		return Message{}, false, errors.New("channel: a message of no channel")
 	}
-	s.Touch(m.Channel)
 	return s.add(m)
 }
 
@@ -619,108 +591,27 @@ func (s *Service) add(m Message) (Message, bool, error) {
 	return m, true, nil
 }
 
-// Touch reads the record of channel's own agent in, as far as it is written. What it finds is
-// not news (nobody is told): it was said before anyone looked.
-func (s *Service) Touch(channel string) {
-	if _, own := s.Own(channel); own {
-		return
-	}
-	if _, err := s.Sync(channel); err != nil {
-		s.logf("channel %s: reading its record in: %v", channel, err)
-	}
-}
-
-// Sync reads what session's record has past where it was read to into the session's own
-// channel: what its agent said, and what a person typed to it outside Iridium. It returns the
-// messages that are new to the channel, in order.
-func (s *Service) Sync(session string) ([]Message, error) {
-	defer s.lock(session)()
-	ch := session
-	off, pending, had, err := s.st.ChannelSync(session)
-	if err != nil {
-		return nil, err
-	}
-	// What the agent did since it last spoke: counted as its record is read, given to what it
-	// says next.
-	var did activity.Activity
-	if pending != "" {
-		_ = json.Unmarshal([]byte(pending), &did)
-	}
-	// Alone: no other agent is in the channel, so what Iridium wrote into the session's record
-	// is what was said in the channel. With others in it, that is what the agent was given.
-	alone := len(s.Agents(ch)) == 1
-	author := store.AgentMember(session)
-	var added []Message
-	again := false
-	for {
-		p, err := s.ss.Messages(session, -1, off)
-		if err != nil {
-			return added, err
-		}
-		if p.End < off && !again {
-			// The record is another, shorter one (the agent cleared it in place): from its start.
-			off, again = 0, true
-			continue
-		}
-		for _, b := range p.Blocks {
-			var m Message
-			var err error
-			var isNew bool
-			switch b.Kind {
-			case api.BlockKindTool:
-				did.Add(activity.Call{Name: b.Name, Input: s.input(session, b), Failed: b.Result != nil && b.Result.Error, At: b.Time})
-				continue
-			case api.BlockKindAssistant:
-				var act *activity.Activity
-				if !did.Empty() && strings.TrimSpace(b.Text) != "" {
-					did.Close(b.Time)
-					done := did
-					act, did = &done, activity.Activity{}
-				}
-				if strings.TrimSpace(b.Text) != "" && s.Listening(session) {
-					// Heard live: the message is there already, or about to be. The next of them
-					// in order is this block's; none yet (a record that has the words before
-					// they are heard), it waits here, unless it has waited too long to be one.
-					seq, ok := s.awaited(session)
-					if !ok && s.waits(session, b.At) {
-						if act != nil {
-							did = *act
-						}
-						return added, s.st.SetChannelSync(session, lineOf(b.At), pendingOf(did))
-					}
-					if ok {
-						err = s.anchor(ch, seq, session, b, act)
-						break
-					}
-				}
-				m, isNew, err = s.syncSaid(ch, session, author, b, act)
-			case api.BlockKindUser:
-				m, isNew, err = s.syncUser(ch, session, b, alone, !had)
-			default:
-				continue
-			}
-			if err != nil {
-				return added, err
-			}
-			if isNew {
-				added = append(added, m)
-			}
-		}
-		if p.End <= off || len(p.Blocks) == 0 {
-			off = max(off, p.End)
-			break
-		}
-		off = p.End
-	}
-	pending = pendingOf(did)
-	return added, s.st.SetChannelSync(session, off, pending)
-}
-
-// Doing is what session's agent has done since it last spoke.
+// Doing is what session's agent has done since it last spoke, as its record has it: the tool
+// calls after the last words it wrote (activity.Activity), the first one's time First.
 func (s *Service) Doing(session string) activity.Activity {
 	var did activity.Activity
-	if _, pending, _, err := s.st.ChannelSync(session); err == nil && pending != "" {
-		_ = json.Unmarshal([]byte(pending), &did)
+	p, err := s.ss.Messages(session, -1, -1)
+	if err != nil {
+		return did
+	}
+	var calls []api.Block
+	for i := len(p.Blocks) - 1; i >= 0; i-- {
+		b := p.Blocks[i]
+		if b.Kind == api.BlockKindAssistant && strings.TrimSpace(b.Text) != "" || b.Kind == api.BlockKindUser {
+			break
+		}
+		if b.Kind == api.BlockKindTool {
+			calls = append(calls, b)
+		}
+	}
+	for i := len(calls) - 1; i >= 0; i-- {
+		b := calls[i]
+		did.Add(activity.Call{Name: b.Name, Input: s.input(session, b), Failed: b.Result != nil && b.Result.Error, At: b.Time})
 	}
 	return did
 }
@@ -735,171 +626,11 @@ func (s *Service) input(session string, b api.Block) string {
 	return b.Input
 }
 
-func (s *Service) whole(session string, b api.Block) string {
-	if b.Length > len([]rune(b.Text)) {
-		if full, err := s.ss.Full(session, b.At); err == nil {
-			return full
-		}
-	}
-	return b.Text
-}
-
-func blockRef(session, at string) string { return "b:" + session + ":" + at }
-
-// syncSaid takes in a block the agent said. Said live before the record had it (Heard), it is
-// that message, now known by its place.
-func (s *Service) syncSaid(ch, session, author string, b api.Block, did *activity.Activity) (Message, bool, error) {
-	text := s.whole(session, b)
-	if strings.TrimSpace(text) == "" {
-		return Message{}, false, nil
-	}
-	d := Data{Session: session, Block: b.At, Files: b.Files, Activity: did}
-	ref := blockRef(session, b.At)
-	loose, err := s.st.UnanchoredMessages(ch, author, 8)
-	if err != nil {
-		return Message{}, false, err
-	}
-	for _, l := range loose {
-		if l.Kind == KindSaid && Same(l.Text, text) {
-			old := read(l)
-			d.Final, d.Work = old.D.Final, old.D.Work
-			if ok, err := s.st.AnchorMessage(ch, l.Seq, ref, d.encode()); err != nil || ok {
-				if ok {
-					s.changedMessage(ch, l.Seq)
-				}
-				return Message{}, false, err
-			}
-		}
-	}
-	return s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: author, Kind: KindSaid, Text: text, Ref: ref, At: b.Time}, D: d})
-}
-
-// syncUser takes in a person's block. One Iridium wrote was said in the channel when it was
-// sent; it is taken from the record only where the channel is this session alone (what was sent
-// before channels were kept, a new session's first message), and never twice.
-func (s *Service) syncUser(ch, session string, b api.Block, alone, first bool) (Message, bool, error) {
-	ours := b.From != "" || b.FromTerminal != "" || b.FromLogin != ""
-	if ours && !alone {
-		return Message{}, false, nil
-	}
-	text := s.whole(session, b)
-	if strings.TrimSpace(text) == "" {
-		return Message{}, false, nil
-	}
-	// What the agent was given of another channel it is in: said there, not here.
-	if ours && (Given(text) || s.isOtherChannelInput(session, b.ID, text)) {
-		return Message{}, false, nil
-	}
-	ref := b.ID
-	if ref == "" {
-		ref = blockRef(session, b.At)
-		if ours {
-			// No id to know it by: by its words, among the latest.
-			last, err := s.st.ChannelMessages(ch, 0, -1, 30)
-			if err != nil {
-				return Message{}, false, err
-			}
-			for _, l := range last {
-				if l.Kind == KindUser && Same(l.Text, text) {
-					return Message{}, false, nil
-				}
-			}
-		}
-	}
-	m := Message{ChannelMessage: store.ChannelMessage{Channel: ch, Kind: KindUser, Text: text, Ref: ref, At: b.Time, Name: b.From},
-		D: Data{Session: session, Block: b.At, Files: b.Files}}
-	switch {
-	case b.FromLogin != "" && b.FromTerminal != "":
-		// Another app's login: "<app>/<login>", its user id (kumo #270: bots of several apps were
-		// all "bot").
-		m.Author = b.FromTerminal + "/" + b.FromLogin
-	case b.FromLogin != "":
-		m.Author = b.FromLogin
-	case b.FromTerminal != "":
-		m.Author = b.FromTerminal
-	default:
-		m.Author = HostTerminal
-	}
-	m.Origin = m.Author
-	return s.add(m)
-}
-
 // Given: text is what an agent was given of a channel (assemble.ChannelTurn or ChannelOverhear):
 // the words under their number with the channel's context, or an overheard live message.
 func Given(text string) bool {
 	return (strings.HasPrefix(text, "#") && strings.Contains(text, "\n<channel-context")) ||
 		strings.HasPrefix(text, "<channel-overhear>")
-}
-
-// isOtherChannelInput reports whether a user block in session's own transcript was actually
-// delivered from another channel (e.g. a brief same-channel turn with no <channel-context> block).
-func (s *Service) isOtherChannelInput(session, input, text string) bool {
-	if !strings.HasPrefix(text, "#") {
-		return false
-	}
-	if input != "" {
-		if in, ok := s.st.InjectionOf(session, input); ok && in.Channel != "" && in.Channel != session {
-			return true
-		}
-	}
-	rows, err := s.st.Injections(session, 20)
-	if err != nil {
-		return false
-	}
-	for _, in := range rows {
-		if in.Channel == "" || in.Channel == session || in.Seq <= 0 {
-			continue
-		}
-		prefix := "#" + strconv.FormatInt(in.Seq, 10)
-		if strings.HasPrefix(text, prefix+": ") || strings.HasPrefix(text, prefix+" [") {
-			return true
-		}
-	}
-	return false
-}
-
-// HostTerminal is the author of what was typed to an agent in its own terminal, outside Iridium.
-const HostTerminal = "terminal"
-
-// Heard: session's agent just said text, in a turn that began at since (ms). Its record is read
-// in; the message that is text, of this turn and with a number above after (the last one heard),
-// is said (written from text itself where the record has not got it yet), and what else came in
-// with it is others, in order.
-func (s *Service) Heard(session, text string, after, since int64) (others []Message, said Message, err error) {
-	ch := session
-	author := store.AgentMember(session)
-	// Never read in before: what the record has is from before anyone listened, not news.
-	if _, _, had, err := s.st.ChannelSync(session); err == nil && !had {
-		s.Touch(ch)
-	}
-	var all []Message
-	for try := range 3 {
-		if try > 0 {
-			time.Sleep(time.Duration(try) * 100 * time.Millisecond)
-		}
-		added, err := s.Sync(session)
-		if err != nil {
-			s.logf("channel %s: reading %s in: %v", ch, session, err)
-		}
-		all = append(all, added...)
-		for i := len(all) - 1; i >= 0; i-- {
-			if m := all[i]; m.Author == author && m.Kind == KindSaid && Same(m.Text, text) {
-				return append(all[:i:i], all[i+1:]...), m, nil
-			}
-		}
-		// Read in a moment ago by someone looking (Touch): it is in the channel, not among the new.
-		last, err := s.st.ChannelMessages(ch, 0, -1, 12)
-		if err != nil {
-			return all, Message{}, err
-		}
-		for i := len(last) - 1; i >= 0; i-- {
-			if l := last[i]; l.Seq > after && (l.At == 0 || l.At >= since) && l.Author == author && l.Kind == KindSaid && !read(l).D.Sent && Same(l.Text, text) {
-				return all, read(l), nil
-			}
-		}
-	}
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: author, Kind: KindSaid, Text: text}, D: Data{Session: session}})
-	return all, m, err
 }
 
 // Final marks message seq as the last its agent said in the turn.
@@ -920,9 +651,8 @@ func (s *Service) Final(m Message) Message {
 	return m
 }
 
-// List is a page of channel's messages (store.ChannelMessages), the agents' records read in first.
+// List is a page of channel's messages (store.ChannelMessages).
 func (s *Service) List(channel string, before, after int64, limit int) ([]Message, error) {
-	s.Touch(channel)
 	rows, err := s.st.ChannelMessages(channel, before, after, limit)
 	if err != nil {
 		return nil, err
@@ -934,51 +664,10 @@ func (s *Service) List(channel string, before, after int64, limit int) ([]Messag
 	return out, nil
 }
 
-// Shown is List of the channel's own messages alone (Shown): what its readers are given (Satori's
-// message.list, a page). List has those said in another channel too (SaidIn), as what reads a
-// session's own channel inside Iridium needs them: the words heard live and found in the record
-// (Heard, Begin), the reply a restart missed (missed.go).
-func (s *Service) Shown(channel string, before, after int64, limit int) ([]Message, error) {
-	s.Touch(channel)
-	rows, err := s.st.ShownChannelMessages(channel, before, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Message, len(rows))
-	for i, r := range rows {
-		out[i] = read(r)
-	}
-	return out, nil
-}
-
-// Mark says message seq of a session's own channel was said in channel there too, where its agent
-// was called (docs/relay.md): from now on no part of its own channel to its readers. False if it
-// was so already.
-func (s *Service) Mark(channel string, seq int64, there string) bool {
-	ok, err := s.st.MarkSaidIn(channel, seq, there)
-	if err != nil {
-		s.logf("channel %s: marking %d said in %s: %v", channel, seq, there, err)
-	}
-	return ok
-}
-
-// SaidIn is where message seq of channel was said too (store.ChannelMessage.SaidIn); "" none.
-func (s *Service) SaidIn(channel string, seq int64) string { return s.st.SaidIn(channel, seq) }
-
-// Marked: channel (a session's own) has messages said in another channel too (Mark).
-func (s *Service) Marked(channel string) bool { return s.st.ChannelMarked(channel) }
-
-// Copies: channel (a session's own) has messages said in another channel too (Mark), and no
-// words of its own beside: nobody's, not its agent's said there.
-func (s *Service) Copies(channel string) bool {
-	return s.st.ChannelMarked(channel) && !s.st.ChannelOwnWords(channel)
-}
-
 // Latest is channel's last message that someone said (a person's, an agent's; not Iridium's own
-// lines, nor words said in another channel too), if any; it does not touch the channel (List
-// does).
+// lines), if any.
 func (s *Service) Latest(channel string) (Message, bool) {
-	rows, err := s.st.ShownChannelMessages(channel, 0, -1, 20)
+	rows, err := s.st.ChannelMessages(channel, 0, -1, 20)
 	if err != nil {
 		return Message{}, false
 	}
@@ -990,11 +679,9 @@ func (s *Service) Latest(channel string) (Message, bool) {
 	return Message{}, false
 }
 
-// Search are channel's messages that have all of words, the latest limit of them, in order;
-// all: those said in another channel too (Mark) among them.
-func (s *Service) Search(channel, words string, limit int, all bool) ([]Message, error) {
-	s.Touch(channel)
-	rows, err := s.st.SearchChannelMessages(channel, words, limit, all)
+// Search are channel's messages that have all of words, the latest limit of them, in order.
+func (s *Service) Search(channel, words string, limit int) ([]Message, error) {
+	rows, err := s.st.SearchChannelMessages(channel, words, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1064,156 +751,27 @@ func Same(a, b string) bool {
 	return a != "" && b != "" && norm(a) == norm(b)
 }
 
-// Listen: session's agent begins a turn that is heard live, at since (ms). From its first such
-// turn on, what it says is a message as it is heard (Begin), and its record only says where
-// each is. What the record has by now is read in first, as ever.
-func (s *Service) Listen(session string, since int64) {
-	if !s.Listening(session) {
-		s.Touch(session)
-	}
-	s.mu.Lock()
-	s.listen[session] = true
-	s.since[session] = since
-	s.mu.Unlock()
-}
-
-// Listening: session's agent's turns are heard live (Listen).
-func (s *Service) Listening(session string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.listen[session]
-}
-
-// waitedBlock is a block of a record that waits for the message heard live it is, and since when.
-type waitedBlock struct {
-	at    string
-	since time.Time
-}
-
-// waits: block at of session's record, of words not heard yet, may wait for them longer.
-func (s *Service) waits(session, at string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w := s.waited[session]
-	if w.at != at {
-		w = waitedBlock{at, time.Now()}
-		s.waited[session] = w
-	}
-	return time.Since(w.since) < unheardFor
-}
-
-// awaited takes the first message heard live of session's agent that its record has not been
-// found to have.
-func (s *Service) awaited(session string) (int64, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a := s.await[session]
-	if len(a) == 0 {
-		return 0, false
-	}
-	s.await[session] = a[1:]
-	return a[0], true
-}
-
-// unheardFor: how long what a record has of an agent heard live may be there without having
-// been heard, before it is taken from the record after all.
-const unheardFor = time.Minute
-
-// lineOf is the line of a record a block's place ("<line>.<n>") is in.
-func lineOf(at string) int64 {
-	line, _, _ := strings.Cut(at, ".")
-	n, _ := strconv.ParseInt(line, 10, 64)
-	return n
-}
-
-func pendingOf(did activity.Activity) string {
-	if did.Empty() {
-		return ""
-	}
-	b, err := json.Marshal(did)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
-// anchor: message seq of ch, heard live, is block b of session's record.
-func (s *Service) anchor(ch string, seq int64, session string, b api.Block, did *activity.Activity) error {
-	cur, ok, err := s.st.ChannelMessage(ch, seq)
-	if err != nil || !ok || cur.Gone {
-		return err
-	}
-	m := read(cur)
-	if !m.D.Writing && !Same(m.Text, s.whole(session, b)) {
-		s.logf("channel %s: message %d, heard live, is not what its record has next (%s)", ch, seq, b.At)
-	}
-	m.D.Block, m.D.Files, m.D.Activity = b.At, b.Files, did
-	if ok, err := s.st.AnchorMessage(ch, seq, blockRef(session, b.At), m.D.encode()); err != nil || !ok {
-		return err
-	}
-	s.changedMessage(ch, seq)
-	return nil
-}
-
-// Begin: session's agent, heard live (Listen), says text in its own channel: a message of it
-// now; writing: it is still writing it, text what there is so far. after: the number of the last
-// message heard from it. Its record may have had these words, and whoever looked read them in,
-// before its turn was known to be heard (Listen comes a little late): then the first message of
-// this turn that is from the record and was not heard yet is the one (adopted, whole).
-func (s *Service) Begin(session, text string, writing bool, after, pre int64) (m Message, adopted bool, err error) {
-	// What its record has before these words (what it was asked, typed in its terminal or as a
-	// new session's first message) comes before them.
-	s.Touch(session)
-	unlock := s.lock(session)
-	unlocked := false
-	defer func() {
-		if !unlocked {
-			unlock()
-		}
-	}()
-	author := store.AgentMember(session)
-	s.mu.Lock()
-	since := s.since[session]
-	s.mu.Unlock()
-	if since > 0 {
-		last, err := s.st.ChannelMessages(session, 0, -1, 12)
-		if err != nil {
-			return Message{}, false, err
-		}
-		begun := strings.TrimSpace(transcript.WithoutNameLines(text))
-		for _, l := range last {
-			if l.Seq > after && l.At >= since && l.Author == author && l.Kind == KindSaid && strings.HasPrefix(l.Ref, "b:") && !l.Gone &&
-				strings.HasPrefix(strings.TrimSpace(transcript.WithoutNameLines(l.Text)), begun) {
-				return read(l), true, nil
-			}
-		}
-	}
-	// pre: the message made for it as its turn began (BeginWork), of no words yet and no work:
-	// these words are its.
+// Begin: session's agent says text in channel ch, where its turn was called (docs/route.md): a
+// message of it now; writing: it is still writing it, text what there is so far. pre: the
+// message made for it as its turn began (BeginWork), of no words yet: these words are its.
+func (s *Service) Begin(ch, session, text string, writing bool, pre int64) (Message, error) {
 	if pre != 0 {
-		if m, ok := s.words(session, pre, text, writing); ok {
-			s.mu.Lock()
-			s.await[session] = append(s.await[session], m.Seq)
-			s.mu.Unlock()
-			unlock()
-			unlocked = true
+		unlock := s.lock(ch)
+		m, ok := s.words(ch, pre, text, writing)
+		unlock()
+		if ok {
 			s.notifyList(m)
-			return m, false, nil
+			return m, nil
 		}
 	}
-	m, _, err = s.add(Message{ChannelMessage: store.ChannelMessage{Channel: session, Author: author, Kind: KindSaid, Text: text},
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: KindSaid, Text: text},
 		D: Data{Session: session, Writing: writing}})
-	if err == nil && m.Seq != 0 {
-		s.mu.Lock()
-		s.await[session] = append(s.await[session], m.Seq)
-		s.mu.Unlock()
-	}
-	return m, false, err
+	return m, err
 }
 
 // words gives message seq of ch, one of no words (KindWork), its words: an agent's words from
 // now (KindSaid), text, being written or whole; the work it carried so far stays where it did
-// some. With the channel's lock held, or of a channel that is no session's.
+// some. With the channel's lock held.
 func (s *Service) words(ch string, seq int64, text string, writing bool) (Message, bool) {
 	m, ok := s.Get(ch, seq)
 	if !ok || m.Kind != KindWork {
@@ -1236,17 +794,6 @@ func (s *Service) words(ch string, seq int64, text string, writing bool) (Messag
 		s.logf("channel %s: message %d: %v", ch, seq, err)
 	}
 	return m, true
-}
-
-// Words is words for a message of another channel than its agent's own (a twin).
-func (s *Service) Words(ch string, seq int64, text string, writing bool) (Message, bool) {
-	unlock := s.lock(ch)
-	m, ok := s.words(ch, seq, text, writing)
-	unlock()
-	if ok {
-		s.notifyList(m)
-	}
-	return m, ok
 }
 
 // Forget takes message seq of ch away as one never said (a message made as a turn began, of a
@@ -1282,11 +829,10 @@ func (s *Service) Wrote(ch string, seq int64, text string) (Message, bool) {
 	return m, true
 }
 
-// BeginWork: session's agent is at work in its turn and has said nothing in it: a message of
-// no words that carries the work.
-func (s *Service) BeginWork(session string, w Work) (Message, error) {
-	s.Touch(session)
-	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: session, Author: store.AgentMember(session), Kind: KindWork,
+// BeginWork: session's agent is at work in its turn, called in channel ch, and has said nothing
+// in it: a message of no words there that carries the work.
+func (s *Service) BeginWork(ch, session string, w Work) (Message, error) {
+	m, _, err := s.add(Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: KindWork,
 		Ref: fmt.Sprintf("w:%s:%d", session, time.Now().UnixNano())}, D: Data{Session: session, Work: &w}})
 	return m, err
 }
@@ -1317,17 +863,9 @@ func (s *Service) SettleLive() {
 	}
 }
 
-// first reads session's record in where it never was: what it has is from before anyone
-// listened.
-func (s *Service) first(session string) {
-	if _, _, had, err := s.st.ChannelSync(session); err == nil && !had {
-		s.Touch(session)
-	}
-}
-
 // Revise changes message seq of channel ch: its words, where text is not nil; its data, by f
-// (nil: as it is); and what it is from, where ref is not "".
-func (s *Service) Revise(ch string, seq int64, text *string, f func(*Data), ref string) (Message, bool) {
+// (nil: as it is).
+func (s *Service) Revise(ch string, seq int64, text *string, f func(*Data)) (Message, bool) {
 	unlock := s.lock(ch)
 	m, ok := s.Get(ch, seq)
 	if !ok {
@@ -1343,18 +881,10 @@ func (s *Service) Revise(ch string, seq int64, text *string, f func(*Data), ref 
 	if f != nil {
 		f(&m.D)
 	}
-	var err error
-	if ref != "" && ref != m.Ref {
-		if ok, aerr := s.st.AnchorMessage(ch, seq, ref, m.D.encode()); aerr == nil && ok {
-			m.Ref = ref
-		} else {
-			err = cmp.Or(aerr, s.st.SetChannelMessageData(ch, seq, m.D.encode()))
+	if f != nil {
+		if err := s.st.SetChannelMessageData(ch, seq, m.D.encode()); err != nil {
+			s.logf("channel %s: message %d: %v", ch, seq, err)
 		}
-	} else if f != nil {
-		err = s.st.SetChannelMessageData(ch, seq, m.D.encode())
-	}
-	if err != nil {
-		s.logf("channel %s: message %d: %v", ch, seq, err)
 	}
 	unlock()
 	if text != nil {

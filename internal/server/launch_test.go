@@ -159,12 +159,12 @@ func TestAskInEveryChannel(t *testing.T) {
 	if !strings.HasPrefix(card, "ask:"+agent+":") {
 		t.Fatalf("the ask in the room: %+v", ask.Message)
 	}
-	// Noted in both channels, under the same card.
+	// Noted in the room, and under the agent's own id nowhere (docs/route.md).
 	if _, ok := l.s.ch.ByRef(room, card); !ok {
 		t.Errorf("the ask is not noted in the room")
 	}
-	if _, ok := l.s.ch.ByRef(agent, card); !ok {
-		t.Errorf("the ask is not noted in the agent's own channel")
+	if _, ok := l.s.ch.ByRef(agent, card); ok {
+		t.Errorf("the ask is noted under the agent's own id")
 	}
 	var m satori.Message
 	l.wantSat(200, bot.Token, "message.get", map[string]any{"channel_id": room, "message_id": card}, &m)

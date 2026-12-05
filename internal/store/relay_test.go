@@ -134,22 +134,14 @@ func TestMigrateCopiesSaidElsewhere(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("%s %d: %v %v", c.ch, c.seq, ok, err)
 			}
-			if m.SaidIn != c.saidIn || m.Gone != c.gone || (c.gone && (m.Text != "" || m.Data != "" || m.Ref == "")) || (!c.gone && m.Text == "" && m.Kind != "work") {
+			var saidIn string
+			_ = s.db.QueryRow(`SELECT said_in FROM channel_messages WHERE channel = ? AND seq = ?`, c.ch, c.seq).Scan(&saidIn)
+			if saidIn != c.saidIn || m.Gone != c.gone || (c.gone && (m.Text != "" || m.Data != "" || m.Ref == "")) || (!c.gone && m.Text == "" && m.Kind != "work") {
 				t.Errorf("%s %d: %+v, want %+v", c.ch, c.seq, m, c.want)
 			}
 		}
-		if found, _ := s.SearchChannelMessages(member, "copy", 10, true); len(found) != 0 {
+		if found, _ := s.SearchChannelMessages(member, "copy", 10); len(found) != 0 {
 			t.Errorf("found in the member's own still: %+v", found)
-		}
-		if found, _ := s.SearchChannelMessages(mixed, "answer", 10, false); len(found) != 1 || found[0].Seq != 5 {
-			t.Errorf("found in the mixed one's own: %+v", found)
-		}
-		if found, _ := s.SearchChannelMessages(mixed, "answer", 10, true); len(found) != 2 {
-			t.Errorf("found in the mixed one's own, all: %+v", found)
-		}
-		if !s.ChannelMarked(mixed) || !s.ChannelOwnWords(mixed) || s.ChannelMarked(spoken) || s.ChannelOwnWords(member) {
-			t.Errorf("marked, own words: the mixed one's %v %v, the spoken one's marked %v, the member's own words %v",
-				s.ChannelMarked(mixed), s.ChannelOwnWords(mixed), s.ChannelMarked(spoken), s.ChannelOwnWords(member))
 		}
 		// A new message of the member's own channel gets the next number, never one of before.
 		if seq, _, err := s.AddChannelMessage(ChannelMessage{Channel: member, Author: ag(member), Kind: "said", Text: "new", Ref: "b:s-member:99.0"}); err != nil || seq < 6 {

@@ -57,7 +57,7 @@ func (s *Server) hereOf(c caller) string {
 	if c.session == "" {
 		return ""
 	}
-	if ch := s.calls.current(c.session); ch != "" && s.ch.Speaks(ch, c.session) {
+	if ch := s.route.Current(c.session); ch != "" && s.ch.Speaks(ch, c.session) {
 		return ch
 	}
 	return c.session
@@ -874,18 +874,15 @@ func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bo
 		}
 	}
 	if id != "" {
-		add(id)
 		for _, ch := range s.ch.In(id) {
 			add(ch)
-		}
-		for _, b := range s.st.Before(id, 20) {
-			add(b.Session)
 		}
 	}
 	if all || id == "" {
 		if list, err := s.m.List(ctx); err == nil {
 			for _, ss := range list {
-				if s.seenBy(c, ss) {
+				// A session is no channel: its words are in those that called it (docs/route.md).
+				if _, own := s.ch.Own(ss.ID); own && s.seenBy(c, ss) {
 					add(ss.ID)
 				}
 			}
@@ -927,7 +924,7 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !s.seenBy(c, st.Session) {
 			continue
 		}
-		ms, err := s.ch.Search(ch, q, limit, false)
+		ms, err := s.ch.Search(ch, q, limit)
 		if err != nil {
 			continue
 		}
@@ -953,9 +950,9 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 	var chs []string
 	if id != "" {
-		chs = append([]string{id}, s.ch.In(id)...)
+		chs = s.ch.In(id)
 	} else if c.session != "" {
-		chs = append([]string{c.session}, s.ch.In(c.session)...)
+		chs = s.ch.In(c.session)
 	}
 	var out []api.RecallHit
 	for _, ch := range chs {
@@ -970,8 +967,7 @@ func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 		n := 0
 		for i := len(ms) - 1; i >= 0 && n < 2; i-- {
 			m := ms[i]
-			// One said in another channel too is that one's (docs/relay.md).
-			if m.Gone || m.SaidIn != "" || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
+			if m.Gone || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 				continue
 			}
 			if m.Author != member && !strings.HasSuffix(member, "/"+m.Author) && m.Author != strings.TrimSuffix(member, "/*") {

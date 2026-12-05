@@ -8,11 +8,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kumoSleeping/iridium/internal/activity"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// records are sessions with a record of one block a line, offsets 10 apart, read 3 at a time.
+// records are sessions with a record of one block a line, offsets 10 apart, read 3 at a time
+// (the latest: the last 3).
 type records struct {
 	mu     sync.Mutex
 	blocks map[string][]api.Block
@@ -36,6 +38,10 @@ func (r *records) Messages(id string, before, after int64) (api.MessagePage, err
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	bs := r.blocks[id]
+	if after < 0 && before < 0 { // the latest
+		lo := max(len(bs)-3, 0)
+		return api.MessagePage{Blocks: append([]api.Block{}, bs[lo:]...), Start: int64(lo * 10), End: int64(len(bs) * 10)}, nil
+	}
 	lo := min(int(max(after, 0)+9)/10, len(bs))
 	hi := min(lo+3, len(bs))
 	return api.MessagePage{Blocks: append([]api.Block{}, bs[lo:hi]...), Start: after, End: int64(hi * 10)}, nil
@@ -64,122 +70,95 @@ func texts(ms []Message) string {
 	return out
 }
 
-// A session's record is read into its channel once, in order: what people and the agent said,
-// not its thinking or its tools; what comes later is added after, nothing twice.
-func TestSync(t *testing.T) {
+// What an agent writes in a turn is written in the channel that called it (docs/route.md): the
+// message made as its turn began (of no words) takes its first words; written whole, it is no
+// longer being written; its turn's last is final. Nothing of it is written in a channel under
+// its session's id.
+func TestBegin(t *testing.T) {
 	s, r, _ := rig(t)
-	r.add("s1", api.Block{Kind: api.BlockKindUser, Text: "hi", ID: "in1", From: "web", FromTerminal: "t1"})
-	r.add("s1", api.Block{Kind: api.BlockKindThinking, Text: "hm"})
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "hello"})
-	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Bash"})
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "done"})
-	r.add("s1", api.Block{Kind: api.BlockKindUser, Text: "typed in the terminal"})
-	ms, err := s.List("s1", 0, -1, 0)
-	if err != nil || texts(ms) != "1:user:hi 2:said:hello 3:said:done 4:user:typed in the terminal " {
-		t.Fatalf("read in: %v %s", err, texts(ms))
+	r.blocks["s1"] = nil
+	pre, err := s.BeginWork("room", "s1", Work{Running: true, At: 1})
+	if err != nil || pre.Seq != 1 || pre.Kind != KindWork || pre.Author != "agent:s1" || pre.D.Session != "s1" {
+		t.Fatalf("begin work: %v %+v", err, pre)
 	}
-	if ms[0].Author != "t1" || ms[0].Name != "web" || ms[1].Author != "agent:s1" || ms[1].D.Block != "20.0" || ms[3].Author != HostTerminal {
-		t.Errorf("who: %+v", ms)
+	m, err := s.Begin("room", "s1", "hel", true, pre.Seq)
+	if err != nil || m.Seq != pre.Seq || m.Kind != KindSaid || !m.D.Writing || m.D.Work != nil {
+		t.Fatalf("its first words: %v %+v", err, m)
 	}
-	// Again: nothing new. More in the record: after what is there.
-	if added, err := s.Sync("s1"); err != nil || len(added) != 0 {
-		t.Errorf("again: %v %s", err, texts(added))
+	if m, ok := s.Wrote("room", m.Seq, "hello"); !ok || m.Text != "hello" || m.D.Writing {
+		t.Errorf("wrote: %v %+v", ok, m)
 	}
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "more"})
-	if added, err := s.Sync("s1"); err != nil || texts(added) != "5:said:more " {
-		t.Errorf("more: %v %s", err, texts(added))
+	// Words of no message made for them: a message of their own, after.
+	next, err := s.Begin("room", "s1", "and more", false, 0)
+	if err != nil || next.Seq != 2 {
+		t.Fatalf("next: %v %+v", err, next)
 	}
-	// Pages: before a number, after one.
-	if ms, _ := s.List("s1", 3, -1, 0); texts(ms) != "1:user:hi 2:said:hello " {
-		t.Errorf("before 3: %s", texts(ms))
+	if fin := s.Final(next); !fin.D.Final {
+		t.Error("not final")
 	}
-	if ms, _ := s.List("s1", 0, 3, 1); texts(ms) != "4:user:typed in the terminal " {
-		t.Errorf("after 3: %s", texts(ms))
+	w, err := s.BeginWork("room", "s1", Work{Steps: 1, Tool: "Bash", Running: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.SetWork("room", w.Seq, func(w *Work) { w.Steps++; w.Running = false }); !ok || got.D.Work.Steps != 2 {
+		t.Errorf("work: %+v", got)
+	}
+	s.Forget("room", w.Seq)
+	if ms, _ := s.List("room", 0, -1, 0); texts(ms) != "1:said:hello 2:said:and more " {
+		t.Errorf("the channel: %s", texts(ms))
+	}
+	if n := s.End("s1"); n != 0 {
+		t.Errorf("written under its session's id: %d", n)
 	}
 }
 
-// What a person sends is said as it is sent, and not again when the agent's record has it; what
-// the agent says before its record has it is said from its words, and is that block once found.
-func TestSayAndHeard(t *testing.T) {
-	s, r, _ := rig(t)
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "old", Time: 1})
-	m, isNew, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "s1", Author: "u1", Kind: KindUser, Text: "q", Ref: "in1"}})
-	if err != nil || !isNew || m.Seq != 2 {
+// What a person sends is said once; taken back, its number is not used again and the same input
+// sent again is a new message.
+func TestSay(t *testing.T) {
+	s, _, _ := rig(t)
+	m, isNew, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "u1", Kind: KindUser, Text: "q", Ref: "in1"}})
+	if err != nil || !isNew || m.Seq != 1 {
 		t.Fatalf("said: %v %v %+v", err, isNew, m)
 	}
-	if _, isNew, _ := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "s1", Author: "u1", Kind: KindUser, Text: "q", Ref: "in1"}}); isNew {
+	if _, isNew, _ := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "u1", Kind: KindUser, Text: "q", Ref: "in1"}}); isNew {
 		t.Error("said twice")
 	}
-	r.add("s1", api.Block{Kind: api.BlockKindUser, Text: "q", ID: "in1", From: "web", FromTerminal: "t1"})
-	// The agent speaks; its record lags.
-	others, said, err := s.Heard("s1", "answer", 0, 0)
-	if err != nil || len(others) != 0 || said.Seq != 3 || said.Ref != "" {
-		t.Fatalf("heard live: %v %s %+v", err, texts(others), said)
-	}
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "answer", Files: []api.FileRef{{Ref: "f1"}}})
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "next"})
-	others, said, err = s.Heard("s1", "next", 3, 0)
-	if err != nil || len(others) != 0 || said.Seq != 4 || said.Ref != "b:s1:30.0" {
-		t.Fatalf("heard from the record: %v %s %+v", err, texts(others), said)
-	}
-	got, _ := s.Get("s1", 3)
-	if got.Ref != "b:s1:20.0" || len(got.D.Files) != 1 {
-		t.Errorf("found in the record: %+v", got)
-	}
-	if fin := s.Final(said); !fin.D.Final {
-		t.Error("not final")
-	}
-	if ms, _ := s.List("s1", 0, -1, 0); texts(ms) != "1:said:old 2:user:q 3:said:answer 4:said:next " {
-		t.Errorf("all: %s", texts(ms))
-	}
-	// Taken back: gone from the list, its number not used again; sent again, a new message.
-	s.Unsay("s1", 2)
-	m, isNew, _ = s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "s1", Author: "u1", Kind: KindUser, Text: "q", Ref: "in1"}})
-	if !isNew || m.Seq != 5 {
+	s.Unsay("room", 1)
+	m, isNew, _ = s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "u1", Kind: KindUser, Text: "q", Ref: "in1"}})
+	if !isNew || m.Seq != 2 {
 		t.Errorf("after taking back: %v %+v", isNew, m)
 	}
 }
 
-// What an agent did between two things it said goes with what it says next; what it has done
-// since it last spoke is kept till it speaks.
-func TestActivity(t *testing.T) {
+// What an agent has done since it last spoke is what its record has after its last words.
+func TestDoing(t *testing.T) {
 	s, r, _ := rig(t)
-	r.add("s1", api.Block{Kind: api.BlockKindUser, Text: "go", ID: "in1", From: "web", FromTerminal: "t1"})
+	r.add("s1", api.Block{Kind: api.BlockKindUser, Text: "go", ID: "in1"})
 	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Bash", Input: `{"command":"go test ./..."}`, Time: 1000})
-	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Edit", Input: `{"file_path":"/w/a.go","old_string":"a","new_string":"a\nb"}`})
 	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "fixed", Time: 4000})
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "and done", Time: 5000})
-	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Read", Input: `{"file_path":"/w/a.go"}`})
-	ms, err := s.List("s1", 0, -1, 0)
-	if err != nil || len(ms) != 3 {
-		t.Fatalf("read in: %v %s", err, texts(ms))
-	}
-	a := ms[1].D.Activity
-	if a == nil || a.Bash != 1 || a.Cmds["go"] != 1 || len(a.Files) != 1 || a.Files[0].Add != 2 || a.Files[0].Del != 1 || a.Ms != 3000 {
-		t.Fatalf("what it did before speaking: %+v", a)
-	}
-	if ms[2].D.Activity != nil {
-		t.Errorf("nothing done, yet: %+v", ms[2].D.Activity)
-	}
-	if d := s.Doing("s1"); d.Read != 1 || d.Bash != 0 {
+	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Read", Input: `{"file_path":"/w/a.go"}`, Time: 5000})
+	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Edit", Input: `{"file_path":"/w/a.go","old_string":"a","new_string":"a\nb"}`, Time: 6000})
+	if d := s.Doing("s1"); d.Read != 1 || d.Bash != 0 || len(d.Files) != 1 || d.Files[0].Add != 2 || d.First != 5000 {
 		t.Errorf("doing: %+v", d)
 	}
-	// It speaks again: what it was doing goes with that, and nothing is left.
 	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "read it"})
-	ms, _ = s.List("s1", 0, -1, 0)
-	if a := ms[3].D.Activity; a == nil || a.Read != 1 || !s.Doing("s1").Empty() {
-		t.Errorf("after speaking: %+v, doing %+v", a, s.Doing("s1"))
+	if d := s.Doing("s1"); !d.Empty() {
+		t.Errorf("after speaking: %+v", d)
 	}
 }
 
 // Messages are found by their words: Chinese by any two characters in a row, paths by their
 // parts, and by the files their agent changed.
 func TestSearch(t *testing.T) {
-	s, r, _ := rig(t)
-	r.add("s1", api.Block{Kind: api.BlockKindUser, Text: "看一下上下文压缩的权限问题", ID: "in1", From: "web", FromTerminal: "t1"})
-	r.add("s1", api.Block{Kind: api.BlockKindTool, Name: "Edit", Input: `{"file_path":"/w/internal/store/store.go","old_string":"a","new_string":"b"}`})
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "Fixed the Passkey gate."})
-	r.add("s1", api.Block{Kind: api.BlockKindAssistant, Text: "无关的一句"})
+	s, _, _ := rig(t)
+	say := func(author, kind, text string, d Data) {
+		if _, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: author, Kind: kind, Text: text}, D: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say("t1", KindUser, "看一下上下文压缩的权限问题", Data{})
+	say("agent:s1", KindSaid, "Fixed the Passkey gate.", Data{Session: "s1", Activity: &activity.Activity{Files: []activity.File{{Path: "/w/internal/store/store.go", Add: 1, Del: 1}}}})
+	say("agent:s1", KindSaid, "无关的一句", Data{Session: "s1"})
 	for words, want := range map[string]string{
 		"权限":         "1:user:看一下上下文压缩的权限问题 ",
 		"上下文压缩":      "1:user:看一下上下文压缩的权限问题 ",
@@ -192,21 +171,20 @@ func TestSearch(t *testing.T) {
 		"句":          "3:said:无关的一句 ",
 		`"; DROP --`: "",
 	} {
-		ms, err := s.Search("s1", words, 0, false)
+		ms, err := s.Search("room", words, 0)
 		if err != nil || texts(ms) != want {
 			t.Errorf("%q: %v %q, want %q", words, err, texts(ms), want)
 		}
 	}
 	// Taken back: not found.
-	s.Unsay("s1", 1)
-	if ms, _ := s.Search("s1", "权限", 0, false); len(ms) != 0 {
+	s.Unsay("room", 1)
+	if ms, _ := s.Search("room", "权限", 0); len(ms) != 0 {
 		t.Errorf("found what was taken back: %s", texts(ms))
 	}
 }
 
 // A session is in other channels by subscription: its nick is its own and the same in each, no
-// two agents' alike; what its record has is said in its own channel only. A channel may be no
-// session's: then it has no agent until one joins.
+// two agents' alike. A channel may be no session's: then it has no agent until one joins.
 func TestSubscriptions(t *testing.T) {
 	s, r, st := rig(t)
 	base := func(string) string { return "Claude" }
@@ -242,16 +220,6 @@ func TestSubscriptions(t *testing.T) {
 	}
 	if err := s.SetNick("c", "lead"); err != nil || s.Nick("c") != "lead" {
 		t.Errorf("a new nick: %v %q", err, s.Nick("c"))
-	}
-	// What b says in its turn is its own channel's, not a's.
-	r.add("b", api.Block{Kind: api.BlockKindUser, Text: "#3: hello\n\n<channel-context>\nYou are claude2\n</channel-context>", From: "web"})
-	r.add("b", api.Block{Kind: api.BlockKindAssistant, Text: "working on it"})
-	added, err := s.Sync("b")
-	if err != nil || texts(added) != "1:said:working on it " || added[0].Channel != "b" {
-		t.Fatalf("sync: %q %v", texts(added), err)
-	}
-	if n := s.End("a"); n != 0 {
-		t.Errorf("said in the channel it is in: %d", n)
 	}
 	if err := s.Leave("a", store.AgentMember("b")); err != nil || s.Speaks("a", "b") {
 		t.Errorf("leave: %v", err)

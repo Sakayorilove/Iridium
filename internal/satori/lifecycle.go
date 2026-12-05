@@ -142,11 +142,10 @@ func (s *Service) Sessions(l []api.Session) {
 
 // ---- a message sent ----
 
-// Input is what someone wrote to session ss (its input id, its text): said in the session's
-// channel, under the number it returns, and sent as message-created, _data.kind "user", to the
-// logins that see it: the agent's words are not alone in the stream. What an agent sent (of's
-// Sent: with ir, or what it wrote where it was called) is an agent's words as those of its turns are: kind
-// "said", told as "progress", or "reply" when it is its turn's last.
+// Input is what someone wrote to channel ss (its input id, its text): said in the channel, under
+// the number it returns, and sent as message-created, _data.kind "user", to the logins that see
+// it. What an agent sent with ir (of's Sent) is an agent's words as those of its turns are: kind
+// "said", told as "progress".
 func (s *Service) Input(ss api.Session, id, text string, from User, origin string, of ...channel.Data) int64 {
 	if id == "" {
 		return 0
@@ -155,9 +154,6 @@ func (s *Service) Input(ss api.Session, id, text string, from User, origin strin
 	kind, told := channel.KindUser, "user"
 	if d.Sent {
 		kind, told = channel.KindSaid, "progress"
-		if d.Final {
-			told = "reply"
-		}
 	}
 	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ss.ID, Author: from.ID, Name: from.Name,
 		Kind: kind, Text: text, Ref: id, Origin: origin}, D: d})
@@ -169,6 +165,25 @@ func (s *Service) Input(ss api.Session, id, text string, from User, origin strin
 		s.tell(m, told, origin)
 	}
 	return m.Seq
+}
+
+// Said is text, what session's agent wrote in its turn, said whole now in channel ch where it was
+// called (a reply written while nobody listened: server missed.go), with data d (Final for its
+// turn's last): told as "progress" or "reply", and to OnSaid as what an agent says live is.
+func (s *Service) Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool) {
+	d.Session, d.Sent = session, false
+	m, _, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session),
+		Kind: channel.KindSaid, Text: text, Origin: origin}, D: d})
+	if err != nil || m.Seq == 0 {
+		s.logf("satori: channel %s of %s: %v", ch, session, err)
+		return channel.Message{}, false
+	}
+	told := "progress"
+	if d.Final {
+		told = "reply"
+	}
+	s.tell(m, told, origin)
+	return m, true
 }
 
 // ---- logins ----

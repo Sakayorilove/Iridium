@@ -118,9 +118,10 @@ func TestRecall(t *testing.T) {
 	if strings.Contains(all, "oops") || !strings.Contains(all, `"event":{"type":"recall","member":"u1","seq":1,"by":"Alice"}`) || strings.Count(all, `"content":`) != 2 {
 		t.Errorf("the log: %s", all)
 	}
+	// The agent's record is its own: what was taken back in a channel stays in it (docs/route.md).
 	var blocks BidiList[Message]
 	r.as("u1", "internal/block.list", map[string]any{"channel_id": "s1"}, &blocks)
-	if len(blocks.Data) != 1 || !strings.Contains(blocks.Data[0].Content, "fine") {
+	if len(blocks.Data) != 2 || !strings.Contains(blocks.Data[0].Content, "oops") {
 		t.Errorf("the record: %+v", blocks.Data)
 	}
 	if code, _ := r.as("u1", "message.delete", map[string]any{"channel_id": "s1", "message_id": "1"}, nil); code != 422 {

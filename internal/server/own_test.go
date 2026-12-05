@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +62,33 @@ func putOldSession(t *testing.T, cfg config.Config, path, work string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// shownIn are channel ch's messages in the database at path, not gone, but those an old
+// version marked as said in another channel (said_in, read by MoveOwn alone): as the page read
+// them before docs/route.md. before is unused, after the last number not wanted.
+func shownIn(t *testing.T, path, ch string, before, after int64, limit int) ([]store.ChannelMessage, error) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT channel, seq, author, name, kind, text, data, ref, origin, at FROM channel_messages
+		WHERE channel = ? AND seq > ? AND gone = 0 AND said_in = '' ORDER BY seq LIMIT ?`, ch, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.ChannelMessage
+	for rows.Next() {
+		var m store.ChannelMessage
+		if err := rows.Scan(&m.Channel, &m.Seq, &m.Author, &m.Name, &m.Kind, &m.Text, &m.Data, &m.Ref, &m.Origin, &m.At); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // rowsOf is every row of every table of the database at path, as text.
@@ -143,7 +169,7 @@ func TestOwnSessionMoved(t *testing.T) {
 	said := func(ch string, parts ...string) []store.ChannelMessage {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(30 * time.Millisecond) {
-			ms, err := st.ShownChannelMessages(ch, 0, 0, 1000)
+			ms, err := shownIn(t, path, ch, 0, 0, 1000)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +228,7 @@ func TestOwnSessionMoved(t *testing.T) {
 	} else if rowsOf(t, backup) != was {
 		t.Errorf("the copy made before is not the database as it was")
 	}
-	after, err := st.ShownChannelMessages(ch, 0, 0, 1000)
+	after, err := shownIn(t, path, ch, 0, 0, 1000)
 	if err != nil || len(after) != len(before) {
 		t.Fatalf("%d messages in the channel, %d in the session before (%v)", len(after), len(before), err)
 	}
@@ -211,11 +237,11 @@ func TestOwnSessionMoved(t *testing.T) {
 			t.Errorf("message %d: %s, was %s", i, line(after[i]), line(before[i]))
 		}
 	}
-	if own, err := st.ShownChannelMessages(old, 0, 0, 1000); err != nil || len(own) != 0 {
+	if own, err := shownIn(t, path, old, 0, 0, 1000); err != nil || len(own) != 0 {
 		t.Errorf("the session's own channel shows %d messages still (%v): %+v", len(own), err, own)
 	}
 	// The session Iridium only found is as it was.
-	if ms, err := st.ShownChannelMessages(foundSession, 0, 0, 1000); err != nil || len(ms) != 1 || st.OwnChannel(foundSession) != "" {
+	if ms, err := shownIn(t, path, foundSession, 0, 0, 1000); err != nil || len(ms) != 1 || st.OwnChannel(foundSession) != "" {
 		t.Errorf("the found session: %+v (%v), moved to %q", ms, err, st.OwnChannel(foundSession))
 	}
 	list := sessionsAt(t, c, d.base)
@@ -258,7 +284,7 @@ func TestOwnSessionMoved(t *testing.T) {
 	}
 	// What it wrote for that is marked as said there, a moment after it is said.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(30 * time.Millisecond) {
-		own, err := st.ShownChannelMessages(old, 0, 0, 1000)
+		own, err := shownIn(t, path, old, 0, 0, 1000)
 		if err == nil && len(own) == 0 {
 			break
 		}
@@ -296,7 +322,7 @@ func TestOwnSessionMoved(t *testing.T) {
 	if got := channels(); got != had || st.OwnChannel(old) != ch {
 		t.Errorf("a second start: channels %q (were %q), the session's %q (was %q)", got, had, st.OwnChannel(old), ch)
 	}
-	if ms, err := st.ShownChannelMessages(ch, 0, 0, 1000); err != nil || len(ms) != shown {
+	if ms, err := shownIn(t, path, ch, 0, 0, 1000); err != nil || len(ms) != shown {
 		t.Errorf("a second start: %d messages in the channel, %d before (%v)", len(ms), shown, err)
 	}
 }
@@ -413,7 +439,7 @@ func TestSpokenToSession(t *testing.T) {
 	said := func(ch, by string, parts ...string) {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(30 * time.Millisecond) {
-			ms, err := st.ShownChannelMessages(ch, 0, 0, 1000)
+			ms, err := st.ChannelMessages(ch, 0, 0, 1000)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -465,21 +491,9 @@ func TestSpokenToSession(t *testing.T) {
 	if st.OwnChannel(found) != ch {
 		t.Errorf("the channel kept for it: %q", st.OwnChannel(found))
 	}
-	// Its own channel is its record: what it held before, nothing of what was said in the
-	// channel made for it.
-	// What it wrote for the channel is marked as said there a moment after it is said: waited for.
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(30 * time.Millisecond) {
-		ms, err := st.ShownChannelMessages(found, 0, 0, 1000)
-		if err != nil || len(ms) == 0 {
-			t.Fatalf("its own channel, its record from before: %+v (%v)", ms, err)
-		}
-		i := slices.IndexFunc(ms, func(m store.ChannelMessage) bool { return strings.Contains(m.Text, "hello again") })
-		if i < 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("its own channel shows what was said in the channel made for it: %+v", ms[i])
-		}
+	// Nothing is written under the session's own id.
+	if ms, err := st.ChannelMessages(found, 0, 0, 1000); err != nil || len(ms) != 0 {
+		t.Errorf("written under the session: %+v (%v)", ms, err)
 	}
 	// Spoken to again: the same channel.
 	if code, r := sendAt(t, c, d.base, found, api.Send{Text: "and once more"}); code != 200 || r.Session != ch {

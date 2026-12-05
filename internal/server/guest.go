@@ -157,11 +157,11 @@ func (s *Server) wakeCheck(c caller, ch, t string) error {
 }
 
 // tellIn: an ask or error of session's agent is told in channel ch (docs/channels.md "提问"):
-// its own, and those it is in beside, but of a channel with a guest in it (restricted)
+// each it is in, but of a channel with a guest in it (restricted)
 // only one it was called in (or the one the input it works on came from), so that what it does
 // elsewhere is not shown there.
 func (s *Server) tellIn(session, ch string) bool {
-	return ch == session || !s.restricted(ch) || s.calls.in(session, ch) || s.workingFor(session) == ch
+	return !s.restricted(ch) || s.route.In(session, ch) || s.workingFor(session) == ch
 }
 
 // workingFor is the channel the input session's agent was handed last came from (handed, its
@@ -511,7 +511,7 @@ func readSlot(b []byte) inviteSlot {
 // inviteChannels are the channels an agent's invite need (of session) offers a guest: the
 // one it was called in, if a guest may enter it.
 func (s *Server) inviteChannels(session string) []string {
-	if ch := s.calls.current(session); ch != "" && s.grantable(ch) {
+	if ch := s.route.Current(session); ch != "" && s.grantable(ch) {
 		return []string{ch}
 	}
 	return nil

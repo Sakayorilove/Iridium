@@ -32,9 +32,6 @@ func (s *Service) written(channel string, base func(session string) string) erro
 		return err
 	}
 	_, own := s.Own(channel)
-	if !own {
-		s.Touch(channel)
-	}
 	end, err := s.st.ChannelEnd(channel)
 	if err != nil {
 		return err
