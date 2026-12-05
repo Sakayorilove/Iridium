@@ -55,7 +55,7 @@ type Server struct {
 	// choosing: the kinds whose choices are being asked for behind a reply (agentChoices), by
 	// choicesKey.
 	choosing sync.Map
-	// copyPiece, when set (tests), is told each piece a copy across machines wrote (copyPieces).
+	// copyPiece, when set (tests), is told each piece a copy across machines read (copyPieces).
 	copyPiece func(done int64)
 	// probeWait: how long agentChoices waits for a kind's models asked of the agent itself
 	// (session.ProbeModels) where no session of it said them; 0: probeWait.
@@ -63,8 +63,11 @@ type Server struct {
 
 	cfg config.Config
 	m   *session.Manager // this Iridium's own: its list, its agents, what is no one session's
-	// ss: every operation on one session, wherever it is (internal/sessions).
-	ss  sessions.Sessions
+	// ss: every operation on one session, wherever it is (internal/sessions): far, which says
+	// where; feed, this Iridium's sessions' notices for the Iridiums it runs sessions for.
+	ss   sessions.Sessions
+	far  *sessions.Router
+	feed *sessions.Feed
 	hub *hub.Hub
 
 	turns  origins    // whose turn each session runs (origin.go)
@@ -197,7 +200,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Server{cfg: cfg, m: m, ss: m, hub: h, st: m.Store(), files: newFiles(cfg, m, logf), logf: logf, terms: term.NewRegistry()}
+	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
+	s.wireSessions()
+	s.files = newFiles(cfg, s.ss, logf)
 	h.Set("terms", 0)
 	s.calls.st = s.st
 	s.calls.open()

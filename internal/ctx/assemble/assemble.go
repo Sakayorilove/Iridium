@@ -15,6 +15,7 @@
 package assemble
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -111,7 +112,9 @@ type Record struct {
 }
 
 // Record is what to keep of it, its text whole.
-func (in Injection) Record() Record { return Record{Kind: in.kind, Parts: in.Parts(), Text: in.String()} }
+func (in Injection) Record() Record {
+	return Record{Kind: in.kind, Parts: in.Parts(), Text: in.String()}
+}
 
 // piece is what a policy chooses: a fragment (text) with its slots' values, a part of ir's
 // help (help), words that are not Iridium's (words), or the parts of an Injection made before.
@@ -201,4 +204,37 @@ func build(kind Kind, pieces ...piece) (Injection, error) {
 		}
 	}
 	return in, nil
+}
+
+// wireInjection is an Injection as it crosses to another Iridium (internal/sessions): its kind,
+// and each part with its text.
+type wireInjection struct {
+	Kind  Kind       `json:"kind"`
+	Parts []wirePart `json:"parts,omitempty"`
+}
+
+type wirePart struct {
+	Part
+	Text string `json:"text"`
+}
+
+func (in Injection) MarshalJSON() ([]byte, error) {
+	w := wireInjection{Kind: in.kind}
+	for _, p := range in.parts {
+		w.Parts = append(w.Parts, wirePart{Part: p, Text: p.text})
+	}
+	return json.Marshal(w)
+}
+
+func (in *Injection) UnmarshalJSON(b []byte) error {
+	var w wireInjection
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	*in = Injection{kind: w.Kind}
+	for _, p := range w.Parts {
+		p.Part.text = p.Text
+		in.parts = append(in.parts, p.Part)
+	}
+	return nil
 }

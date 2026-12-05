@@ -19,6 +19,7 @@ import (
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/revive"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
 // Agents of another Iridium as members of channels here, without forwarding (docs/link.md
@@ -80,6 +81,7 @@ func (d *direct) drives(app string) bool {
 
 func (s *Server) directRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/link/agents", s.directAgents) // serverlink.AgentsPath
+	mux.HandleFunc("GET "+sessions.Path, s.linkSessions)
 	mux.HandleFunc("GET /v1/internal/link/pipe/{session}", s.directPipe)
 }
 
