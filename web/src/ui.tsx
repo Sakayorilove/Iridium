@@ -497,7 +497,7 @@ export function Switch({ on, onChange, label, disabled, className }: { on: boole
 const AGENT_NAME: Record<Agent, string> = { claude: "Claude", codex: "Codex", pi: "pi", dsh: "DeepSeek Harness", agy: "Antigravity" };
 /** A token count, short: 980, 12.3k, 4.5M. */
 export const tokens = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : `${n}`);
-export const agentName = (a: Agent) => AGENT_NAME[a] ?? a;
+export const agentName = (a: Agent) => AGENT_NAME[a] ?? ((a as string) === "link" ? "Iridium" : a);
 export const AGENTS: Agent[] = ["claude", "codex", "pi", "dsh", "agy"];
 
 /** An agent's mark, the only coloured thing in a row. */
@@ -505,6 +505,8 @@ export function Logo({ agent, size = 16, className }: { agent: Agent; size?: num
   const style: CSSProperties = { width: size, height: size };
   // No agent: a channel that is no session's (Session.bare), people talking (kumo, 2026-11-16: not #).
   if (!agent) return <UsersRound aria-hidden className={cn("shrink-0 text-ink-2", className)} style={style} strokeWidth={2} />;
+  // Another Iridium's agent (docs/link.md): that it is an Iridium's, the square mark.
+  if ((agent as string) === "link") return <IrMark size={size} className={cn("text-ink", className)} />;
   if (agent === "codex")
     return (
       <svg role="img" aria-label="Codex" viewBox={OPENAI_VIEWBOX} className={cn("shrink-0 text-ink", className)} style={style}>

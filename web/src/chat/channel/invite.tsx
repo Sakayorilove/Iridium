@@ -71,7 +71,7 @@ export { POPUP };
  *  words (all). A press goes on to the next. */
 export type Wake = "self" | "at" | "all";
 export const WAKES: Wake[] = ["self", "at", "all"];
-const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ message: { from: ["*"] } }] : w === "self" && me ? [{ message: { from: [me] } }] : []);
+export const wakeOn = (w: Wake, me?: string): Trigger[] => (w === "all" ? [{ message: { from: ["*"] } }] : w === "self" && me ? [{ message: { from: [me] } }] : []);
 
 /** Adds an agent to channel id and keeps the members it answers with; it says hello as it
  *  joins (greet; kumo, 2026-11-16). as: as a role (what

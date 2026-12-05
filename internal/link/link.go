@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"maps"
@@ -201,7 +200,7 @@ func (m *Manager) startLocked(id string) {
 	m.status[id] = &status{logins: map[string]string{}}
 	m.wg.Add(2)
 	go func() { defer m.wg.Done(); m.dial(ctx, id) }()
-	go func() { defer m.wg.Done(); m.follow(ctx, id) }()
+	go func() { defer m.wg.Done() }()
 }
 
 // List is the links as given out: no TOKEN.
@@ -648,107 +647,10 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 			case ask <- struct{}{}:
 			default:
 			}
-		case "message-created":
-			m.heard(sctx, id, ev, own)
-		case "interaction/button":
-			m.pressed(sctx, id, ev)
 		}
 		// How far it got, kept in memory; written with what it wrote, and as it stops.
 		m.change(id, false, func(l *Link) { l.SN = max(l.SN, ev.SN) })
 	}
-}
-
-// heard writes ev, a message of B's channel as one of the offered logins hears it, into that
-// channel's mirror here (made the first time): not one of this app's own logins' (what this
-// Iridium said there), not one written before (Mirror.Heard).
-func (m *Manager) heard(ctx context.Context, id string, ev satori.Event, own map[string]bool) {
-	if ev.Login == nil || ev.Login.User == nil || ev.Channel == nil || ev.Message == nil || ev.User == nil {
-		return
-	}
-	login, ch := ev.Login.User.ID, ev.Channel.ID
-	l, ok := m.get(id)
-	if !ok {
-		return
-	}
-	o, offered := l.offer(login)
-	if !offered || own[ev.User.ID] {
-		return
-	}
-	if _, ok := l.offer(ev.User.ID); ok {
-		return
-	}
-	if kind := kindOf(ev); kind != "" && kind != "user" && kind != "progress" && kind != "reply" {
-		return // asks, errors, B's own lines: not in this path
-	}
-	n, err := strconv.ParseInt(ev.Message.ID, 10, 64)
-	if err != nil || n <= 0 {
-		return
-	}
-	mir := l.mirror(ch, login)
-	if mir != nil && n <= mir.Heard {
-		return
-	}
-	app, err := m.local.Peer(l.App, l.Name)
-	if err != nil {
-		m.logf("link %s: B as an app here: %v", id, err)
-		return
-	}
-	if app != l.App {
-		m.change(id, true, func(l *Link) { l.App = app })
-	}
-	here := ""
-	if mir != nil && m.local.Exists(mir.Here) {
-		here = mir.Here
-	}
-	if here == "" {
-		mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		name := ev.Channel.Name
-		if name == "" {
-			name = l.Name
-		}
-		here, err = m.local.Mirror(mctx, app, name, o)
-		cancel()
-		if err != nil {
-			m.logf("link %s: a channel here for %s: %v", id, ch, err)
-			return
-		}
-		m.logf("link %s: B's channel %s as %s hears it is %s here", id, ch, login, here)
-		m.change(id, true, func(l *Link) {
-			if mm := l.mirror(ch, login); mm != nil {
-				mm.Here, mm.Sent = here, 0
-				return
-			}
-			l.Mirrors = append(l.Mirrors, Mirror{Channel: ch, Login: login, Here: here})
-		})
-	}
-	// The channel just made: its agent has its name a moment after (the first call of all was
-	// words to nobody, 2026-12-05).
-	for i := 0; i < 50 && m.local.Nick(here) == "" && ctx.Err() == nil; i++ {
-		time.Sleep(100 * time.Millisecond)
-	}
-	content := ev.Message.Content
-	// A seat woken by more than its @ (seat.go): what wakes it is said to it by name.
-	if _, wake, ok := Seat(login); ok && wakes(wake, ev.User.ID, kindOf(ev)) && !strings.Contains(content, `<at id="`+html.EscapeString(login)+`"`) {
-		content = `<at id="` + html.EscapeString(login) + `"/> ` + content
-	}
-	text := FromB(content, login, m.local.Nick(here))
-	if strings.TrimSpace(text) != "" {
-		m.userFace(ctx, l, login, app, ev.User.ID)
-		name := ev.User.Name
-		if name == "" {
-			name = ev.User.ID
-		}
-		if err := m.local.Speak(ctx, app, here, ev.User.ID, name, text, inputID(id, ch, login, n)); err != nil {
-			m.logf("link %s: B's message %s/%d here: %v", id, ch, n, err)
-			return
-		}
-	}
-	m.change(id, true, func(l *Link) {
-		if mm := l.mirror(ch, login); mm != nil {
-			mm.Heard = max(mm.Heard, n)
-		}
-		l.SN = max(l.SN, ev.SN)
-	})
 }
 
 // pressed: someone at B pressed a button of a message one of the offered logins wrote there
@@ -953,11 +855,6 @@ func (m *Manager) showFaces(ctx context.Context, id string, peer bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	// It takes seats (seat.go): said at each connection, B keeps it while it runs. An older B
-	// has no such route.
-	if peer {
-		_ = m.sendB(ctx, l, http.MethodPost, "/v1/internal/me/far", "application/json", []byte("{}"))
-	}
 	if img := m.local.Face(); len(img) > 0 && m.faceNew(id+" own", img) {
 		body, _ := json.Marshal(map[string]string{"avatar": base64.StdEncoding.EncodeToString(img)})
 		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {

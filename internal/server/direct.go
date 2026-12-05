@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/session"
 )
 
 // Agents of another Iridium as members of channels here, without forwarding (docs/link.md
@@ -75,7 +76,7 @@ func (d *direct) drives(app string) bool {
 }
 
 func (s *Server) directRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+serverlink.AgentsPath, s.directAgents)
+	mux.HandleFunc("GET /v1/internal/link/agents", s.directAgents) // serverlink.AgentsPath
 	mux.HandleFunc("GET /v1/internal/link/pipe/{session}", s.directPipe)
 }
 
@@ -259,6 +260,10 @@ func (x linkLocal) Drive(ctx context.Context, app, id string, o serverlink.Offer
 	if err := s.st.Keep(drivesKey(app, id), here); err != nil {
 		return "", err
 	}
+	if err := s.st.Keep(session.DrivenKey+here, app+"/"+id); err != nil {
+		return "", err
+	}
+	s.m.Refresh([]string{here})
 	if name := open.Channel; name != "" {
 		if err := s.patch(ctx, here, api.SessionPatch{Name: &name}); err != nil {
 			s.logf("server: session %s driven for a link: its name: %v", here, err)

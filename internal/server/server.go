@@ -133,7 +133,6 @@ type Server struct {
 	goneOn goOns            // the paused messages a person went on with (channels.go goOn)
 
 	viewers viewers // who is looking at each channel now (channels.go)
-	far     farApps // the Iridiums linked that take seats (far.go)
 	dms     dms     // the channels that are two people's (channels.go)
 	calls   calls   // the channels each agent was called in by a subscription (channels.go)
 	// joining: the sessions started for a channel and not in it yet, each with that channel
@@ -342,7 +341,6 @@ func (s *Server) Handler(local bool) http.Handler {
 	s.sessionRoutes(mux)
 	s.channelRoutes(mux) // channels.go
 	s.linkRoutes(mux)    // links.go
-	s.farRoutes(mux)     // far.go
 	s.directRoutes(mux)  // direct.go
 	s.joinedRoutes(mux)  // joined.go
 	s.voiceRoutes(mux)

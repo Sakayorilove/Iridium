@@ -1680,19 +1680,6 @@ export interface StartPublic {
 export interface PublicAnswer {
   host: string;
 }
-/**
- * NewFar seats an agent of another Iridium in a channel (POST internal/channels/{id}/far): App,
- * that Iridium as an app here; Login, one of what it shares (App.Shares); Nick, what the agent
- * is called in the channel (none: the login's name; taken there, numbered); Wake, what wakes it
- * beside its @: "at" (nothing, the default), "self" (what the one adding it says) or "all"
- * (what any person there says).
- */
-export interface NewFar {
-  app: string;
-  login: string;
-  nick?: string;
-  wake?: string;
-}
 
 //////////
 // source: channels.go
@@ -1771,6 +1758,12 @@ export interface NewMember {
   attach?: string;
   nick?: string;
   on?: Trigger[];
+  /**
+   * App, Login: with agent "link", an agent another Iridium runs (docs/link.md "无转发"): that
+   * Iridium as an app here, and the login it shares.
+   */
+  app?: string;
+  login?: string;
   /**
    * Role: start it as this role (its id or name): the role's agent, model, preset and card,
    * where the fields above say nothing; its effort and mode are these fields' or the agent's

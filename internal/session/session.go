@@ -95,7 +95,7 @@ var (
 
 type Manager struct {
 	o      Options
-	watch  watchers // who else hears a session's agent (watch.go)
+	watch  watchers    // who else hears a session's agent (watch.go)
 	att    attachments // what is attached to sessions' pages (attach.go)
 	hints  hints       // Iridium's lines waiting for an agent's next message (hints.go)
 	shell  shells      // command lines run at sessions' machines (shell.go)
@@ -590,6 +590,10 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 	return h.stop(ctx)
 }
 
+// DrivenKey is the prefix of the kept note of a session that drives an agent for another
+// Iridium: "driven:<session>", its value whose and which session there.
+const DrivenKey = "driven:"
+
 // List is the hosted sessions, then those the Discovery found that Iridium does not host,
 // pinned first, then the most recent: by the key one was dragged to, else its last activity.
 func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
@@ -606,8 +610,15 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 	vis := m.visibility()
 	out := make([]api.Session, 0, len(hosted))
 	seen := map[string]bool{}
+	// One that drives an agent for another Iridium's channel (DrivenKey) is no row here: the
+	// channel it works in is that Iridium's (docs/link.md "无转发").
+	driven, _ := m.o.Store.KeptUnder(DrivenKey)
 	for _, h := range hosted {
 		as := h.discoveredAs()
+		if driven[DrivenKey+h.id] != "" {
+			seen[h.id], seen[as] = true, true
+			continue
+		}
 		out = append(out, m.elsewhere(h.summary(over[h.id], !h.shownIn(vis)), as))
 		// A hosted Codex session is on disk under its thread: listed once, as hosted.
 		seen[h.id], seen[as] = true, true

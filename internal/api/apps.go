@@ -718,15 +718,3 @@ type StartPublic struct {
 type PublicAnswer struct {
 	Host string `json:"host"`
 }
-
-// NewFar seats an agent of another Iridium in a channel (POST internal/channels/{id}/far): App,
-// that Iridium as an app here; Login, one of what it shares (App.Shares); Nick, what the agent
-// is called in the channel (none: the login's name; taken there, numbered); Wake, what wakes it
-// beside its @: "at" (nothing, the default), "self" (what the one adding it says) or "all"
-// (what any person there says).
-type NewFar struct {
-	App   string `json:"app"`
-	Login string `json:"login"`
-	Nick  string `json:"nick,omitempty"`
-	Wake  string `json:"wake,omitempty"`
-}

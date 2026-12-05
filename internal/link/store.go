@@ -235,14 +235,6 @@ func (l Link) view() View {
 func (l Link) offer(login string) (Offer, bool) {
 	i := slices.IndexFunc(l.Offered, func(o Offer) bool { return o.Login == login })
 	if i < 0 {
-		// A seat of an offered login (seat.go): that offer, heard and spoken as the seat.
-		if base, _, ok := Seat(login); ok {
-			if j := slices.IndexFunc(l.Offered, func(o Offer) bool { return o.Login == base }); j >= 0 {
-				o := l.Offered[j]
-				o.Login = login
-				return o, true
-			}
-		}
 		return Offer{}, false
 	}
 	return l.Offered[i], true

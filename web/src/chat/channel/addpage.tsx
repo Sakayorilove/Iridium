@@ -21,7 +21,7 @@ import { errText, toast } from "../../toast";
 import { agentName, AGENTS, Avatar, cn, IconKey, Logo, PeerFace, ServerFace } from "../../ui";
 import { choicesQ, draftDefault, draftEffort, HERE, pickedEffort } from "../choices";
 import { useMembers } from "./gate";
-import { useAdd, WAKES, type Wake } from "./invite";
+import { useAdd, wakeOn, WAKES, type Wake } from "./invite";
 import { memberError } from "./key";
 import { intendChoices } from "./pick";
 import { hasApp, hasLogin, isSeat, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
@@ -260,11 +260,12 @@ function Far({ id, app, logins, wake, setWake }: { id: string; app: App; logins:
   const [tail, setTail] = useState(hex4);
   const byDefault = sel ? `${nameOf(sel)}-${tail}` : "";
   const [busy, setBusy] = useState(false);
+  const me = useMembers(id)?.me;
   const go = async () => {
     if (!sel) return;
     setBusy(true);
     try {
-      qc.setQueryData<ChannelMembers>(["members", id], await api.addFar(id, { app: app.id, login: sel.id, nick: nick.trim() || byDefault, wake }));
+      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { agent: "link" as Agent, app: app.id, login: sel.id, nick: nick.trim() || byDefault, on: wakeOn(wake, me), greet: true }));
       void qc.invalidateQueries({ queryKey: ["apps"] });
       setNick("");
       setTail(hex4());
