@@ -389,6 +389,9 @@ export const api = {
   /** A command (/compact) to one agent of channel ch, member its member ("agent:<session>"):
    *  "@nick /compact" said there, its alone (docs/channels.md "叫起谁"). */
   command: (ch: string, member: string, command: string): Promise<SendReply> => api.send(ch, command, undefined, undefined, undefined, `<at id="${escapeSatori(member)}"/> ${escapeSatori(command)}`),
+  /** Takes back what was said in channel ch while it waits for its agents (Satori's message.delete):
+   *  a message by its number (recalled for everyone), a command by the id its send gave. */
+  takeBack: (ch: string, id: string) => sat<object>("message.delete", { channel_id: ch, message_id: id }),
   /** A message: it joins a running turn (queued in the reply: a command).
    *  attachments: upload refs. input: its id, chosen here (a UUID): the transcript's block has it
    *  as it comes, before the answer; lost on the way, the send goes again under it, never twice.

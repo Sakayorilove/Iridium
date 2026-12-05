@@ -486,6 +486,31 @@ func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may fu
 	return n, nil
 }
 
+// Unqueue takes back input, a command said in channel ch to one of its agents (Command: no
+// message of the channel; message.create named it by its input) while it still waits in that
+// agent's queue. may: the caller may wake that agent. The agent it waited for; "" where none of
+// ch's agents has it waiting (taken already, or no such command).
+func (r *Relay) Unqueue(ch, input string, may func(agent string) error) (string, error) {
+	if input == "" {
+		return "", nil
+	}
+	for _, id := range r.log.Agents(ch) {
+		st, err := r.ss.State(id)
+		if err != nil || !slices.ContainsFunc(st.Queue, func(q api.Queued) bool { return q.ID == input && q.Channel == ch && q.Seq == 0 }) {
+			continue
+		}
+		if err := may(id); err != nil {
+			return "", err
+		}
+		if err := r.ss.DeleteQueued(id, input); err != nil {
+			return "", err
+		}
+		r.host.UnnoteInput(input)
+		return id, nil
+	}
+	return "", nil
+}
+
 // givenWith is given, what an agent gets for message seq of a channel ("#seq: " and the words
 // old, then the channel's context), with the words text in old's place.
 func givenWith(given string, seq int64, old, text string) string {

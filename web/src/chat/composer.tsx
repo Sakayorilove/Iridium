@@ -529,6 +529,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       // turn's lamp says it.
       sent.gone = r.command && !r.queued;
       sent.seq = r.seq;
+      sent.to = r.to;
     } catch (e) {
       sent.failed = errText(e);
     }

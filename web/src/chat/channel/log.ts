@@ -238,6 +238,13 @@ export class ChannelLog {
     this.version++;
   }
 
+  /** A bubble that will never be a message (a command done with, or taken back) going: it fades
+   *  where it stood (Sent.leaving), then is let go (unsend). */
+  leave(s: Sent) {
+    s.leaving = true;
+    this.version++;
+  }
+
   /** A failed one let go. */
   unsend(s: Sent) {
     this.sent = this.sent.filter((x) => x !== s);

@@ -13,10 +13,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
-import { firstScreen, fresh, freshState, isWhole, stateAhead, type Sent } from "../../chats";
+import { commandDone, firstScreen, fresh, freshState, isWhole, QUEUE_LAG, stateAhead, type Sent } from "../../chats";
 import { LOCAL_ME, useApps, useMe, useManages, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
-import { pushIn, pushing } from "../../motion";
+import { motion, pushIn, pushing } from "../../motion";
 import { openUsage, type UsageAt } from "../../route";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
@@ -24,7 +24,7 @@ import { PULL } from "../../sheet";
 import { getCarried, onCarried, setCarried, useCarried, useConfirms, useList, useListRow, useSession } from "../../store";
 import { also, carries, events, opened, type SatoriEvent } from "../../stream";
 import { errText, toast } from "../../toast";
-import { agentName, cn, lampOf, PopSurface, ServerFace } from "../../ui";
+import { agentName, cn, lampOf, PopSurface, ServerFace, useEver } from "../../ui";
 import { useSecret } from "../../secrets";
 import { AskLine, Asks } from "../asks";
 import { placeDropped } from "../at";
@@ -42,7 +42,7 @@ import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
 import { ChannelSplash } from "../../splash/splash";
 import { FarWork, WorkLine } from "../work";
-import { askQueue, quoteAt, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
+import { askQueue, quoteAt, waitingSeqs, watchExtra, type AgentRow, type Did, type Msg, type Work, eventParts, personName, type EventWords } from "./lib";
 import { channelLog } from "./log";
 import { doneBefore, openAsks, readMarks, type Group, type Person } from "./rows";
 import { lendActs } from "./menu";
@@ -234,6 +234,13 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     log.answered(x);
     changed();
   };
+  // A bubble that will never be a message going: it fades where it stood, then is let go.
+  const leave = (x: Sent) => {
+    if (x.leaving) return;
+    log.leave(x);
+    changed();
+    setTimeout(() => (log.unsend(x), changed()), motion.fade());
+  };
   const retry = async (x: Sent) => {
     x.failed = undefined;
     x.at = undefined;
@@ -321,6 +328,20 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const i = sessions.indexOf(session);
     return i >= 0 ? states[i] : undefined;
   };
+  // A command sent from here (Sent.to) never becomes a message: its bubble goes once it is done
+  // with (chats.ts commandDone), as its agent takes it from the queue or as it is answered. One
+  // answered as kept but not yet seen in the queue is looked at again once the state has had time.
+  useEffect(() => {
+    let again = Infinity;
+    for (const x of log.sent) {
+      if (!x.to || x.leaving) continue;
+      if (commandDone(x, !!x.input && !!stateAt(x.to)?.queue?.some((q) => q.id === x.input))) leave(x);
+      else if (x.queued && !x.waited && x.at !== undefined) again = Math.min(again, x.at + QUEUE_LAG - Date.now());
+    }
+    if (again === Infinity) return;
+    const t = setTimeout(changed, Math.max(0, again) + 50);
+    return () => clearTimeout(t);
+  });
   const bars = (session: string) => {
     const a = agents.find((x) => x.session === session);
     return a ? <AgentBars a={a} st={stateAt(session)} /> : null;
@@ -442,12 +463,21 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   const full = useManages();
   useEffect(() => void (!hold && lendWork(id, { agents, stateAt, msgs: log.msgs, jump, may: may && full, solo: !!solo })));
   useEffect(() => () => unlendWork(id), [id]);
-  // A bubble of what was sent from here, not yet its message.
+  // A bubble of what was sent from here, not yet its message. A command ("@nick /compact": no
+  // message of the channel) its agent keeps for the turn's end may be taken back while it waits.
   const pending = (x: Sent, bare: boolean) => (
     <Pending
       s={x}
       who={yours(self)}
       bare={bare}
+      withdraw={
+        x.to && x.input
+          ? {
+              on: !!stateAt(x.to)?.queue?.some((q) => q.id === x.input),
+              press: () => api.takeBack(id, x.input!).then(() => leave(x)),
+            }
+          : undefined
+      }
       words={<NickWords text={msgWords(x).words} />}
       quote={x.quote !== undefined ? <Quoted n={x.quote} q={quoted(x.quote)} channel={id} jump={jump} /> : undefined}
       bubbleRef={(el) => void (el ? bubbles.current.set(x.key, el) : bubbles.current.delete(x.key))}
@@ -529,8 +559,13 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // What the rows call, the latest of it behind functions that stay the same, and the agents and
   // their strips as what they say: a group is drawn again for its own change alone, not for each
   // piece of another's draft (GroupView; a long channel streamed at a few frames a second).
-  const latest = useRef({ who, call, quoting, editingMsg, quoted, bars, fold, old, jump, pending });
-  latest.current = { who, call, quoting, editingMsg, quoted, bars, fold, old, jump, pending };
+  // Your messages still waiting in their agents' queues (none has taken them yet): each with its
+  // key to take it back (said.tsx WithdrawKey), gone as the last agent takes it.
+  const waitSig = waitingSeqs(id, agents.map((a) => stateAt(a.session)?.queue));
+  const waits = useMemo(() => new Set(waitSig.split(",").filter(Boolean).map(Number)), [waitSig]);
+  const withdraw = (n: number) => api.takeBack(id, String(n));
+  const latest = useRef({ who, call, quoting, editingMsg, quoted, bars, fold, old, jump, pending, withdraw });
+  latest.current = { who, call, quoting, editingMsg, quoted, bars, fold, old, jump, pending, withdraw };
   const fx = useMemo(() => {
     const l = () => latest.current;
     return {
@@ -544,6 +579,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
       old: (m: Msg) => l().old(m),
       jump: (n: number) => l().jump(n),
       pending: (x: Sent, bare: boolean) => l().pending(x, bare),
+      withdraw: (n: number) => l().withdraw(n),
     };
   }, []);
   const agentsSig = JSON.stringify(agents);
@@ -578,11 +614,11 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
             {/* What is picked: a plate under each run of it (pickplates.tsx). */}
             {picked && <PickPlates picked={picked} />}
             {!hold && (
-              <LazyRows owner={log} rows={groups} same={sameRow} place={entry.place} className="relative flex min-w-0 flex-col">
+              <LazyRows owner={log} rows={groups} same={sameRow} place={entry.place} leaving={goes} className="relative flex min-w-0 flex-col">
                 {(g) => (
                  <>
                   {g.mark !== undefined && <TimeMark at={g.mark} />}
-                  <GroupView g={g} channel={id} agents={rowAgents} who={fx.who} record={record} call={fx.call} may={may} quote={may ? fx.quoting : undefined} edit={may ? fx.editing : undefined} quoted={fx.quoted} bars={fx.bars} barsSig={barsSig} fold={fx.fold} old={fx.old} olds={olds} jump={fx.jump} wrote={log.wrote} born={log.born} hidden={hidden} pending={fx.pending} />
+                  <GroupView g={g} channel={id} agents={rowAgents} who={fx.who} record={record} call={fx.call} may={may} quote={may ? fx.quoting : undefined} edit={may ? fx.editing : undefined} quoted={fx.quoted} bars={fx.bars} barsSig={barsSig} fold={fx.fold} old={fx.old} olds={olds} jump={fx.jump} wrote={log.wrote} born={log.born} hidden={hidden} pending={fx.pending} waits={may ? waits : undefined} withdraw={fx.withdraw} />
                   {/* In the gap under it, over nothing: coming late, it moves nothing (docs/前端设计规范.md). */}
                   {SHOW_READS && marks.has(g.key) && <ReadMarks readers={marks.get(g.key)!} agents={agents} />}
                  </>
@@ -846,7 +882,7 @@ function blockFor(m: Msg, agents: AgentRow[]): Block {
  *  agents). wrote: the messages this page saw written, drawn so to their end and never folded of
  *  themselves. hidden: those whose count of what was done before them is the line of the one
  *  before (rows.ts doneBefore). */
-type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string, name?: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; bars: (session: string) => ReactNode; barsSig?: string; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; pending?: (x: Sent, bare: boolean) => ReactNode };
+type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Msg) => boolean; olds?: ReadonlySet<number>; jump?: (n: number) => void; g: Group<Sent>; channel: string; agents: AgentRow[]; who: Who; record: (session: string, name?: string) => void; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; bars: (session: string) => ReactNode; barsSig?: string; wrote?: ReadonlySet<number>; hidden?: ReadonlySet<number>; pending?: (x: Sent, bare: boolean) => ReactNode; waits?: ReadonlySet<number>; withdraw?: (n: number) => Promise<unknown> };
 
 /** Whether a group draws the same: its rows the same messages (the log keeps a message not changed
  *  the same object), the sets it reads saying the same of its messages, the rest the same values.
@@ -854,7 +890,7 @@ type GroupProps = { born?: Set<number>; fold?: (m: Msg) => boolean; old?: (m: Ms
 function sameGroup(a: GroupProps, b: GroupProps): boolean {
   if (b.g.lines.some((l) => l.sent)) return false;
   for (const k of Object.keys(b) as (keyof GroupProps)[]) {
-    if (k === "g" || k === "hidden" || k === "olds" || a[k] === b[k]) continue;
+    if (k === "g" || k === "hidden" || k === "olds" || k === "waits" || a[k] === b[k]) continue;
     return false;
   }
   if (a.g !== b.g) {
@@ -865,15 +901,18 @@ function sameGroup(a: GroupProps, b: GroupProps): boolean {
     }
   }
   if (!a.olds !== !b.olds) return false;
-  for (const l of b.g.lines) if (l.m && (a.hidden?.has(l.m.n) !== b.hidden?.has(l.m.n) || a.olds?.has(l.m.n) !== b.olds?.has(l.m.n))) return false;
+  for (const l of b.g.lines) if (l.m && (a.hidden?.has(l.m.n) !== b.hidden?.has(l.m.n) || a.olds?.has(l.m.n) !== b.olds?.has(l.m.n) || !!a.waits?.has(l.m.n) !== !!b.waits?.has(l.m.n))) return false;
   return true;
 }
+
+/** Whether a group is all going: bubbles leaving alone (log.ts leave), its whole row fades. */
+const goes = (g: Group<Sent>) => g.lines.length > 0 && g.lines.every((l) => !!l.sent?.leaving);
 
 /** Whether a group is what it was when its row's height was taken (lazyrows.tsx): its rows the
  *  same ones, under the same head and time. */
 const sameRow = (a: Group<Sent>, b: Group<Sent>) => a.key === b.key && a.author === b.author && a.bare === b.bare && a.mark === b.mark && a.lines.length === b.lines.length && a.lines.every((x, i) => x.key === b.lines[i]!.key && x.m === b.lines[i]!.m && x.sent === b.lines[i]!.sent);
 
-export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, pending }: GroupProps) {
+export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, pending, waits, withdraw }: GroupProps) {
   const a = g.author;
   // Its own row of the list alone: not drawn again as any other session changes.
   const listed = useListRow(a?.kind === "agent" ? a.session : undefined);
@@ -882,7 +921,13 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   if (!a || a.kind === "person")
     return (
       <Run className="flex flex-col gap-1.5">
-        {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} edit={edit} quoted={quoted} old={old} jump={jump} /> : l.sent ? <div key={l.key}>{pending?.(l.sent, i > 0 || !!g.bare)}</div> : null))}
+        {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} edit={edit} quoted={quoted} old={old} jump={jump} waits={!!waits?.has(l.m.n)} withdraw={withdraw} /> : l.sent ? (
+            // Going (a command done with, or taken back): it fades where it stood, its room and the
+            // gap over it given up at once; the whole row does where it is all that goes (goes).
+            <div key={l.key} aria-hidden={(l.sent.leaving && !goes(g)) || undefined} className={l.sent.leaving && !goes(g) ? "g-depart [--depart-gap:0.375rem]" : undefined}>
+              {pending?.(l.sent, i > 0 || !!g.bare)}
+            </div>
+          ) : null))}
       </Run>
     );
   if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} agents={agents} quote={quote} quoted={quoted} old={old} jump={jump} />;
@@ -968,7 +1013,8 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
 
 /** A person's message: a bubble, or a letter (another session's ir, a plugin, a peer); bare: under
  *  the head of the one before it from the same sender. */
-function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
+/** waits: it waits in its agents' queues still, none has taken it: yours may be taken back (withdraw). */
+function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, old, jump, waits, withdraw }: { m: Msg; a: Extract<Msg["author"], { kind: "person" }>; bare: boolean; channel: string; who: Who; call: (nick: string) => void; may: boolean; quote?: (m: Msg) => void; edit?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void; waits?: boolean; withdraw?: (n: number) => Promise<unknown> }) {
   const by = who(a);
   const w = msgWords(m);
   // Its files; those its forwards' messages carry are drawn in the forward, not under it.
@@ -979,6 +1025,8 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
   const far = !!m.far && !by.mine;
   const wrote = useRef(false);
   if (m.writing) wrote.current = true;
+  // Its key to take it back made once it has waited, kept to fade out as it is taken.
+  const waited = useEver(!!waits && by.mine);
   const said = !!w.words.trim();
   // Its ask, carried here: its card while open, a line once over, as an agent's own here.
   const asks = far && !!(m.ask || m.asked);
@@ -1028,6 +1076,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
                 flow={flow === undefined || flow === null ? flow : wrap(flow)}
                 foot={foot}
                 quote={over}
+                withdraw={waited && withdraw ? { on: !!waits, press: () => withdraw(m.n) } : undefined}
                 menu={by.mine ? undefined : (at, close) => <PersonMenu user={a.id} name={a.name} call={may ? call : undefined} at={at} close={close} />}
                 card={<PersonCard user={a.id} name={a.name} avatar={by.who.avatar} dm={!by.mine} call={may && !by.mine ? call : undefined} />}
               >

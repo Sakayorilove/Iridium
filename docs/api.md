@@ -182,7 +182,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `POST /v1/internal/sessions/{id}/queue/{input}/steer` | → `{ok}` | 这一条马上发，并进正在跑的回合（没有就开新回合） |
 | `POST /v1/internal/sessions/{id}/continue` | → `{ok}` | 放开暂停的队列：没有回合在跑就马上发，否则等这个回合结束 |
 
-改这一条、删这一条：经频道里叫它的那条，Satori 的 `message.update`、`message.delete`（`channel_id` 是频道，`message_id` 是编号），还在队列里的副本跟着改、撤（2026-12-06：不再收会话 ID 加输入 ID）。频道里给 agent 的命令（`@称呼 /compact`）不是频道的消息，在队列里只能插话。插话、继续仍是上面两条（网页不再用）。
+改这一条、删这一条：经频道里叫它的那条，Satori 的 `message.update`、`message.delete`（`channel_id` 是频道，`message_id` 是编号），还在队列里的副本跟着改、撤（2026-12-06：不再收会话 ID 加输入 ID）。频道里给 agent 的命令（`@称呼 /compact`）不是频道的消息，在队列里能插话，或 `message.delete` 撤下（`message_id` 是发它时回的 ID），不能改。`queue[]` 的 `channel`、`seq`：它是哪个频道的第几条（`seq` 没有：那个频道里说的命令），存在 `inputs` 表（迁移 67）；网页据此在自己那条的左下角画撤回键（`docs/前端设计规范.md`“撤回键”）。插话、继续仍是上面两条（网页不再用）。
 
 ## 命令
 

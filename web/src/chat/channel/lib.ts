@@ -4,7 +4,7 @@
 // (internal/deliver Mentions) and put into the composer; the agents listed under a channel's row;
 // a channel's lamp.
 import type { Asked, AskAnswer, ChannelMessage } from "../../api/client";
-import type { Agent, Device, FileRef, Session, Status, Trigger, Ask } from "../../api/types.gen";
+import type { Agent, Device, FileRef, Queued as QueuedInput, Session, Status, Trigger, Ask } from "../../api/types.gen";
 import { blockOf } from "../../satori";
 import { onOf, recvOf, scriptOfUser } from "./scripts";
 
@@ -512,3 +512,9 @@ export function givenTurn(text: string): GivenTurn | null {
   const context = m[3]!.replace(/\n?<\/channel-context>/, "").trim();
   return { seq: Number(m[1]), words: m[2]!, context, ...(c ? { channel: { id: c[2] ?? "", name: c[1]! } } : {}) };
 }
+
+/** The numbers of channel ch's messages still waiting in its agents' queues (none of those it was
+ *  given to has taken it yet: api.Queued's channel, seq), as one string, the same for the same: a
+ *  command said there (seq none) is no message of it. */
+export const waitingSeqs = (ch: string, queues: (readonly QueuedInput[] | undefined)[]) =>
+  [...new Set(queues.flatMap((q) => (q ?? []).flatMap((x) => (x.channel === ch && x.seq ? [x.seq] : []))))].sort((a, b) => a - b).join(",");

@@ -14,6 +14,11 @@ type Queued struct {
 	FromDevice   Device `json:"fromDevice,omitempty"` // a browser's device (Block.FromDevice)
 	Paused       bool   `json:"paused,omitempty"`
 	At           int64  `json:"at"`
+	// Channel, Seq: the channel it was said in and the number of its message there, which a page
+	// draws as waiting and may take back (message.delete); Seq 0: a command said there
+	// ("@nick /compact"), no message of the channel, taken back by the id message.create gave it.
+	Channel string `json:"channel,omitempty"`
+	Seq     int64  `json:"seq,omitempty"`
 }
 
 // ContextSummary is how full a session's context window was, without the parts.

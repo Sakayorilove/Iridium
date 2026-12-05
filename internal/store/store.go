@@ -503,6 +503,11 @@ var schema = []string{
 	// its transcript (internal/cliusage), its rows told apart (source 'cli', the terminal), and
 	// how far each transcript is read.
 	cliUsageSchema,
+	// 67: what a queued input carries (docs/api.md "待发队列"): the channel it was said in and the
+	// number of its message there (0: a command, "@nick /compact", no message of the channel), so
+	// a page can tell its message waits and take it back.
+	`ALTER TABLE inputs ADD COLUMN channel TEXT NOT NULL DEFAULT '';
+	ALTER TABLE inputs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
@@ -892,6 +897,10 @@ type Input struct {
 	Text     string
 	State    string // queued, paused, sent
 	Created  int64
+	// Channel, Seq: the channel it was said in and its message's number there (0: a command to
+	// the agent, no message of the channel); "" for none (session.Call).
+	Channel string
+	Seq     int64
 }
 
 func (s *Store) AddInput(in Input) error {
@@ -902,8 +911,8 @@ func (s *Store) AddInput(in Input) error {
 	if in.State == "sent" {
 		sent = in.Created
 	}
-	_, err := s.db.Exec(`INSERT INTO inputs (id, session, terminal, login, tag, device, text, state, created_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		in.ID, in.Session, in.Terminal, in.Login, in.Tag, in.Device, in.Text, in.State, in.Created, sent)
+	_, err := s.db.Exec(`INSERT INTO inputs (id, session, terminal, login, tag, device, text, state, created_at, sent_at, channel, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		in.ID, in.Session, in.Terminal, in.Login, in.Tag, in.Device, in.Text, in.State, in.Created, sent, in.Channel, in.Seq)
 	return err
 }
 
@@ -937,7 +946,7 @@ func (s *Store) Sender(id string) (terminal, tag string, ok bool) {
 
 // Queued is the session's inputs not sent yet, oldest first.
 func (s *Store) Queued(session string) ([]Input, error) {
-	rows, err := s.db.Query(`SELECT id, session, terminal, login, tag, device, text, state, created_at FROM inputs WHERE session = ? AND state != 'sent' ORDER BY created_at, rowid`, session)
+	rows, err := s.db.Query(`SELECT id, session, terminal, login, tag, device, text, state, created_at, channel, seq FROM inputs WHERE session = ? AND state != 'sent' ORDER BY created_at, rowid`, session)
 	if err != nil {
 		return nil, err
 	}
@@ -945,7 +954,7 @@ func (s *Store) Queued(session string) ([]Input, error) {
 	var out []Input
 	for rows.Next() {
 		var in Input
-		if err := rows.Scan(&in.ID, &in.Session, &in.Terminal, &in.Login, &in.Tag, &in.Device, &in.Text, &in.State, &in.Created); err != nil {
+		if err := rows.Scan(&in.ID, &in.Session, &in.Terminal, &in.Login, &in.Tag, &in.Device, &in.Text, &in.State, &in.Created, &in.Channel, &in.Seq); err != nil {
 			return nil, err
 		}
 		out = append(out, in)
