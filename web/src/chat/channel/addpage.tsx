@@ -71,12 +71,12 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 export function AddPage({ id, open, onOpenChange }: { id: string; open: boolean; onOpenChange: (o: boolean) => void }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <FileWindow className="@container h-[min(640px,86dvh)] sm:h-[min(720px,90dvh)]">{open && <Body id={id} />}</FileWindow>
+      <FileWindow className="@container h-[min(640px,86dvh)] sm:h-[min(720px,90dvh)]">{open && <Body id={id} done={() => onOpenChange(false)} />}</FileWindow>
     </Dialog.Root>
   );
 }
 
-function Body({ id }: { id: string }) {
+function Body({ id, done }: { id: string; done: () => void }) {
   useLang();
   const d = useApps().data;
   const [el, setEl] = useState<HTMLDivElement | null>(null);
@@ -91,9 +91,10 @@ function Body({ id }: { id: string }) {
   }, [el]);
   const peers = (d?.apps ?? []).filter((a) => a.type === "iridium");
   const bots = (d?.apps ?? []).filter((a) => a.type !== "iridium" && !isComputer(a));
-  // Narrow: the list first, what is chosen its next page. Wide: this Iridium chosen at first.
-  const [sel, setSel] = useState<string | null>(null);
-  const at = sel ?? (wide ? LOCAL : null);
+  // This Iridium chosen at first, narrow or wide (kumo, 2026-12-05: most add one of its own); narrow,
+  // 返回 shows the list.
+  const [sel, setSel] = useState<string | null>(LOCAL);
+  const at = sel;
   const peer = peers.find((a) => a.id === at);
   const members = useMembers(id);
   // The channel's first agent is woken by the one adding it; one after, by its @ alone.
@@ -114,7 +115,7 @@ function Body({ id }: { id: string }) {
       )}
     </>
   );
-  const detail = at === null ? null : at === SATORI ? <Bots id={id} apps={bots} /> : peer ? <Far key={peer.id} id={id} app={peer} logins={(d?.logins ?? []).filter((l) => l.app === peer.id)} wake={wake} setWake={setWake} /> : <Local id={id} wake={wake} setWake={setWake} />;
+  const detail = at === null ? null : at === SATORI ? <Bots id={id} apps={bots} /> : peer ? <Far key={peer.id} id={id} done={done} app={peer} logins={(d?.logins ?? []).filter((l) => l.app === peer.id)} wake={wake} setWake={setWake} /> : <Local id={id} done={done} wake={wake} setWake={setWake} />;
   return (
     <div ref={setEl} className="relative flex min-h-0 flex-1 flex-col">
       <Dialog.Title className="sr-only">{t("channel.invite")}</Dialog.Title>
@@ -159,7 +160,7 @@ function Head({ face, name, state }: { face: ReactNode; name: string; state?: Re
 
 /** This Iridium's: its roles, then the kinds of agent it runs; one chosen, its model and level,
  *  what wakes it, 添加. */
-function Local({ id, wake, setWake }: { id: string; wake: Wake; setWake: (w: Wake) => void }) {
+function Local({ id, done, wake, setWake }: { id: string; done: () => void; wake: Wake; setWake: (w: Wake) => void }) {
   const qc = useQueryClient();
   const row = useList()?.find((x) => x.id === id);
   const far = !!((useSession(id) ?? row)?.machine ?? "");
@@ -180,7 +181,7 @@ function Local({ id, wake, setWake }: { id: string; wake: Wake; setWake: (w: Wak
   const entry = asked?.models.find((m) => m.value === using || m.resolved === using);
   const levels = entry?.noEffort ? [] : entry?.efforts?.length ? entry.efforts : (asked?.efforts ?? []);
   const effort = level ?? pickedEffort(asked, using);
-  const { busy, add } = useAdd(id, wake);
+  const { busy, add } = useAdd(id, wake, done);
   const go = () => {
     if (!sel || !kind) return;
     const e = draftEffort(asked, using, effort);
@@ -246,7 +247,7 @@ function Local({ id, wake, setWake }: { id: string; wake: Wake; setWake: (w: Wak
 
 /** Another Iridium's: what it shares here, its roles and then its kinds; one chosen, what it is
  *  called in the channel, what wakes it, 添加: a seat of its own there, any number of them. */
-function Far({ id, app, logins, wake, setWake }: { id: string; app: App; logins: Login[]; wake: Wake; setWake: (w: Wake) => void }) {
+function Far({ id, done, app, logins, wake, setWake }: { id: string; done: () => void; app: App; logins: Login[]; wake: Wake; setWake: (w: Wake) => void }) {
   const qc = useQueryClient();
   const shares = app.shares ?? [];
   const rows = logins.filter((l) => shares.includes(l.id) && (l.approvedAt || 0) > 0 && !isSeat(l.id));
@@ -257,7 +258,7 @@ function Far({ id, app, logins, wake, setWake }: { id: string; app: App; logins:
   const [sel, setSel] = useState<Login | null>(null);
   const [nick, setNick] = useState("");
   // Its name unless one is written: as a local agent's, the name and four hex letters.
-  const [tail, setTail] = useState(hex4);
+  const [tail] = useState(hex4);
   const byDefault = sel ? `${nameOf(sel)}-${tail}` : "";
   const [busy, setBusy] = useState(false);
   const me = useMembers(id)?.me;
@@ -267,8 +268,7 @@ function Far({ id, app, logins, wake, setWake }: { id: string; app: App; logins:
     try {
       qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { agent: "link" as Agent, app: app.id, login: sel.id, nick: nick.trim() || byDefault, on: wakeOn(wake, me), greet: true }));
       void qc.invalidateQueries({ queryKey: ["apps"] });
-      setNick("");
-      setTail(hex4());
+      done();
     } catch (e) {
       toast(memberError(e), { error: true, description: errText(e) });
     } finally {
