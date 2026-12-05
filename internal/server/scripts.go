@@ -689,7 +689,7 @@ func (s *Server) scriptSend(c caller, ch string, req api.Send) (api.SendReply, e
 		return api.SendReply{}, fmt.Errorf("%w: no such script", session.ErrBadRequest)
 	}
 	if x.Channel != ch {
-		return api.SendReply{}, fmt.Errorf("%w: a script speaks in its own channel alone", session.ErrBadRequest)
+		return api.SendReply{}, fmt.Errorf("%w: a script speaks in the channel it is of alone", session.ErrBadRequest)
 	}
 	s.scripts.mu.Lock()
 	lk, ok := s.scripts.links[scriptKey(x.Channel, x.Name)]

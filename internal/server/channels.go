@@ -29,12 +29,12 @@ import (
 	"github.com/kumoSleeping/iridium/internal/transcript"
 )
 
-// Channels of several agents (docs/channels.md): who is in one, and where a message said there
-// goes. A session's channel with its own agent alone is the session it always was (sendAs). With
-// other sessions in it (subscriptions: they see what is said and speak with ir), a message is
-// said in the channel and given only to the agents the rules wake (package deliver): each gets
-// the words under their number and what the channel said since it last read it (package
-// strategy plans it, assemble writes it, and what was given is kept: store.Injection).
+// Channels (docs/channels.md, docs/route.md): who is in one, and where a message said there
+// goes. A session is no channel: it is in channels as a member (subscriptions: it sees what is
+// said and speaks with ir). A message is said in the channel and given only to the agents the
+// rules wake (package deliver): each gets the words under their number and what the channel said
+// since it last read it (internal/relay: strategy plans it, assemble writes it, and what was
+// given is kept: store.Injection). Here: the server's side of it (rows, members, faces, routes).
 
 // homeOf is the channel session id's agent was started for, when that is the one channel it is
 // in: where what it writes in a turn it began itself is written when no call is open for it (a
@@ -1334,10 +1334,8 @@ func (s *Server) viewersOf(ch string) []api.Viewer {
 }
 
 // readsOf is how far each member has read channel ch: the people that opened it, as they said
-// (readPost); its agents, as far as each was given. The agent of a session that is its alone
-// has all of it, whatever it is set to receive (everything said there is sent to it). Among
-// several, the channel's own agent has what it was given and what it said itself: what named
-// another was not given to it, though it receives all that names nobody. Not the host's login:
+// (readPost); its agents, as far as each was given (what named another was not given to it,
+// though it receives all that names nobody). Not the host's login:
 // it is Iridium itself on the page, no reader among the people (the owner, 2026-11-15).
 func (s *Server) readsOf(ch string) api.ChannelReads {
 	out := api.ChannelReads{Channel: ch, End: s.ch.End(ch), Readers: []api.Reader{}}

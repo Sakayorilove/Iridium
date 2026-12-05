@@ -86,57 +86,57 @@ func TestFirstScreen(t *testing.T) {
 
 	// A channel made with a named agent: /first brings its log & agent state, and /clear replaces
 	// the sole agent in place while keeping the channel and its history.
-	bare := l.create(200, "web", api.NewSession{
+	room := l.create(200, "web", api.NewSession{
 		Cwd: l.work,
 		Members: &api.ChannelSetup{
 			Agents: []api.NewMember{{Agent: api.AgentClaude, Nick: "solo", On: onFrom("*")}},
 		},
 	})
-	var bareMs api.ChannelMembers
-	l.want(200, "web", "GET", "/v1/internal/channels/"+bare+"/members", nil, &bareMs)
+	var roomMs api.ChannelMembers
+	l.want(200, "web", "GET", "/v1/internal/channels/"+room+"/members", nil, &roomMs)
 	var solo string
-	for _, m := range bareMs.Members {
+	for _, m := range roomMs.Members {
 		if m.Session != "" {
 			solo = m.Session
 		}
 	}
-	if solo == "" || solo == bare {
-		t.Fatalf("bare channel agent: %+v", bareMs)
+	if solo == "" || solo == room {
+		t.Fatalf("the channel's agent: %+v", roomMs)
 	}
-	if code, _ := l.send("web", bare, api.Send{Text: "hello bare"}); code != 200 {
-		t.Fatalf("send to bare: %d", code)
+	if code, _ := l.send("web", room, api.Send{Text: "hello room"}); code != 200 {
+		t.Fatalf("send to room: %d", code)
 	}
-	l.waitSaid("web", bare, "@solo", "hello bare")
+	l.waitSaid("web", room, "@solo", "hello room")
 	l.idle(solo)
-	var bareFirst first
-	l.want(200, "web", "GET", "/v1/internal/sessions/"+bare+"/first", nil, &bareFirst)
-	if bareFirst.Session.ID != bare || bareFirst.Log == nil || len(bareFirst.Log.Data) < 2 || bareFirst.Sessions[solo].ID != solo {
-		t.Fatalf("bare first: %+v", bareFirst)
+	var roomFirst first
+	l.want(200, "web", "GET", "/v1/internal/sessions/"+room+"/first", nil, &roomFirst)
+	if roomFirst.Session.ID != room || roomFirst.Log == nil || len(roomFirst.Log.Data) < 2 || roomFirst.Sessions[solo].ID != solo {
+		t.Fatalf("room first: %+v", roomFirst)
 	}
-	code, cr := l.send("web", bare, api.Send{Text: "/clear"})
-	if code != 200 || cr.Session != bare {
-		t.Fatalf("clear bare solo: %d %+v", code, cr)
+	code, cr := l.send("web", room, api.Send{Text: "/clear"})
+	if code != 200 || cr.Session != room {
+		t.Fatalf("clear room solo: %d %+v", code, cr)
 	}
-	l.want(200, "web", "GET", "/v1/internal/channels/"+bare+"/members", nil, &bareMs)
+	l.want(200, "web", "GET", "/v1/internal/channels/"+room+"/members", nil, &roomMs)
 	var nextSolo string
-	for _, m := range bareMs.Members {
+	for _, m := range roomMs.Members {
 		if m.Session != "" {
 			nextSolo = m.Session
 		}
 	}
-	if nextSolo == "" || nextSolo == solo || nextSolo == bare {
-		t.Fatalf("bare agent not replaced in place: old=%s new=%s members=%+v", solo, nextSolo, bareMs)
+	if nextSolo == "" || nextSolo == solo || nextSolo == room {
+		t.Fatalf("room agent not replaced in place: old=%s new=%s members=%+v", solo, nextSolo, roomMs)
 	}
 	// History stays in the channel and the replacement agent answers under the same nick.
-	var bareLog satori.BidiList[satori.Message]
-	l.wantSat(200, "web", "message.list", map[string]any{"channel_id": bare}, &bareLog)
-	if len(bareLog.Data) < 2 {
-		t.Fatalf("bare history lost: %d", len(bareLog.Data))
+	var roomLog satori.BidiList[satori.Message]
+	l.wantSat(200, "web", "message.list", map[string]any{"channel_id": room}, &roomLog)
+	if len(roomLog.Data) < 2 {
+		t.Fatalf("room history lost: %d", len(roomLog.Data))
 	}
-	if code, _ := l.send("web", bare, api.Send{Text: "after clear"}); code != 200 {
+	if code, _ := l.send("web", room, api.Send{Text: "after clear"}); code != 200 {
 		t.Fatalf("send after clear: %d", code)
 	}
-	l.waitSaid("web", bare, "@solo", "after clear")
+	l.waitSaid("web", room, "@solo", "after clear")
 }
 
 func TestWorkAt(t *testing.T) {

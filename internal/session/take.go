@@ -110,7 +110,7 @@ func (m *Manager) HasIR(id string) bool {
 	return err == nil
 }
 
-// SetChannels has all list the channels (docs/channels.md), each as a row with no agent (Bare):
+// SetChannels has all list the channels (docs/channels.md), each as a row with no agent (Channel):
 // listed, named, pinned, grouped and archived as the sessions found on disk are; one is the one
 // of an id, if there is one.
 func (m *Manager) SetChannels(all func() []api.Session, one func(id string) (api.Session, bool)) {

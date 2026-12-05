@@ -602,14 +602,15 @@ func (s *Service) dataURL(c Caller, id string, e Element, src string) (string, e
 	return s.b.Upload(c, id, name, int64(len(b)), bytes.NewReader(b))
 }
 
-// uploadCreate takes files for a session (form field channel_id), one request each: each file's
-// internal: URL by its form name.
+// uploadCreate takes files for a channel (form field channel_id), one request each: each file's
+// internal: URL by its form name. A session's id is none (the page uploads into a session by
+// POST internal/sessions/{id}/uploads).
 func (s *Service) uploadCreate(r *http.Request, c Caller) (map[string]string, error) {
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		return nil, bad("a multipart/form-data body: " + err.Error())
 	}
 	defer r.MultipartForm.RemoveAll()
-	st, err := s.session(c, r.FormValue("channel_id"))
+	st, err := s.channel(c, r.FormValue("channel_id"))
 	if err != nil {
 		return nil, err
 	}

@@ -19,7 +19,7 @@
 
 ## HTTP `POST /v1/{资源}.{方法}`
 
-- `message.create {channel_id, content}`：发进频道，按成员和唤醒叫起 agent，发送者显示为 `应用·登录`。`channel_id` 是会话 ID 时 422 `no_such_channel`（人的 `/` 命令除外，直接给那个会话）。`<img>`/`<file>` 的 `src` 是本登录在这个会话 `upload.create` 得到的 `internal:` 地址时，作为附件；`data:` 地址存成上传的文件再作附件；其余元素按意思转成文字。顶层的 `<message>` 各发一条；合并转发 `<message forward>` 不拆，和前后的话是一条，照原样记下（`docs/channels.md`“元素”）。回 `[Message]`，`id` 是这条输入的 ID，拿去 `message.get` 能取到它（进了记录取记录里那块，还在排队取排队里的）。
+- `message.create {channel_id, content}`：发进频道，按成员和唤醒叫起 agent，发送者显示为 `应用·登录`。`channel_id` 是会话 ID 时 422 `no_such_channel`（人的 `/` 命令除外，直接给那个会话）。`<img>`/`<file>` 的 `src` 是本登录在这个频道 `upload.create` 得到的 `internal:` 地址时，作为附件；`data:` 地址存成上传的文件再作附件；其余元素按意思转成文字。顶层的 `<message>` 各发一条；合并转发 `<message forward>` 不拆，和前后的话是一条，照原样记下（`docs/channels.md`“元素”）。回 `[Message]`，`id` 是这条输入的 ID，拿去 `message.get` 能取到它（进了记录取记录里那块，还在排队取排队里的）。
 - `message.get`、`message.list`：频道里说的话，一句一条，不含思考和工具调用；会话 ID 422 `no_such_channel`（`route.md`）。`message.list` 是 BidiList，翻页标记是消息的编号；`limit` 默认 50，至多 500；没有 `next` 时只能 `before`。多一个 `_data {start, end, more}`：这页第一条和最后一条的编号、前面还有没有。`_data.q` 给词时只回有这些词的消息（`docs/channels.md`“搜索”）。`message.get` 的 `message_id` 也认输入的 ID 和提问的卡片。
 - `POST /v1/internal/block.list`、`block.get`（参数同上）：一个会话自己的记录，一块一条消息，内容见下面“记录”；翻页标记是记录里行的偏移，`limit` 按块数、在行首截，可能略多。`_data {start, end, more}`：这页从哪行起、读时记录到哪、前面还有没有。网页读记录走它。agent 也能读别的会话的（只读，打码）。
 - `channel.get`、`channel.list {guild_id?, next?, _data?: {all}}`（不给 `guild_id` 是全部；先列文件夹，再列频道；不列归档的，`_data.all` 也列归档的；`channel.get` 对会话 ID 422）、`guild.get`、`guild.list`（只列范围里的）、`guild.member.list {guild_id, next?}`、`guild.member.get {guild_id, user_id}`（组里各会话的 agent：`user` 是 `agent:<会话>`，带 `nick` 和 `joined_at`；再加本应用的登录。`_data.channel_id` 只列那个频道的成员，`joined_at` 是加入频道的时间，2026-11-13）、`login.get`、`user.get`。`channel.get`、`channel.list` 的每个 channel 带 `_data`：频道的那一行（同 `GET /v1/internal/sessions` 的一项，`channel` 为真，名字、最后一句打码）；`guild.get`、`guild.list` 的 guild 带 `_data`：文件夹组（`path`、`only`），`loose` 没有。网页拿不到携带状态 `guilds` 时用 `guild.list` 的 `_data`。
@@ -30,7 +30,7 @@
 - `reaction.create {channel_id, message_id, emoji_id}`、`reaction.delete {…, user_id?}`（不给是自己的）、`reaction.clear {channel_id, message_id, emoji_id?}`、`reaction.list {channel_id, message_id, emoji_id}`（`List<User>`）：贴表情（`docs/channels.md`“表情”）。只收一个 Unicode 表情（也认 `emoji`），否则 400。`message.list`、`message.get` 的每条带 `_data.reactions`：`[{emoji, count, users, me}]`；`block.list` 里是频道消息的块带 `_data {seq, reactions}`。
 - `block.list` 带 `_data.blocks: true` 时，回答的 `_data.blocks` 另给这一页 Iridium 自己的块（`api.Block`，打码），`ir` 的 `--wait` 靠它读回复。
 - `channel.delete {channel_id}` 归档（记录不删）。归档会话时它的 agent 停下；归档频道不停里面的 agent。要能用它。agent 改会话的名不盖人起的（409 `named`）；agent 给已有名字的频道改名不生效（回 200）。
-- `upload.create`：一个 multipart，带字段 `channel_id`，每个文件回 `internal:{应用}/{登录}/files/{会话}/{ref}`。网页用分块的 `/v1/internal/uploads`。
+- `upload.create`：一个 multipart，带字段 `channel_id`（频道；会话 ID 422 `no_such_channel`），每个文件回 `internal:{应用}/{登录}/files/{频道}/{ref}`。网页用分块的 `/v1/internal/uploads`。
 - `POST /v1/meta`：本应用已批准的登录，`proxy_urls` 为空。`/v1/meta/*`（webhook）不做。
 - `GET /v1/proxy/internal:…`：只取本应用登录的文件。不是地址 400，不是本应用的登录 404，别的地址 403。
 - 不支持的标准接口照规范 404。
@@ -108,7 +108,7 @@
 - 消息在它记录里找到时再来一次 `message-updated`（多了 `_data.block`）。
 - 没带 `_live` 的连接照旧：每条话写完后一次 `message-created`（`progress`、`reply`），没有 `work` 的消息事件。`message.list` 对谁都带 `_data.writing` 和 `<iridium:work>`。
 - 话写在叫起它的那个频道（`route.md`），写完带上 `from`、`to`（它记录里的那一段）。
-- 会话不是频道（kumo，2026-12-06，`route.md`）：`channel.list` 不列会话，`message.*`、`channel.get` 对会话 ID 422 `no_such_channel`；agent 写的话直接写进叫它的频道。`_data.said_in`、`message.list` 的 `_data.all` 没有了。`channel.update`、`channel.delete` 只收频道，对会话 ID 422（2026-12-06；改会话用 `PATCH /v1/internal/sessions/{id}`，`docs/api.md`）；`channel.update` 不再收 `data.parent_id`。
+- 会话不是频道（kumo，2026-12-06，`route.md`）：`channel.list` 不列会话，`message.*`、`channel.get` 对会话 ID 422 `no_such_channel`；agent 写的话直接写进叫它的频道。`message.list` 的 `_data.all` 没有了。`channel.update`、`channel.delete` 只收频道，对会话 ID 422（2026-12-06；改会话用 `PATCH /v1/internal/sessions/{id}`，`docs/api.md`）；`channel.update` 不再收 `data.parent_id`。
 
 `_type` 固定 `iridium`，`_data.origin` 是发起这个回合的应用或网页登录（知道时）。`message.id` 是消息在频道里的编号（提问是卡片的 ID）。几个 agent 的频道里，每个 agent 的话都发，`user` 是说话的那个。
 

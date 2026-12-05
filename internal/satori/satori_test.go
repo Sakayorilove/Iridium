@@ -594,7 +594,8 @@ func TestResources(t *testing.T) {
 
 func TestUpload(t *testing.T) {
 	r := newRig(t)
-	r.f.addSession("s1", 0)
+	r.f.addChannel("s1")
+	r.f.addSession("s2", 0)
 	var body bytes.Buffer
 	body.WriteString("--b\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\ns1\r\n" +
 		"--b\r\nContent-Disposition: form-data; name=\"pic\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--b--\r\n")
@@ -631,6 +632,23 @@ func TestUpload(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Errorf("%s: %d, want %d", path, resp.StatusCode, want)
 		}
+	}
+	// Into a session's id: none (a session is no channel).
+	var into bytes.Buffer
+	into.WriteString("--b\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\ns2\r\n" +
+		"--b\r\nContent-Disposition: form-data; name=\"pic\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--b--\r\n")
+	req, _ = http.NewRequest("POST", r.srv.URL+"/v1/upload.create", &into)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+	req.Header.Set("X-App", "app1")
+	req.Header.Set(HeaderPlatform, "app1")
+	req.Header.Set(HeaderUser, "u1")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("upload.create into a session: %d, want 422", resp.StatusCode)
 	}
 }
 

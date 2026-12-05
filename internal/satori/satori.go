@@ -131,7 +131,7 @@ type Channels interface {
 
 // Records are the sessions as Satori reads them: an agent's record (internal/block.list,
 // block.get, block.outline), its asks and keys, its queue; an agent as a user. The list's rows
-// are read here too, the channels' among them (api.Session.Bare): a channel's method takes only
+// are read here too, the channels' among them (api.Session.Channel): a channel's method takes only
 // those (Service.channel).
 type Records interface {
 	// Sessions lists the rows; Session is one (an error Fault calls not there, if not).

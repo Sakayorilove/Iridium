@@ -33,9 +33,8 @@ func agentUser(a api.Agent) (User, bool) {
 	return User{ID: string(a), Name: info.Name, IsBot: true}, true
 }
 
-// channelOf is session ss as a channel; its parent the channel it is under: the session it hangs
-// under (a subagent's, or its launcher's while not taken out, channel.create's data.parent_id),
-// else its folder's.
+// channelOf is row ss as a Satori channel; its parent what it is under: the row it hangs under
+// (Session.Parent, or its Launcher while not Own), else its folder's.
 func channelOf(ss api.Session) *Channel {
 	name := cmp.Or(ss.Name, ss.Title)
 	if name == "" && ss.Cwd != "" {

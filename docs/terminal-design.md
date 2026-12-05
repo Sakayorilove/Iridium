@@ -267,21 +267,20 @@ CREATE TABLE cli_cursor (
 - `term.Env(env, agent)` → `term.Env(env, id, agent)`：每个终端设 `IRIDIUM_TERM=<编号>`（本机，和执行端 `term.open`），继承来的去掉。
 - `(*term.Terminal).Typed(p)` → `Typed(p, who)`；`Type(reader, p)` → `Type(reader, who, p)`；新 `WhoTyped(at) (Typing, bool)`、`Pid() int`；`term.Info` 加 `Opener`（执行端的 `meta` 里也存）。
 - `store.Usage` 加 `Source`、`Term`；`store.UsageDay` 加 `Source`（`UsageBy` 按它分开）；新 `store.SourceCLI = "cli"`、`CLICursor`、`CLICursors`、`SetCLICursor`、`DropCLICursors`。
-- 迁移 66（自成一条，合并时改号即可）：`usage` 加 `source`、`term` 两列和索引 `usage_cli`；新表 `cli_cursor`。
+- 迁移 66：`usage` 加 `source`、`term` 两列和索引 `usage_cli`；新表 `cli_cursor`。
 - `api.UsageRow` 加 `cli`；`GET internal/usage` 的行据此分开，路由不变。
 - 新包 `internal/cliusage`（`Counter`：`New`、`Seen`、`Run`、`Pass`）；服务端 `startCLIUsage`（`Serve` 里，有发现时）。
 - 网页：`usage.tsx` 的 `summarize` 按 `cli` 分行（图不分），`withCLIUnder` 排序，`ModelLine` 画角标（`styles.css` `.cli-mark`）。
 
 ## 工作量和会碰的文件
 
-1. 脱离频道 + 侧栏键（约 1 天）：`internal/term/term.go`（`Info` 去 `Channel`，加 `Opener`、`Kind`）、`internal/server/terms.go`、`internal/api`（`Term`、`NewTerm`，再生成 `web/src/api/types.gen.ts`）、`internal/server/channels.go`（`termsFor` 那几行，约 2471）、`internal/ctx/assemble/channel.go`、`internal/prompts/texts/channel.context.terms.md`、`web/src/tty/`（新 `key.tsx`，删 `menu.tsx`，`open.ts` 的 `openShell` 去 `channel`）、`web/src/sidebar.tsx`（`HeadKeys` 加一个键）、`web/src/chat/chat.tsx`（删 `TermMenu`）、i18n、`docs/term.md`、`docs/前端设计规范.md`（177–179 条）、测试（`server/terms_test.go`、`web/test/tty.test.ts`、`popdata`）。
+1. 脱离频道 + 侧栏键（约 1 天）：`internal/term/term.go`（`Info` 去 `Channel`，加 `Opener`、`Kind`）、`internal/server/terms.go`、`internal/api`（`Term`、`NewTerm`，再生成 `web/src/api/types.gen.ts`）、`internal/relay/deliver.go`（`Host.Terms` 那几行）、`internal/ctx/assemble/channel.go`、`internal/prompts/texts/channel.context.terms.md`、`web/src/tty/`（新 `key.tsx`，删 `menu.tsx`，`open.ts` 的 `openShell` 去 `channel`）、`web/src/sidebar.tsx`（`HeadKeys` 加一个键）、`web/src/chat/chat.tsx`（删 `TermMenu`）、i18n、`docs/term.md`、`docs/前端设计规范.md`（177–179 条）、测试（`server/terms_test.go`、`web/test/tty.test.ts`、`popdata`）。
 2. agent 一侧（约 1 天）：`internal/cli/shcp.go`（`--mine`、`--tail`、列表的列）、`client.go`（`runByAgent` 认 `IRIDIUM_AGENT`）、`internal/term/local.go`（`Env`）、`internal/remote/executor/term.go`（同样的环境）、`terms.go`（`share`、`not_shared`、`tail`）、`internal/irhelp/api.txt`、`tty/window.tsx`（“允许 agent 输入”）、`access_table_test.go`；`owncomputer.go` 主机进个人电脑一条要先定。
 3. CLI 补发统计（约 3 天）：见“六”末尾的文件。
 
-和“会话没有自己的频道”（`drop-own-channel`、`drop-own-channel-ui`）的冲突：
+和“会话不是频道”（`docs/route.md`，已合进来）的关系：
 
 - 方向一致：终端去掉频道、上下文按会话给，正合“agent 不知道频道”。
-- `server/channels.go`：第 3 步要整体搬进 `internal/relay`，`termsFor` 那几行会跟着走。先做第 3 步再改，或先改（只是删 `ch` 参数）再让第 3 步带过去；冲突小。
-- `web/src/sidebar.tsx`：`drop-own-channel-ui` 和 `noown-search` 都会改侧栏，搜索那边可能动 `HeadKeys`。键单独放在 `tty/key.tsx`，`HeadKeys` 只多一行，等它们合进去再接。
-- `chat/chat.tsx` 的 ⋯：去自己频道的网页改动可能也动这个菜单，删 `TermMenu` 那一行顺手。
-- 建议顺序：等 `drop-own-channel-ui` 合进 main 后做 1、2；3 和它们无关，可以并行。
+- 频道的中间层在 `internal/relay`；给 agent 的终端列表从它的 `Host.Terms` 回到 `server/terms.go` 的 `termsFor`，只删 `ch` 参数。
+- `web/src/sidebar.tsx`：键单独放在 `tty/key.tsx`，`HeadKeys` 只多一行。
+- `chat/chat.tsx` 的 ⋯：删 `TermMenu` 那一行。

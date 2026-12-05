@@ -392,7 +392,7 @@ func TestTellIn(t *testing.T) {
 		t.Fatal("restricted: A (a guest in it) alone")
 	}
 	if !s.tellIn(w.helperA, w.helperA) || !s.tellIn(w.helperB, w.b) {
-		t.Fatal("its own channel, one with no a guest")
+		t.Fatal("an id no guest is in (its session's), or a channel with no guest")
 	}
 	if s.tellIn(w.helperA, w.a) {
 		t.Fatal("A, where it was not called")

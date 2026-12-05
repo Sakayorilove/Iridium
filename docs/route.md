@@ -1,9 +1,9 @@
 # 话往哪去
 
-会话没有自己的频道（kumo，2026-12-06：频道 ID 等于会话 ID 的那个，一个字都不留）。agent 不知道频道，Iridium 只记三样：
+会话不是频道（kumo，2026-12-06：没有 ID 等于会话 ID 的频道，一个字都不留）。agent 不知道频道，Iridium 只记三样：
 
 1. 成员：`channel_members`，谁在哪个频道。
-2. 叫起：表 `calls`，每次叫醒一行：哪个会话、哪个回合收下的、哪个频道的哪条消息、哪个 Iridium。取代 `meta` 的 `calls:<会话>`（迁移 65 搬过来）、孪生、`said_in`、`channel_sync`。
+2. 叫起：表 `calls`，每次叫醒一行：哪个会话、哪个回合收下的、哪个频道的哪条消息、哪个 Iridium。取代 `meta` 的 `calls:<会话>`（迁移 65 搬过来）和旧的孪生消息、读记录的位置（见“升级”）。
 3. 话往哪去：驱动的每个通知带着它的回合；`route.Of(回合)` 给出频道，话直接写在那里。没有叫起的回合，话只在 agent 的记录里。
 
 老的数据：会话 ID 下的旧消息由升级 `0.2.110-no-own-channel` 清掉（见“升级”）。
@@ -216,7 +216,7 @@ func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may fu
 | `server/channels.go`（3294 行）、`missed.go`、`halts.go`、`satori/live.go` 的回合部分 | `internal/relay`；`channels.go` 剩 1884 行 |
 | `route.New` 读开着的叫起 | 同；另有 `Router.Reopen()`（测试模拟重启） |
 
-还没做：`message.create`、`upload.create`、`message.update/delete`（队列）、`channel.update/delete` 仍收会话 ID（给会话的命令、会话的队列；`channel.*` 归第 3 步的另一半）；`Records` 的行里频道仍是 `api.Session.Bare`。
+仍收会话 ID 的 Satori 方法：`message.create` 只收人给会话的 `/` 命令（网页成员菜单的 `/compact`、`ir chat` 的 `/compact`；没有别的路由）；`message.update`、`message.delete` 改、撤会话队列里的输入（网页不用，没有别的路由）。`upload.create` 只收频道（网页传给会话走 `POST internal/sessions/{id}/uploads`）。`Records` 的行里频道是 `api.Session.Channel`。
 
 ## 网页
 
@@ -245,5 +245,5 @@ func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may fu
 
 ## 第 2、3 步
 
-- 第 2 步（已做）：权限就是成员关系；成员不再造假行；Satori 和 `ir` 里会话 ID 不当频道（`channel.list` 只列频道，`message.*` 对会话 ID 给 422 `no_such_channel`，会话列表改用 `GET internal/sessions`）；提示词删掉“自己的频道”；`SendAs` 带 `Call`；agent 的 `ir` 去叫起它的 Iridium；Satori 的 `Identity` 拆出。
+- 第 2 步（已做）：权限就是成员关系；成员不再造假行；Satori 和 `ir` 里会话 ID 不当频道（`channel.list` 只列频道，`message.*` 对会话 ID 给 422 `no_such_channel`，会话列表改用 `GET internal/sessions`）；提示词不再说会话有频道；`SendAs` 带 `Call`；agent 的 `ir` 去叫起它的 Iridium；Satori 的 `Identity` 拆出。
 - 第 3 步：三层拆完（待做）；已做（2026-12-06）：`TurnFor` 只给叫起的频道（没有就是空）；资料卡、头像只按频道 ID 或会话 ID；`/clear` 只搬会话的成员关系、称呼和资料、`spawned`；网页（见“网页”）；升级（见“升级”）。

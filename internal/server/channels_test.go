@@ -34,7 +34,7 @@ func (l *live) said(as, id string) []string {
 	l.t.Helper()
 	// A session is no channel (docs/route.md): what was said to it and what it said are its
 	// record's blocks, each "<at> <kind> <text>".
-	if _, own := l.s.ch.Channel(id); !own {
+	if _, is := l.s.ch.Channel(id); !is {
 		if _, err := l.s.ss.State(id); err == nil {
 			var out []string
 			for _, b := range l.page(as, id).Blocks {
@@ -89,8 +89,8 @@ func (l *live) waitSaid(as, id string, parts ...string) []string {
 
 // A channel of two agents: the one it was made with keeps receiving what its maker says; the one
 // added is a session of its own, given only what names it, with the words under their number and
-// what it has not seen of the channel; what it says in its turn stays in its own channel, and it
-// speaks in this one with ir. Agents naming each other pass the chain on, four times at most.
+// what it has not seen of the channel; what it says in its turn is in its record and said in the
+// channel that called it, and it speaks in other channels with ir. Agents naming each other pass the chain on, four times at most.
 func TestChannelOfSeveral(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -213,7 +213,7 @@ func TestChannelOfSeveral(t *testing.T) {
 
 	// Named: it gets the words under their number and what it has not seen, each message once,
 	// and is told which channel this is and how it speaks there. What it says in its turn is
-	// said in its own channel, not in this one.
+	// in its record, and said in this one for it.
 	code, r = l.send("web", ch, api.Send{Text: "now @claude2 look"})
 	if code != 200 {
 		t.Fatalf("send naming: %d %+v", code, r)
@@ -235,10 +235,10 @@ func TestChannelOfSeveral(t *testing.T) {
 	}
 	// Its turn ended with nothing said in the channel with ir: its reply is said there for it.
 	l.waitSaid("web", ch, " @claude2 ", fmt.Sprintf("ok: #%d: now @claude2 look", r.Seq))
-	// What it was given is not a message of its own channel: only what it said is.
+	// What it was given is in its record only as the words it was given: each block names it.
 	for _, m := range l.said("web", second) {
 		if !strings.Contains(m, " @claude2 ") {
-			t.Errorf("in the second agent's own channel: %s", m)
+			t.Errorf("in the second agent's record: %s", m)
 		}
 	}
 
@@ -430,7 +430,7 @@ func TestChannelOfSeveral(t *testing.T) {
 	}
 	l.waitSaid("web", ch, "@claude ", fmt.Sprintf("ok: #%d: alone again", r.Seq))
 
-	// A session there is joins as it is, under the nick it had; it keeps its own channel.
+	// A session there is joins as it is, under the nick it had; its record goes on.
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: second, On: onFrom("*")}, &ms)
 	if last := ms.Members[len(ms.Members)-1]; len(ms.Members) != 4 || last.Session != second || last.Nick != "claude2" || !isEveryone(last.On) {
 		t.Fatalf("a session there is, joined: %+v", ms)
@@ -562,7 +562,7 @@ func TestChannelCreatedWhole(t *testing.T) {
 	if len(ms.Members) != 3 || ms.Members[0].Nick != "lead" || ms.Members[1].Nick != "helper" || ms.Members[2].Nick != "claude" {
 		t.Fatalf("members: %+v", ms)
 	}
-	// The one named answers, in its own channel and, said for it, here; the others were given nothing.
+	// The one named answers, in its record and, said for it, here; the others were given nothing.
 	l.waitSaid("web", ms.Members[1].Session, "@helper ", "ok: #1: @helper begin")
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "@lead ") || strings.Contains(m, "@claude ") {
@@ -662,7 +662,6 @@ func TestChannelBare(t *testing.T) {
 	}
 }
 
-// A bare channel opened by a person can make its remote group appear in the sidebar.
 // A channel with no title: the agent a message is for is asked first thing, each turn, to name it,
 // its nick with it in one step while that is a default one; once people named it, not.
 func TestChannelUntitledToDo(t *testing.T) {
@@ -918,8 +917,7 @@ func TestChannelQuoteAndAll(t *testing.T) {
 	l := start(t)
 	ch := l.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: l.work, Text: "first"})
 	l.waitReply("web", ch, "ok: first")
-	// Named by a person, as a session's own channel was by its session's title: no line of its
-	// title follows the words an agent is given there.
+	// Named by a person: no line of its title follows the words an agent is given there.
 	l.wantSat(200, "socket", "channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "hall"}}, nil)
 	var ms api.ChannelMembers
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)

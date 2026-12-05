@@ -77,7 +77,7 @@ func TestAppHearsItsChannels(t *testing.T) {
 }
 
 // An agent woken by an app in its channel brings a new agent into that channel, as a guest's
-// does: the new one's own channel is not the app's (its people do not name it), and the app sees
+// does: the new one's session is not the app's (its people do not name it), and the app sees
 // it only as a member of the channel it is in (kumo, 2026-12-04: every app limited).
 func TestAppTurnLaunch(t *testing.T) {
 	t.Parallel()

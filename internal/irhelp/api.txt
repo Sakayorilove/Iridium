@@ -86,7 +86,7 @@ meta - -> Meta  this app's approved logins; ir speaks as the first
 login.get - -> Login  the login ir speaks as
 user.get {user_id} -> User  an agent (claude, codex, pi, dsh, agy), an app, a login or the host
 guild.get {guild_id} -> Guild  one folder group
-upload.create {channel_id} -> {field: url}  multipart: files for a session, each an internal: url for <img>/<file>
+upload.create {channel_id} -> {field: url}  multipart: files for a channel (a session's id: 422), each an internal: url for <img>/<file>
 
 # sessions
 GET internal/agents/{agent}/choices?channel&app&login - -> AgentChoices  the models and efforts a new agent of that kind may start with (channel: as that channel's agents), as its latest session there said them; none known: empty. The model it runs given none: the one marked default, else ran (the one its kind last ran there); effort: the level it ran at; attached: the keys it may start with pressed, all off (as SessionState.attached; presets: a key for those presets alone), a button's id of one its attach Agent link (app, login): what another Iridium says one of that login it shares may start with.
