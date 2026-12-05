@@ -17,6 +17,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/revive"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -30,6 +31,8 @@ import (
 type linked struct {
 	App   string `json:"app"`
 	Login string `json:"login"`
+	// Resume (revive): A's session it is, which ran at A's computer for this Iridium.
+	Resume string `json:"resume,omitempty"`
 }
 
 func linkedKey(session string) string { return "link:" + session }
@@ -101,6 +104,9 @@ func (s *Server) directAgents(w http.ResponseWriter, r *http.Request) {
 		d.conns = map[string]*serverlink.WS{}
 	}
 	d.conns[app] = conn
+	if machine := r.Header.Get(revive.MachineHeader); machine != "" { // revive
+		go s.reviveAt(app, machine)
+	}
 	var open []string
 	for id, p := range d.pipes {
 		if p.app == app {
@@ -152,6 +158,11 @@ func (s *Server) directOpen(ctx context.Context, conn *serverlink.WS, id string)
 		return
 	}
 	o := serverlink.Open{Login: l.Login, Nick: s.ch.Nick(id)}
+	o.Have, o.Head = s.m.FarHave(id)
+	o.Resume = l.Resume
+	if st, err := s.m.State(id); err == nil {
+		o.Model, o.Effort = st.Pick, st.Effort
+	}
 	_ = conn.Write(ctx, serverlink.Frame{S: id, Open: &o})
 }
 
@@ -245,11 +256,41 @@ var (
 func drivesKey(app, id string) string { return "drives:" + app + "/" + id }
 
 func (x linkLocal) Drive(ctx context.Context, app, id string, o serverlink.Offer, open serverlink.Open) (string, error) {
+	here, err := x.drive(ctx, app, id, o, open)
+	if here != "" {
+		x.s.setAsB(ctx, here, open)
+	}
+	return here, err
+}
+
+// setAsB sets on session here the model and effort B has set for it: B's to choose (kumo,
+// 2026-12-05), as for a session of B's own.
+func (s *Server) setAsB(ctx context.Context, here string, open serverlink.Open) {
+	st, err := s.m.State(here)
+	if err != nil {
+		return
+	}
+	if open.Model != "" && open.Model != st.Pick {
+		if err := s.m.SetModel(ctx, here, open.Model); err != nil {
+			s.logf("server: session %s driven for a link: its model %q: %v", here, open.Model, err)
+		}
+	}
+	if open.Effort != "" && open.Effort != st.Effort {
+		if err := s.m.SetEffort(ctx, here, open.Effort); err != nil {
+			s.logf("server: session %s driven for a link: its effort %q: %v", here, open.Effort, err)
+		}
+	}
+}
+
+func (x linkLocal) drive(ctx context.Context, app, id string, o serverlink.Offer, open serverlink.Open) (string, error) {
 	s := x.s
 	if here := s.st.Kept(drivesKey(app, id)); here != "" {
 		if _, err := s.m.State(here); err == nil {
 			return here, nil
 		}
+	}
+	if here, ok := s.reviveDrive(app, id, o, open); ok { // revive
+		return here, nil
 	}
 	host := caller{Identity: gate.HostIdentity}
 	here, err := s.create(ctx, host, api.NewSession{Agent: api.Agent(o.Agent), Role: o.Role, Cwd: o.Cwd, ForChannel: true})
@@ -275,7 +316,9 @@ func (x linkLocal) Drive(ctx context.Context, app, id string, o serverlink.Offer
 	return here, nil
 }
 
-func (x linkLocal) Watch(here string, f func(agent.Event)) func() { return x.s.m.Tap(here, f) }
+func (x linkLocal) Watch(here string, open serverlink.Open, f func(agent.Event)) func() {
+	return x.s.carryRecord(here, open, f)
+}
 
 func (x linkLocal) Tell(ctx context.Context, app, here string, c wire.Command) error {
 	s := x.s
@@ -287,6 +330,10 @@ func (x linkLocal) Tell(ctx context.Context, app, here string, c wire.Command) e
 		return s.m.Interrupt(ctx, here)
 	case c.Answer != nil:
 		return s.m.Answer(ctx, here, *c.Answer)
+	case c.Model != nil:
+		return s.m.SetModel(ctx, here, *c.Model)
+	case c.Effort != nil:
+		return s.m.SetEffort(ctx, here, *c.Effort)
 	}
 	return nil
 }

@@ -78,7 +78,7 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 
 ## 还没做
 
-- 查看会话（B 看不到 A 的记录，步骤点不开）；A 的出错和 Iridium 的提示行不过去。
+- A 的出错和 Iridium 的提示行不过去。
 - 界面上改一条连接提供的 agent（现在删了重建）、看镜像频道。
 - 附件、表情、撤回、编辑不过去。
 
@@ -95,13 +95,39 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 接在驱动这一层（`agent.Driver`），不接在频道这一层：
 
 - B 的会话是一个普通的托管会话，agent 种类是 `link`（`internal/agent/far`，名字待改）。它的“进程”是本机的 `iridium link-agent <会话>`：标准输入收命令行，标准输出出事件行，由 hold 照常托管，所以重启接续、回放、排队都不用改。
-- 行的格式是 `internal/agent/wire`：一行一个 JSON。A→B 是 `agent.Event`（`{"t":"TextDelta","e":{…}}`，全部事件类型，含 `Record`：B 的会话记录靠它，不读磁盘）；B→A 是命令（`send`、`interrupt`、`answer`、`model`、`mode`）。
+- 行的格式是 `internal/agent/wire`：一行一个 JSON。A→B 是 `agent.Event`（`{"t":"TextDelta","e":{…}}`，全部事件类型，含 `RecordLines`，见下“记录缓存”）；B→A 是命令（`send`、`interrupt`、`answer`、`model`、`mode`）。
 - `link-agent` 进程连本机守护进程的 socket；守护进程把这个会话的行和 A 对接。A 在 Link 连上后另拨一条 WebSocket 到 B（`/v1/internal/link/agents`，带应用 TOKEN），一条连接上按会话 ID 分帧：`{s, open}`、`{s, line}`、`{s, close}`。
 - A 这边：收到 `open {共享的登录, 会话ID?, 称呼}` 就按那个共享项（角色或种类）新建或接上 A 自己的一个真会话，不放进任何频道；把它的 `agent.Event`（`session.Manager` 的 `OnEvent`）编码成行发给 B；B 来的命令调 `Send`、`Interrupt`、`Answer`。这些会话不进侧边栏，列在 Link 页那台 Iridium 下面（标题“会话”）。
 - 加入：B 的 `POST /v1/internal/channels/{id}/members {agent:"link", app, login, nick?, on?}`，和加本机 agent 同一条路由。移出也同。
 - 审批和提问：A 的 `AskOpen` 事件到 B，B 照本机 agent 画卡片，叫起它的人在 B 的频道里答，答案作为 `answer` 命令回 A。
 - 不兼容旧版：对方没有 `/v1/internal/link/agents` 时显示“对方版本过旧”。
 - 现有的镜像频道归档。v0.2.101 里临时给登录另造身份的做法（`internal/link/seat.go`、`internal/server/far.go`、`…/channels/{id}/far`、`me/far`）随这一版删除，不要再用。
+
+
+### 记录缓存（kumo，2026-12-05）
+
+记录只有 A 上那一份。B 上这个会话读的是它的缓存（会话目录里的 `far-record`，`far-record.json` 记着到了 A 的哪个位置、A 记录开头 4096 字节的哈希、Agent 的种类），用那个种类自己的解析器读，所以 B 往上的页面、频道、Satori 不分本机和远端（`session/farrecord.go`）。
+
+- A 每发一个事件之前、A 的记录变长时，先把记录新长出来的整行（一次约 1 MB，长行整行）作为事件 `RecordLines{At, Len, Head, Data, Reset, Kind}` 发出：`At`、`Len` 是在 A 原文件里的位置和长度，`Data` 按 A 的凭证打过码（B 不知道 A 的凭证；长度可能变，位置一律用 A 的）。它和别的事件走同一条线，所以总在它之后的事件之前到，B 重启照样回放（`server/farrecord.go`）。
+- B 只在 `At` 正好是缓存到的位置时追加，重复的、回放的不写两遍；`Reset` 从头再来。
+- 打开、重连：`open` 带 `have`、`head`。A 记录开头的哈希对得上、长度够，从 `have` 接着发；否则从头发、带 `Reset`。
+- 是缓存：随时可以删，删了下次打开从头再收；只有 A 往里写。B 自己不再记这个会话的记录（`Record` 事件对它不写）。
+- 已知：B 的 `out.log` 里也有一份这些行（同事件一起），第一次接上一个长记录时 B 的磁盘占用翻倍。
+
+
+### 模型和思考强度（kumo，2026-12-05）
+
+B 的人给这个成员选模型、思考强度，和本机 Agent 一样：B 记在自己的设置里，进程在时作为命令 `{"model":…}`、`{"effort":…}` 发给 A，A 用自己的 `SetModel`、`SetEffort` 设；不在时随下次 `open`（`model`、`effort`）带过去。审批模式是 A 的主人的，B 设不了，B 的状态里也不列。A 打开时另发一个事件 `Offered{Kind, Models}`：Agent 的种类（B 按它列思考强度、读记录缓存）和 A 那边的模型列表（B 的选择器用）。
+
+临时做法：这些是转发驱动（`agent/far`）逐个转的，下一步改成依赖注入（设计中）。
+
+## 复活（kumo，2026-12-05；`internal/revive`，所有实例升级后整个删掉）
+
+12-04 以前，B 可以把 Agent 放到接入的电脑上跑（执行端）；之后不行了，那些会话在 B 上“照旧列着、能读，不能再启动”。如果那台电脑上现在跑着一个 Iridium（A），并且 A 和 B 之间有 Link，这些会话就原地改成由 A 驱动：会话 ID、频道成员、名字、头像、频道里的历史都不变。
+
+- A 连 B 时带头 `X-Iridium-Machine`（`machineid.Hash()`）。B 找出当年在机器标识相同的电脑上跑过、种类在这条 Link 的共享里（登录名等于种类，如 `claude`）的会话，改成种类 `link`，以前镜像下来的记录直接成为记录缓存（`Manager.Relink`，`server/revive.go`）。
+- B 打开它时 `open.resume` 带会话 ID。A 只在这个会话的托管目录确实在“替 B 跑过”的执行端目录里（`<join 状态>/<B 的主机>/holds/iridium-hold-<ID>-*`，`revive.RanFor`）时接上本机这个会话，否则照常新建，所以 B 不能点名接走 A 的其他会话。接上后它对 A 是一个被驱动的会话，不在 A 的侧边栏里。
+- 镜像和 A 的原文件按字节一致，位置对得上：频道里以前那些话下面的步骤照样能展开。
 
 进度（2026-12-05）：
 

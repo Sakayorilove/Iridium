@@ -21,7 +21,7 @@ func init() {
 		agent.MessageDone{}, agent.ToolDraft{}, agent.ToolDraftDelta{}, agent.ToolStart{}, agent.ToolDone{},
 		agent.AskOpen{}, agent.AskCancel{}, agent.PendingAsks{}, agent.Tasks{}, agent.Taken{}, agent.Started{},
 		agent.Cleared{}, agent.Hello{}, agent.TurnUsage{}, agent.QuotaHit{}, agent.Compacted{},
-		agent.ProtocolError{}, agent.Record{}, agent.GiveUp{},
+		agent.ProtocolError{}, agent.Record{}, agent.RecordLines{}, agent.Offered{}, agent.GiveUp{},
 	} {
 		t := reflect.TypeOf(e)
 		kinds[t.Name()] = t
@@ -68,6 +68,9 @@ type Command struct {
 	Send      *Send       `json:"send,omitempty"`
 	Interrupt bool        `json:"interrupt,omitempty"`
 	Answer    *api.Answer `json:"answer,omitempty"`
+	// Model, Effort: what is set for it at the channel's Iridium ("" the agent's own).
+	Model  *string `json:"model,omitempty"`
+	Effort *string `json:"effort,omitempty"`
 }
 
 // Send is a message to the agent (agent.Message; its pictures as they are). Text: the words as

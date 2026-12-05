@@ -150,8 +150,12 @@ func BaseDir() (string, error) {
 var unsafeKey = regexp.MustCompile(`[^a-z0-9.-]+`)
 
 // key names the Iridium in file and unit names: its host and port.
-func (o *Options) key() string {
-	u, _ := url.Parse(o.URL)
+func (o *Options) key() string { return Key(o.URL) }
+
+// Key names the Iridium at address in file and unit names: its host and port. Its state is
+// BaseDir/Key.
+func Key(address string) string {
+	u, _ := url.Parse(address)
 	return strings.Trim(unsafeKey.ReplaceAllString(strings.ToLower(u.Host), "-"), "-.")
 }
 

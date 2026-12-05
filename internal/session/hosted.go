@@ -70,6 +70,9 @@ func (h *Hosted) findTranscript() (string, error) {
 		return "", fmt.Errorf("no agent %s", mt.Agent)
 	}
 	where := agents.Where{ID: mt.agentID(), Cwd: mt.Cwd, Env: h.m.agentEnv(), ClaudeHome: h.m.o.Config.ClaudeDir(), Record: filepath.Join(h.dir, transcript.OwnFile)}
+	if mt.Agent == agents.Link {
+		return h.farTranscript(), nil // the cache of the record where it runs (farrecord.go)
+	}
 	if info.OwnRecord {
 		return info.Find(where) // here, wherever the agent runs
 	}
@@ -126,6 +129,8 @@ type Hosted struct {
 	recMu    sync.Mutex
 	via      atomic.Value // string: local executor machine ID for the active proc ("" = local OS launcher); read under h.mu too
 	recorded *int64
+	// farKind: of a session another Iridium runs (agents.Link), that agent's kind (farrecord.go).
+	farKind api.Agent
 
 	mu         sync.Mutex
 	newSession bool // never started: its usage so far is nothing
@@ -251,6 +256,9 @@ func ranAs(model, last string) bool {
 func (m *Manager) newHosted(mt meta) *Hosted {
 	h := &Hosted{m: m, meta: mt, id: mt.ID, dir: filepath.Join(m.holdRoot(), mt.ID), unit: m.o.UnitPrefix + mt.ID, model: mt.Model, mode: mt.Mode, lastActive: time.UnixMilli(mt.Created), shownAt: time.UnixMilli(mt.Created), turn: agent.Idle}
 	h.drv = m.newDriver(mt.Agent, h.onEvent)
+	if mt.Agent == agents.Link {
+		h.farKind = h.farMeta().Kind
+	}
 	h.qimages = map[string][]agent.Image{}
 	h.loadQueue()
 	if st, err := m.o.Store.Settings(mt.ID); err == nil {
@@ -817,8 +825,27 @@ func (h *Hosted) onEvent(e agent.Event) {
 			h.m.notify(Notice{Session: h.id, Kind: NoticeWriting, Text: e.Text})
 		}
 		return
+	case agent.Offered:
+		if h.meta.Agent == agents.Link {
+			if e.Kind != "" && e.Kind != agents.Link {
+				h.farKind = e.Kind
+			}
+			if len(e.Models) > 0 {
+				h.models = e.Models
+			}
+			list = true
+		}
+	case agent.RecordLines:
+		h.mu.Unlock()
+		if h.meta.Agent == agents.Link {
+			h.farRecord(e)
+		}
+		return
 	case agent.Record:
 		h.mu.Unlock()
+		if h.meta.Agent == agents.Link {
+			return // its record is the cache of the one where it runs (RecordLines)
+		}
 		if !replay || e.Sent {
 			before, after, wrote := h.record(e.Entry, e.Sent)
 			if !replay && wrote && e.Entry.Kind == string(api.BlockKindUser) {
@@ -1155,7 +1182,7 @@ func (h *Hosted) transcript() *transcript.File {
 	if err != nil || path == "" {
 		return nil
 	}
-	info, _ := agents.Get(h.meta.Agent)
+	info, _ := agents.Get(h.recordKind())
 	f = transcript.OpenAs(path, info.Format, h.m.o.Store.Sender)
 	h.mu.Lock()
 	if h.file == nil {
@@ -1188,6 +1215,7 @@ func (h *Hosted) readTranscript() {
 	if !grew {
 		return
 	}
+	h.m.watch.tellGrew(h.id)
 	h.updateTail(f, old, size)
 	// For file-tailed harnesses (Claude, Codex, pi, dsh), detect user blocks genuinely appended
 	// to the transcript while a turn is running so satori splits the carrier at the exact moment
@@ -1333,7 +1361,12 @@ func (h *Hosted) state(o store.Overlay, archived bool) api.SessionState {
 	for _, c := range h.commandsLocked() {
 		s.Commands = append(s.Commands, api.Command{Name: c.Name, Description: c.Description, ArgumentHint: c.ArgumentHint})
 	}
-	if info, ok := agents.Get(h.meta.Agent); ok {
+	if h.meta.Agent == agents.Link {
+		// Another Iridium's agent: its efforts as its kind's; its approval mode that Iridium's.
+		if info, ok := agents.Get(h.farKind); ok && h.farKind != "" {
+			s.Efforts = info.Efforts
+		}
+	} else if info, ok := agents.Get(h.meta.Agent); ok {
 		s.Modes = info.Modes
 		if _, ok := h.drv.(agent.Efforter); ok {
 			s.Efforts = info.Efforts

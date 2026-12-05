@@ -57,7 +57,12 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if Socket != "" {
 		env = agent.SetEnv(env, "IRIDIUM_SOCKET", Socket)
 	}
-	return hold.Spec{Argv: []string{self, "link-agent", o.Session}, Env: env, Cwd: o.Cwd}, nil
+	// Its folder is the agent's there; this process only needs one that is here.
+	cwd := o.Cwd
+	if fi, err := os.Stat(cwd); cwd == "" || err != nil || !fi.IsDir() {
+		cwd = os.TempDir()
+	}
+	return hold.Spec{Argv: []string{self, "link-agent", o.Session}, Env: env, Cwd: cwd}, nil
 }
 
 func (d *Driver) Attach(w agent.Writer, proc int) {
@@ -109,9 +114,16 @@ func (d *Driver) Answer(ctx context.Context, a api.Answer) error {
 	return d.tell(wire.Command{Answer: &a})
 }
 
-// SetModel, SetMode: the model and how it is approved are its own Iridium's (docs/link.md).
+// SetModel, SetEffort: set there, by its Iridium, as for its own (kumo, 2026-12-05). How it is
+// approved is that Iridium's alone: its approval mode is not set from here.
 func (d *Driver) SetModel(ctx context.Context, model string) error {
-	return errors.New("its model is set at the Iridium that runs it")
+	if model == "default" {
+		model = ""
+	}
+	return d.tell(wire.Command{Model: &model})
+}
+func (d *Driver) SetEffort(ctx context.Context, level string) error {
+	return d.tell(wire.Command{Effort: &level})
 }
 func (d *Driver) SetMode(ctx context.Context, mode string) error {
 	return errors.New("its approval mode is set at the Iridium that runs it")

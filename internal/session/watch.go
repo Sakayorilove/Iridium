@@ -12,6 +12,8 @@ type watchers struct {
 	mu sync.Mutex
 	n  int
 	by map[string]map[int]func(agent.Event)
+	// grew: TapRecord's, by session.
+	grew map[string]map[int]func()
 }
 
 // Tap tells f each event of session id's agent, live (none replayed), before the session

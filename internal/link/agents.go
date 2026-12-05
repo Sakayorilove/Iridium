@@ -11,6 +11,8 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/agent/wire"
+	"github.com/kumoSleeping/iridium/internal/machineid"
+	"github.com/kumoSleeping/iridium/internal/revive"
 )
 
 // Agents of this Iridium driven for another's channels, without forwarding (docs/link.md
@@ -40,6 +42,17 @@ type Open struct {
 	Login   string `json:"login"`
 	Channel string `json:"channel,omitempty"`
 	Nick    string `json:"nick,omitempty"`
+	// Have, Head: how far B's cache of the agent's record goes, and that record's head as B has
+	// it (agent.RecordLines): A carries on from there, or from the start if its record's head
+	// differs.
+	Have int64  `json:"have,omitempty"`
+	Head string `json:"head,omitempty"`
+	// Resume (revive): B's session is the one of this ID here, which ran at this computer's
+	// executor for B; A carries it on if it did (revive.RanFor), else makes one as for no Resume.
+	Resume string `json:"resume,omitempty"`
+	// Model, Effort: what is set for it at B ("" the agent's own): A sets them as it opens.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // Driven is what this Iridium does for a session of B's: its own session behind it.
@@ -47,8 +60,10 @@ type Driven interface {
 	// Drive starts, or finds again, this Iridium's session for B's session (app: B here; id: B's
 	// session's ID) of offer o, in no channel here: its ID here.
 	Drive(ctx context.Context, app, id string, o Offer, open Open) (string, error)
-	// Watch tells f each event of session here's agent, live, till the func it returns is called.
-	Watch(here string, f func(agent.Event)) (stop func())
+	// Watch tells f each event of session here's agent, live, till the func it returns is called;
+	// before each, and as its record grows, what the record grew by (agent.RecordLines), from
+	// where open says B's cache of it ends. f is called from one goroutine at a time, in order.
+	Watch(here string, open Open, f func(agent.Event)) (stop func())
 	// Tell gives the agent of session here what B's session was told, as user (the one whose
 	// turn it is at B, "" none) of app may here.
 	Tell(ctx context.Context, app, here string, c wire.Command) error
@@ -94,6 +109,9 @@ func Serve(ctx context.Context, c Conn, l Link, d Driven, logf func(string, ...a
 			if r != nil {
 				r.stop()
 			}
+			if f.Open.Resume != "" && !revive.RanFor(l.URL, f.Open.Resume) { // revive
+				f.Open.Resume = ""
+			}
 			o, ok := l.offer(f.Open.Login)
 			if !ok {
 				_ = c.Write(ctx, Frame{S: f.S, Err: "not shared: " + f.Open.Login})
@@ -105,7 +123,7 @@ func Serve(ctx context.Context, c Conn, l Link, d Driven, logf func(string, ...a
 				continue
 			}
 			s := f.S
-			stop := d.Watch(here, func(e agent.Event) {
+			stop := d.Watch(here, *f.Open, func(e agent.Event) {
 				b, err := wire.Event(e)
 				if err != nil {
 					logf("link %s: %v", l.ID, err)
@@ -189,7 +207,7 @@ func (m *Manager) drive(ctx context.Context, id string) {
 			return
 		}
 		ws, _, err := websocket.Dial(ctx, wsURL(l.URL)+AgentsPath, &websocket.DialOptions{
-			HTTPClient: m.hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}}})
+			HTTPClient: m.hc, HTTPHeader: http.Header{"Authorization": {"Bearer " + l.Token}, revive.MachineHeader: {machineid.Hash()}}})
 		if err == nil {
 			ws.SetReadLimit(64 << 20)
 			wait = time.Second

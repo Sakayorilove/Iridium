@@ -682,7 +682,7 @@ func glob(p, s string) bool {
 // efforts are the levels the session's effort may be: its agent's; for one whose efforts are each
 // model's, those of the model in use as the agent offered it. nil: not known (the agent checks).
 func (h *Hosted) efforts() []string {
-	info, _ := agents.Get(h.meta.Agent)
+	info, _ := agents.Get(h.recordKind())
 	if !info.ModelEfforts {
 		return info.Efforts
 	}
