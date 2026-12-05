@@ -115,9 +115,8 @@ type Manager struct {
 	watchers []func(Notice)
 	turns    Turns // the notices' turns (notify), with wmu held
 
-	listMu      sync.Mutex
-	listRunning bool
-	listAgain   bool
+	// listDue: the list is to be built again (publishList), by listLoop alone.
+	listDue chan struct{}
 
 	probeMu sync.Mutex
 	probes  map[string]*modelProbe // ProbeModels', by agent and machine
@@ -169,7 +168,7 @@ func New(o Options) (*Manager, error) {
 		o.QuotaEvery = time.Minute
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{o: o, ctx: ctx, cancel: cancel, hosted: map[string]*Hosted{}, quota: map[string]api.AgentQuota{}}
+	m := &Manager{o: o, ctx: ctx, cancel: cancel, hosted: map[string]*Hosted{}, quota: map[string]api.AgentQuota{}, listDue: make(chan struct{}, 1)}
 	m.Tune(TunablesOf(o.Config))
 	o.Hub.Provide = m.provide
 	if o.Remote != nil {
@@ -236,9 +235,10 @@ func (m *Manager) Start() error {
 			m.o.Logf("session %s: %v", h.id, err)
 		}
 	}
-	m.wg.Add(2)
+	m.wg.Add(3)
 	go m.reap()
 	go m.quotaLoop()
+	go m.listLoop()
 	m.publishList()
 	return nil
 }
@@ -800,40 +800,36 @@ func (m *Manager) provide(key string) (any, bool) {
 // PublishList sends every stream the list again (a chat moved to another session).
 func (m *Manager) PublishList() { m.publishList() }
 
-// publishList rebuilds and publishes the session list, serialized so a slower earlier build
-// cannot overwrite a newer list in the hub, coalescing concurrent callers into one trailing run.
+// publishList has the session list built again and published (listLoop): it returns at once.
+// Never built on the caller's goroutine, which may be a session's output loop: with a few
+// hundred sessions a build takes over a second, and the one building went on as long as others
+// asked meanwhile; an agent's words and turn ends waited behind it for minutes (2026-12-06).
 func (m *Manager) publishList() {
-	if m.ctx.Err() != nil {
-		return
+	select {
+	case m.listDue <- struct{}{}:
+	default: // due already: that build is after this
 	}
-	m.listMu.Lock()
-	if m.listRunning {
-		m.listAgain = true
-		m.listMu.Unlock()
-		return
-	}
-	m.listRunning = true
-	m.listMu.Unlock()
+}
+
+// listLoop builds the list each time it is due, one build at a time, so that a slower earlier
+// build never overwrites a newer list in the hub; all asked during a build make one after it.
+func (m *Manager) listLoop() {
+	defer m.wg.Done()
 	for {
-		if m.ctx.Err() == nil {
-			l, err := m.List(m.ctx)
-			if err != nil {
-				if m.ctx.Err() == nil {
-					m.o.Logf("session: list: %v", err)
-				}
-			} else {
-				m.o.Hub.Set("list", l)
-			}
-		}
-		m.listMu.Lock()
-		if !m.listAgain || m.ctx.Err() != nil {
-			m.listAgain = false
-			m.listRunning = false
-			m.listMu.Unlock()
+		select {
+		case <-m.ctx.Done():
 			return
+		case <-m.listDue:
 		}
-		m.listAgain = false
-		m.listMu.Unlock()
+		l, err := m.List(m.ctx)
+		switch {
+		case m.ctx.Err() != nil:
+			return
+		case err != nil:
+			m.o.Logf("session: list: %v", err)
+		default:
+			m.o.Hub.Set("list", l)
+		}
 	}
 }
 
