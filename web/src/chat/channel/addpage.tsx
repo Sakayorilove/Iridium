@@ -5,7 +5,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronLeft, LoaderCircle, Plus, UsersRound, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useQuery } from "../../api/query";
 import type { Agent, App, ChannelMembers, Login, Role } from "../../api/types.gen";
@@ -17,7 +17,7 @@ import { Pills } from "../../pills";
 import { RoleFace, roleStart, useRoles } from "../../roles";
 import { Row as ListRow } from "../../sidebar";
 import { useList, useSession } from "../../store";
-import { errText, toast } from "../../toast";
+import { errText, toast, toasts } from "../../toast";
 import { agentName, AGENTS, Avatar, cn, IconKey, Logo, PeerFace, ServerFace } from "../../ui";
 import { choicesQ, draftDefault, draftEffort, HERE, pickedEffort } from "../choices";
 import { useMembers } from "./gate";
@@ -52,6 +52,12 @@ function Pick({ id, face, name, line, on, off, onClick }: { id: string; face: Re
 }
 
 const hex4 = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+
+/** The one being added, said at once (the page is gone by then) till it has joined. */
+function joining(name: string, p: Promise<unknown>) {
+  const id = toast(`${name} · ${t("top.connecting")}`, { timeout: 60000 });
+  void p.finally(() => toasts.close(id));
+}
 
 const KEY = "g-press flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ink px-4 text-sm text-paper disabled:opacity-40 pointer-coarse:h-11";
 
@@ -169,24 +175,26 @@ function Local({ id, done, wake, setWake }: { id: string; done: () => void; wake
   const has = info?.filter((a) => !a.missing).map((a) => a.agent) ?? [];
   const kinds = AGENTS.filter((k) => has.includes(k));
   const roles = useRoles();
-  useEffect(() => void (has.length && intendChoices(qc, has, at)), [has.join(" ")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A kind's models asked for as it is chosen, not all five as the page opens (kumo, 2026-12-05:
+  // the page came up slowly).
   const [sel, setSel] = useState<{ role?: Role; kind?: Agent } | null>(null);
   const kind = sel?.role?.agent ?? sel?.kind;
   const asked = useQuery({ ...choicesQ((kind ?? "claude") as Agent, at), enabled: !!kind }).data;
   const [model, setModel] = useState("");
   const [level, setLevel] = useState<string | null>(null);
-  const choose = (s: { role?: Role; kind?: Agent }) => (setSel(s), setModel(""), setLevel(null));
+  const choose = (s: { role?: Role; kind?: Agent }) => (setSel(s), setModel(""), setLevel(null), void intendChoices(qc, [(s.role?.agent ?? s.kind) as Agent], at));
   const { send } = draftDefault(asked);
   const using = sel?.role ? (sel.role.model ?? "") : model || send;
   const entry = asked?.models.find((m) => m.value === using || m.resolved === using);
   const levels = entry?.noEffort ? [] : entry?.efforts?.length ? entry.efforts : (asked?.efforts ?? []);
   const effort = level ?? pickedEffort(asked, using);
-  const { busy, add } = useAdd(id, wake, done);
+  const { busy, add } = useAdd(id, wake);
   const go = () => {
     if (!sel || !kind) return;
     const e = draftEffort(asked, using, effort);
-    if (sel.role) void add(sel.role.agent as Agent, "", "", "", roleStart(sel.role, { effort: e }), far ? ({ id: "" } as never) : undefined);
-    else void add(kind as Agent, using, e, "", undefined, far ? ({ id: "" } as never) : undefined);
+    if (sel.role) joining(sel.role.name, add(sel.role.agent as Agent, "", "", "", roleStart(sel.role, { effort: e }), far ? ({ id: "" } as never) : undefined));
+    else joining(agentName(kind as Agent), add(kind as Agent, using, e, "", undefined, far ? ({ id: "" } as never) : undefined));
+    done(); // at once: the one added shows in the channel as it joins
   };
   return (
     <div className="flex flex-1 flex-col">
@@ -260,20 +268,19 @@ function Far({ id, done, app, logins, wake, setWake }: { id: string; done: () =>
   // Its name unless one is written: as a local agent's, the name and four hex letters.
   const [tail] = useState(hex4);
   const byDefault = sel ? `${nameOf(sel)}-${tail}` : "";
-  const [busy, setBusy] = useState(false);
+  const busy = false;
   const me = useMembers(id)?.me;
-  const go = async () => {
+  const go = () => {
     if (!sel) return;
-    setBusy(true);
-    try {
-      qc.setQueryData<ChannelMembers>(["members", id], await api.addMember(id, { agent: "link" as Agent, app: app.id, login: sel.id, nick: nick.trim() || byDefault, on: wakeOn(wake, me), greet: true }));
-      void qc.invalidateQueries({ queryKey: ["apps"] });
-      done();
-    } catch (e) {
-      toast(memberError(e), { error: true, description: errText(e) });
-    } finally {
-      setBusy(false);
-    }
+    // At once: the page goes, the one added shows in the channel as it joins.
+    joining(
+      nick.trim() || byDefault,
+      api.addMember(id, { agent: "link" as Agent, app: app.id, login: sel.id, nick: nick.trim() || byDefault, on: wakeOn(wake, me), greet: true }).then(
+        (ms) => (qc.setQueryData<ChannelMembers>(["members", id], ms), void qc.invalidateQueries({ queryKey: ["apps"] })),
+        (e) => toast(memberError(e), { error: true, description: errText(e) }),
+      ),
+    );
+    done();
   };
   const pick = (l: Login) => <Pick key={l.id} id={`far:${app.id}/${l.id}`} face={kindOf(l) ? <Disc><Logo agent={kindOf(l)!} size={18} /></Disc> : <Avatar src={l.avatar} name={l.name} size={FACE} />} name={nameOf(l)} off={!app.far} on={sel?.id === l.id} onClick={() => app.far && (setSel(l), setNick(""))} />;
   return (

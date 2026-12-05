@@ -135,6 +135,8 @@ func (s *Server) directAgents(w http.ResponseWriter, r *http.Request) {
 		case f.Err != "":
 			s.logf("server: link agent %s: %s", f.S, f.Err)
 			p.event(ctx, agent.TurnFailed{Why: f.Err})
+		case f.Opened && f.Model != "":
+			p.event(ctx, agent.Started{Model: f.Model})
 		case len(f.Line) > 0:
 			if err := p.line(ctx, f.Line); err != nil {
 				s.logf("server: link agent %s: %v", f.S, err)
@@ -287,6 +289,15 @@ func (x linkLocal) Tell(ctx context.Context, app, here string, c wire.Command) e
 		return s.m.Answer(ctx, here, *c.Answer)
 	}
 	return nil
+}
+
+// Model is the model session here runs, as its name is shown.
+func (x linkLocal) Model(here string) string {
+	st, err := x.s.m.State(here)
+	if err != nil {
+		return ""
+	}
+	return st.Model
 }
 
 func (x linkLocal) Rest(ctx context.Context, here string) error { return x.s.m.Stop(ctx, here) }

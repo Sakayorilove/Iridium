@@ -22,9 +22,11 @@ import (
 type Frame struct {
 	S string `json:"s"`
 	// Open (B to A): B's session starts or comes back. Opened (A to B): it runs, or Err why not.
-	Open   *Open  `json:"open,omitempty"`
-	Opened bool   `json:"opened,omitempty"`
-	Err    string `json:"err,omitempty"`
+	Open   *Open `json:"open,omitempty"`
+	Opened bool  `json:"opened,omitempty"`
+	// Model (with Opened): the model the agent runs, as A names it ("" not known yet).
+	Model string `json:"model,omitempty"`
+	Err   string `json:"err,omitempty"`
 	// Line: a wire line: an event (A to B), a command (B to A).
 	Line json.RawMessage `json:"line,omitempty"`
 	// Close (B to A): B's session's process ended: the agent here is stopped. (A to B): it
@@ -116,7 +118,11 @@ func Serve(ctx context.Context, c Conn, l Link, d Driven, logf func(string, ...a
 			mu.Lock()
 			runs[s] = &run{here: here, stop: stop}
 			mu.Unlock()
-			_ = c.Write(ctx, Frame{S: s, Opened: true})
+			model := ""
+			if mo, ok := d.(interface{ Model(here string) string }); ok {
+				model = mo.Model(here)
+			}
+			_ = c.Write(ctx, Frame{S: s, Opened: true, Model: model})
 		case r == nil:
 			_ = c.Write(ctx, Frame{S: f.S, Err: "not open"})
 		case f.Close:
