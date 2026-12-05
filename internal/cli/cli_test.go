@@ -218,7 +218,7 @@ func TestCreateWithAgent(t *testing.T) {
 		t.Fatalf("channel.create --wait: %+v", r)
 	}
 	ch := lines[0]
-	if g := ir("api", "channel.get", "channel_id="+ch, "--json"); !strings.Contains(g.out, `"name":"room"`) || !strings.Contains(g.out, `"bare":true`) {
+	if g := ir("api", "channel.get", "channel_id="+ch, "--json"); !strings.Contains(g.out, `"name":"room"`) || !strings.Contains(g.out, `"channel":true`) {
 		t.Errorf("the channel: %+v", g)
 	}
 	ms := ir("api", "GET", "internal/channels/"+ch+"/members", "--json")

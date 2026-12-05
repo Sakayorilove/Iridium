@@ -74,7 +74,41 @@ func (e managerErr) Error() string        { return e.err.Error() }
 func (e managerErr) Unwrap() error        { return e.err }
 func (e managerErr) Is(target error) bool { return target == errPatchManager }
 
-// patch changes session id as req says (Satori's channel.update and channel.delete).
+// patchAs changes session or channel id as p says, for cl (channel.update, channel.delete,
+// PATCH internal/sessions/{id}).
+func (s *Server) patchAs(ctx context.Context, cl caller, id string, p api.SessionPatch) error {
+	// A channel named as it is already (channel.create's data.name, given as it was made):
+	// nothing to change.
+	if ch, is := s.ch.Channel(id); is && p.Name != nil && *p.Name == ch.Name && (p == api.SessionPatch{Name: p.Name}) {
+		return nil
+	}
+	if _, err := s.using(cl, id); err != nil {
+		return err
+	}
+	// A guest changes no channel; an agent of its turn names its own session.
+	if !s.nonGuest(cl) && (cl.session == "" || cl.session != id) {
+		return errGuest
+	}
+	if err := s.inChannel(cl, id); err != nil {
+		return err
+	}
+	// An agent's name never covers one a person gave (as ir rename did).
+	if p.Name != nil && (cl.agent || cl.session != "") {
+		p.ByAgent = true
+		// A channel is named by people: an agent's title for it is let be. One with no name yet
+		// takes it (the agent that made it names it).
+		if ch, is := s.ch.Channel(id); is && ch.Name != "" {
+			p.Name = nil
+		}
+	}
+	err := s.patch(ctx, id, p)
+	if errors.Is(err, errPatchManager) {
+		return errors.Unwrap(err)
+	}
+	return err
+}
+
+// patch changes session or channel id as req says (patchAs).
 func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) error {
 	// Archiving is the shown marker's, and stops a hosted agent: the session manager's; the
 	// sessions hung under it go with it (ir archive too).

@@ -34,7 +34,7 @@ import (
 
 // Profiles (docs/channels.md "资料"): a card for every member and every channel: what it is
 // called by, a few words on who it is, a face. An agent's and a channel's are kept under
-// "c:<id>" (a session's channel has its id), a person's and an app's under "u:<its id>". A face
+// "c:<id>" (the channel's id, the agent's session's), a person's and an app's under "u:<its id>". A face
 // is an image, or an emoji or a colour drawn as one. No background: a card's banner is drawn
 // from its face (kumo, 2026-11-25).
 
@@ -275,15 +275,10 @@ func (s *Server) agentProfile(id string) api.Profile {
 	return out
 }
 
-// channelProfile is the card of channel ch: a session's own channel's its own, not its
-// agent's (roomKey); a face it has not been given, its agent's.
+// channelProfile is the card of channel ch: its name and its own face.
 func (s *Server) channelProfile(ch string) api.Profile {
 	out := api.Profile{ID: ch, Kind: api.CardKindChannel, Name: s.channelName(ch)}
-	st, err := s.ss.State(ch)
-	if err != nil {
-		st = nil
-	}
-	if _, v, ok := s.channelFace(ch, st); ok {
+	if _, v, ok := s.channelFace(ch); ok {
 		out.Avatar = "/v1/internal/channels/" + ch + "/avatar?of=channel&v=" + v
 	}
 	return out
@@ -341,7 +336,7 @@ func (s *Server) who(ctx context.Context, c caller, name string) (session string
 	}
 	st, err := s.ss.State(id)
 	// An agent of a channel a guest enters: its card, not its session (guest.go).
-	if err != nil || st.Bare || !s.seenBy(c, st.Session) && !s.seesUser(c, store.AgentMember(id)) {
+	if err != nil || st.Channel || !s.seenBy(c, st.Session) && !s.seesUser(c, store.AgentMember(id)) {
 		return "", "", fmt.Errorf("%w: no member %q (an agent's nick, a session's id, a login's name)", errNoSession, name)
 	}
 	return id, "", nil
@@ -499,8 +494,7 @@ func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.Pr
 		}
 		what = append(what, "name")
 	}
-	// A session's own channel too: its own face and background, not its agent's.
-	key := s.roomKey(ch)
+	key := store.ChannelProfileKey(ch)
 	prof := s.st.Profile(key)
 	var dir place.Place
 	if st, err := s.ss.State(ch); err == nil {
@@ -1003,12 +997,7 @@ func (s *Server) cardOf(key, name string) card {
 // cardsIn are the cards of channel ch as an agent there is told of them: the channel's
 // ("channel:<id>"), each agent's (its member).
 func (s *Server) cardsIn(ch string) map[string]card {
-	out := map[string]card{}
-	if _, own := s.ch.Channel(ch); own {
-		out["channel:"+ch] = s.cardOf(s.roomKey(ch), s.channelName(ch))
-	} else {
-		out["channel:"+ch] = card{Name: s.channelName(ch)}
-	}
+	out := map[string]card{"channel:" + ch: s.cardOf(store.ChannelProfileKey(ch), s.channelName(ch))}
 	for _, id := range s.ch.Agents(ch) {
 		out[store.AgentMember(id)] = s.cardOf(store.ChannelProfileKey(id), s.ch.Nick(id))
 	}

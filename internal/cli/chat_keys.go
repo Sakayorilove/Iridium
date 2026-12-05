@@ -975,8 +975,8 @@ func chanDesc(ch satori.Channel) string {
 		for _, a := range s.Agents {
 			parts = append(parts, cmpStr(a.Nick, string(a.Agent)))
 		}
-	} else if s.Agent != "" && !s.Bare {
-		parts = append(parts, string(s.Agent))
+	} else if len(s.Agents) == 1 {
+		parts = append(parts, cmpStr(s.Agents[0].Nick, string(s.Agents[0].Agent)))
 	}
 	if s.Status != "" && s.Status != api.StatusIdle {
 		parts = append(parts, string(s.Status))
@@ -1108,14 +1108,9 @@ func (c *chat) loadInvite() {
 	}, c.fail)
 }
 
-// ownAgent is the session the channel's settings go to: its own agent's, else its first.
-func (c *chat) ownAgent() string {
+// firstAgent is the session the channel's settings go to: its first agent's.
+func (c *chat) firstAgent() string {
 	as := c.agents()
-	for _, a := range as {
-		if a.Session == c.ch {
-			return a.Session
-		}
-	}
 	if len(as) > 0 {
 		return as[0].Session
 	}

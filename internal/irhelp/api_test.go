@@ -100,14 +100,14 @@ func TestFindAndCommon(t *testing.T) {
 	if f := Find([]string{"patch", "internal/guilds/7"}); !strings.HasPrefix(f, "PATCH internal/guilds/{id} ") {
 		t.Errorf("a path as sent: %q", f)
 	}
-	if f := Find([]string{"channel.delete"}); !strings.HasPrefix(f, "channel.delete ") || !strings.Contains(f, "\n  The sessions hung under it") {
+	if f := Find([]string{"channel.update"}); !strings.HasPrefix(f, "channel.update ") || !strings.Contains(f, "\n  data.name: a short name") {
 		t.Errorf("a Satori method: %q", f)
 	}
 	// Notes stay out of lists; a word found in one brings that note along.
 	if f := Find([]string{"common"}); strings.Contains(f, "\n  ") || !strings.Contains(f, "guild_id?} -> Channel  make a channel (a row in the list), with _data.agent that agent started in it as its first member; its id is the channel's, not the agent's session's; you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)  [more]\n") {
 		t.Errorf("a topic with notes: %q", f)
 	}
-	if f := Find([]string{"launcher"}); !strings.Contains(f, "\n  data.parent_id: the session it hangs under") || !strings.Contains(f, "\n  data.parent_id:=null") || strings.Contains(f, "\n  _data.cwd:") {
+	if f := Find([]string{"launcher"}); !strings.Contains(f, "\n  data.parent_id: the session it hangs under") || !strings.Contains(f, "PATCH internal/sessions/{id} ") || strings.Contains(f, "\n  _data.cwd:") {
 		t.Errorf("a word in notes: %q", f)
 	}
 	if n := strings.Count(Help, "\n"); n > 11 {

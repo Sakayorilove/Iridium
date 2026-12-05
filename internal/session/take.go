@@ -247,8 +247,8 @@ func (m *Manager) take(ctx context.Context, id string) (*Hosted, error) {
 }
 
 // elsewhere marks a hosted session whose agent Iridium is not running but another process is;
-// as: the id discovery finds it under. Discovery alone is asked: a channel that is no session's
-// is no hosted session, and runs nowhere.
+// as: the id discovery finds it under. Discovery alone is asked: a channel is no hosted session,
+// and runs nowhere.
 func (m *Manager) elsewhere(s api.Session, as string) api.Session {
 	if s.Live {
 		return s

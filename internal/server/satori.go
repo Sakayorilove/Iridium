@@ -217,36 +217,7 @@ func (b satoriBackend) KnownModels(a api.Agent, machine string) []api.Model {
 }
 
 func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p api.SessionPatch) error {
-	cl := callerAs(c)
-	// A channel named as it is already (channel.create's data.name, given as it was made):
-	// nothing to change.
-	if ch, is := b.s.ch.Channel(id); is && p.Name != nil && *p.Name == ch.Name && (p == api.SessionPatch{Name: p.Name}) {
-		return nil
-	}
-	if _, err := b.s.using(cl, id); err != nil {
-		return err
-	}
-	// A guest changes no channel; an agent of its turn names its own session.
-	if !b.s.nonGuest(cl) && (cl.session == "" || cl.session != id) {
-		return errGuest
-	}
-	if err := b.s.inChannel(cl, id); err != nil {
-		return err
-	}
-	// An agent's name never covers one a person gave (as ir rename did).
-	if p.Name != nil && (cl.agent || cl.session != "") {
-		p.ByAgent = true
-		// A channel is named by people: an agent's title for it is let be. One with no name yet
-		// takes it (the agent that made it names it).
-		if c, is := b.s.ch.Channel(id); is && c.Name != "" {
-			p.Name = nil
-		}
-	}
-	err := b.s.patch(ctx, id, p)
-	if errors.Is(err, errPatchManager) {
-		return errors.Unwrap(err)
-	}
-	return err
+	return b.s.patchAs(ctx, callerAs(c), id, p)
 }
 
 // satoriKeeper keeps Satori's events in the store's outbox (plugin "satori").

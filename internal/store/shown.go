@@ -14,7 +14,7 @@ import (
 
 // shownSchema is migration 4: the markers and a small key-value table (when watching began).
 // The old archive flag became a hidden marker of no known agent, size -1 (62 dropped those). A
-// channel that is no session's has its marker under no agent too.
+// channel has its marker under no agent too.
 const shownSchema = `CREATE TABLE shown (
 		agent TEXT NOT NULL,
 		session TEXT NOT NULL,

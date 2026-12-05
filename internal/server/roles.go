@@ -120,7 +120,7 @@ func (s *Server) roleFrom(r *store.Role, id string) error {
 	if err != nil {
 		return err
 	}
-	if st.Bare || st.Agent == "" {
+	if st.Channel || st.Agent == "" {
 		return fmt.Errorf("%w: a channel with no agent of its own is no role", session.ErrBadRequest)
 	}
 	model := cmp.Or(st.Pick, st.Model)

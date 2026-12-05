@@ -248,8 +248,8 @@ func (s *Service) pressAttached(ctx context.Context, c Caller, rest string) erro
 	return nil
 }
 
-// openAsk is card, an ask still open, as a message of channel st: its own agent's, or one of an
-// agent in it (docs/channels.md "提问").
+// openAsk is card, an ask still open, as a message of channel st: one of an agent in it
+// (docs/channels.md "提问").
 func (s *Service) openAsk(st *api.SessionState, card string) (Message, bool) {
 	of := st
 	if id := cardSession(card); id != st.ID {

@@ -586,13 +586,13 @@ func TestChannelBare(t *testing.T) {
 	var made satori.Channel
 	l.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": l.work}}, &made)
 	ch := made.ID
-	if ch == "" || made.Name != "room" || made.Type != satori.ChannelText || made.Data == nil || !made.Data.Bare || made.Data.Agent != "" {
+	if ch == "" || made.Name != "room" || made.Type != satori.ChannelText || made.Data == nil || !made.Data.Channel || made.Data.Agent != "" {
 		t.Fatalf("made: %+v %+v", made, made.Data)
 	}
 	listed := false
 	for _, ss := range l.sessions("web") {
 		if ss.ID == ch {
-			listed = ss.Bare && ss.Cwd == l.work && !ss.Archived && ss.Title == "room"
+			listed = ss.Channel && ss.Cwd == l.work && !ss.Archived && ss.Title == "room"
 		}
 	}
 	if !listed {

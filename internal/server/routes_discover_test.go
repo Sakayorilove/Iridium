@@ -101,11 +101,11 @@ func TestWorkspacesAndFolders(t *testing.T) {
 	for _, row := range sessions {
 		switch row.ID {
 		case agent:
-			if !row.Own || row.Bare {
+			if !row.Own || row.Channel {
 				t.Errorf("a session opened on the page not own: %+v", row)
 			}
 		case created:
-			if !row.Bare || row.Own {
+			if !row.Channel || row.Own {
 				t.Errorf("the channel as listed: %+v", row)
 			}
 		default:

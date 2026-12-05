@@ -309,7 +309,7 @@ func (c *chat) start(o chatOpts) {
 	}
 }
 
-// channels are the channels to pick from (sessions and bare channels, newest first) and the
+// channels are the channels to pick from (newest first) and the
 // folders they are in.
 func (c *chat) channels() (chans, groups []satori.Channel, err error) {
 	next := ""

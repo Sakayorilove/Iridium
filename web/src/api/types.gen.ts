@@ -148,10 +148,10 @@ export interface Session {
   parent?: string;
   call?: string;
   /**
-   * Bare: a channel that is no session's (docs/channels.md): no agent of its own, no record;
-   * what is said in it is its messages. Listed as a session is, in its folder.
+   * Channel: a row of the channels (docs/channels.md), not a session: no agent, no record; what
+   * is said in it is its messages. Listed in its folder, as a session is.
    */
-  bare?: boolean;
+  channel?: boolean;
   /**
    * DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a guest may be
    * given (PUT …/guest takes these alone): a channel of its own, not two people's.
@@ -159,9 +159,8 @@ export interface Session {
   dm?: boolean;
   grantable?: boolean;
   /**
-   * Agents: of a session whose channel has several agents (docs/channels.md), all of them in
-   * the order they joined, itself first. In: the channels it is in beside its own. Spawned:
-   * where it was started, if for a channel.
+   * Agents: of a channel, the agents in it (docs/channels.md), in the order they joined. In: of
+   * a session, the channels it is in. Spawned: where it was started, if for a channel.
    */
   agents?: ChannelAgent[];
   in?: string[];
@@ -218,8 +217,7 @@ export interface LastSaid {
   fromTerminal?: string;
   at?: number /* int64 */;
   /**
-   * Nick: an agent's words in a channel listed with what was said in it (one of no agent of
-   * its own, or with other agents in it), who said them (its nick).
+   * Nick: of a channel's row, an agent's words: who said them (its nick).
    */
   nick?: string;
 }
@@ -1833,7 +1831,7 @@ export interface Spawned {
   channel: string;
 }
 /**
- * ChannelSetup is who a new session's channel has beside its own agent. Agents: more agents,
+ * ChannelSetup is who a new channel has beside the agent it is made with. Agents: more agents,
  * each a session of its own (NewMember), in it by a subscription: called by what names it, what
  * it writes there said there. People: who may speak in it ("*" everyone, "<app>/*",
  * "<app>/<login>"); none: the panel's logins and the host's. The one who makes it is always
@@ -1843,7 +1841,7 @@ export interface ChannelSetup {
   agents?: NewMember[];
   people?: string[];
   /**
-   * Nick, On: the first agent's own (the session's), as NewMember's; On none: the messages of
+   * Nick, On: the first agent's (the one it is made with), as NewMember's; On none: the messages of
    * whoever makes it (docs/channels.md "订阅事件").
    */
   nick?: string;
@@ -2656,8 +2654,8 @@ export interface Memory {
   at: number /* int64 */;
 }
 /**
- * Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order: a
- * session's own channel is its id. Its own alone; PUT gives the whole list.
+ * Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order. Its
+ * own alone; PUT gives the whole list.
  */
 export interface Favorites {
   channels: string[];

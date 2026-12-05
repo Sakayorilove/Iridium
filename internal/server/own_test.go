@@ -272,7 +272,7 @@ func TestOwnSessionMoved(t *testing.T) {
 			agent = &list[i]
 		}
 	}
-	if room == nil || !room.Bare || room.Title != "an old chat" || room.Cwd != work {
+	if room == nil || !room.Channel || room.Title != "an old chat" || room.Cwd != work {
 		t.Errorf("the channel as listed: %+v", room)
 	}
 	if agent == nil || agent.Spawned == nil || agent.Spawned.Channel != ch {
@@ -523,7 +523,8 @@ func TestSpokenToSession(t *testing.T) {
 		t.Errorf("a channel added to a channel as an agent: %d", code)
 	}
 	// In a channel it is a member of, out of the archive, it answers there.
-	if code := satAt(t, c, d.base, "channel.update", map[string]any{"channel_id": found, "_data": map[string]any{"archived": false}}, nil); code != 200 {
+	no := false
+	if code := patchAt(t, c, d.base, found, api.SessionPatch{Archived: &no}); code != 200 {
 		t.Fatalf("out of the archive: %d", code)
 	}
 	if code := post("/v1/internal/channels/"+ch+"/members", `{"session":"`+found+`","nick":"old"}`); code != 200 {

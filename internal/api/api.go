@@ -119,16 +119,15 @@ type Session struct {
 	Subagent bool   `json:"subagent,omitempty"`
 	Parent   string `json:"parent,omitempty"`
 	Call     string `json:"call,omitempty"`
-	// Bare: a channel that is no session's (docs/channels.md): no agent of its own, no record;
-	// what is said in it is its messages. Listed as a session is, in its folder.
-	Bare bool `json:"bare,omitempty"`
+	// Channel: a row of the channels (docs/channels.md), not a session: no agent, no record; what
+	// is said in it is its messages. Listed in its folder, as a session is.
+	Channel bool `json:"channel,omitempty"`
 	// DM: a channel of two people (docs/channels.md "私聊"). Grantable: one a guest may be
-	// given (PUT …/guest takes these alone): a channel of its own, not two people's.
+	// given (PUT …/guest takes these alone): a channel, not two people's.
 	DM        bool `json:"dm,omitempty"`
 	Grantable bool `json:"grantable,omitempty"`
-	// Agents: of a session whose channel has several agents (docs/channels.md), all of them in
-	// the order they joined, itself first. In: the channels it is in beside its own. Spawned:
-	// where it was started, if for a channel.
+	// Agents: of a channel, the agents in it (docs/channels.md), in the order they joined. In: of
+	// a session, the channels it is in. Spawned: where it was started, if for a channel.
 	Agents  []ChannelAgent `json:"agents,omitempty"`
 	In      []string       `json:"in,omitempty"`
 	Spawned *Spawned       `json:"spawned,omitempty"`
@@ -166,8 +165,7 @@ type LastSaid struct {
 	// or pi's glance): the page tells it by this, a name being unique only in its scope.
 	FromTerminal string `json:"fromTerminal,omitempty"`
 	At           int64  `json:"at,omitempty"`
-	// Nick: an agent's words in a channel listed with what was said in it (one of no agent of
-	// its own, or with other agents in it), who said them (its nick).
+	// Nick: of a channel's row, an agent's words: who said them (its nick).
 	Nick string `json:"nick,omitempty"`
 }
 

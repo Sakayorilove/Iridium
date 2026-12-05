@@ -14,7 +14,7 @@ import (
 )
 
 // Guilds: one per folder group of the web (api.Workspace, id its number), and Loose for the
-// channels in none. Channels: the channels (rows of the list that are no session: api.Session.Bare),
+// channels in none. Channels: the channels (rows of the list that are no session: api.Session.Channel),
 // newest activity first; archived ones are left out of channel.list (channel.get still gives them).
 // A session is no channel (kumo, 2026-12-06): no method of a channel takes its id.
 
@@ -160,7 +160,7 @@ func (s *Service) channel(c Caller, id string) (*api.SessionState, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Bare {
+	if !st.Channel {
 		return nil, ErrSessionNoChannel
 	}
 	return st, nil
@@ -258,7 +258,7 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	}
 	var in []api.Session
 	for _, ss := range l {
-		if !ss.Bare {
+		if !ss.Channel {
 			continue // a session is no channel
 		}
 		if req.GuildID == "" || guildIDOf(ss) == req.GuildID {

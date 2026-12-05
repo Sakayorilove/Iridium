@@ -327,7 +327,7 @@ func TestChannelCardApart(t *testing.T) {
 	if p.Avatar != "" {
 		t.Errorf("the card of a channel of two agents, none of its own: %q", p.Avatar)
 	}
-	if _, _, ok := l.s.channelFace(ch, nil); ok {
+	if _, _, ok := l.s.channelFace(ch); ok {
 		t.Error("a face of a channel of two agents, none of its own")
 	}
 	l.want(200, "web", "DELETE", "/v1/internal/channels/"+ch+"/members/agent:"+second, nil, nil)
@@ -340,7 +340,7 @@ func TestChannelCardApart(t *testing.T) {
 	if p.Kind != api.CardKindChannel || p.Avatar != "" || p.Persona != "" || p.Session != "" {
 		t.Fatalf("the channel's card before it has its own: %+v", p)
 	}
-	if img, _, ok := l.s.channelFace(ch, nil); ok {
+	if img, _, ok := l.s.channelFace(ch); ok {
 		t.Errorf("a face of a channel of one agent before it has its own: %q", img)
 	}
 	p = api.Profile{}
@@ -348,7 +348,7 @@ func TestChannelCardApart(t *testing.T) {
 	if !strings.Contains(p.Avatar, "of=channel") {
 		t.Errorf("the channel's card: %+v", p)
 	}
-	if img, _, ok := l.s.channelFace(ch, nil); !ok || !strings.Contains(string(img), "🏠") {
+	if img, _, ok := l.s.channelFace(ch); !ok || !strings.Contains(string(img), "🏠") {
 		t.Errorf("the channel's face: %q", img)
 	}
 	if img, _, _ := l.s.face(store.ChannelProfileKey(first), ""); string(img) != string(agentFace) {
@@ -375,5 +375,15 @@ func TestAgentPutsFace(t *testing.T) {
 			t.Fatalf("no face of %s after an agent's PUT", id)
 		}
 		l.want(200, "agent-in:"+second, "DELETE", "/v1/internal/channels/"+id+"/avatar", nil, nil)
+	}
+}
+
+// A turn's usage is counted to the channel of its call, never to the session's id: an input no
+// channel gave is for none (kumo, 2026-12-06: a session is no channel).
+func TestTurnForNoSessionChannel(t *testing.T) {
+	t.Parallel()
+	l, _, second := two(t)
+	if ch := l.s.TurnFor(second, "no-such-input"); ch != "" {
+		t.Errorf("an input no channel gave is for %q", ch)
 	}
 }

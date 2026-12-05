@@ -259,7 +259,7 @@ func (s *Server) entersHere(c caller, id string) bool {
 }
 
 // enters is entersHere, guild the folder group channel id is in (asked only of a guest given
-// some, guildOf: a channel of its own, listed in one).
+// some, guildOf: a channel listed in one).
 func (s *Server) enters(c caller, id string, guild func() (int64, bool)) bool {
 	if !c.Web() {
 		return s.named(c, id)

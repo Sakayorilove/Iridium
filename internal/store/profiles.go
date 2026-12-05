@@ -8,12 +8,9 @@ import (
 
 // Profiles, roles and memory (docs/channels.md "资料", "角色", "记忆").
 
-// Profile keys: a session's agent and a channel share "c:<id>" (a session's channel has its id).
+// ChannelProfileKey is the profile key of a channel, or of a session's agent: "c:<id>", by the
+// channel's id or the session's.
 func ChannelProfileKey(id string) string { return "c:" + id }
-
-// RoomProfileKey is the profile key of a session's own channel as a channel: its face
-// and background, apart from its agent's (ChannelProfileKey; kumo, 2026-11-16).
-func RoomProfileKey(id string) string { return "g:" + id }
 
 // PersonProfileKey is the profile key of a person or an app, by its member ("<app>/<login>", "<app>").
 func PersonProfileKey(member string) string { return "u:" + member }

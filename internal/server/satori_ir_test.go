@@ -78,7 +78,7 @@ func TestSatoriOnSocket(t *testing.T) {
 	// The channel, which is no session's: its folder, its last words, and its agent (a session
 	// of its own) named in it.
 	agent := l.agentOf(made)
-	if ch == nil || ch.Data == nil || !ch.Data.Bare || ch.Data.Cwd != l.work || ch.Data.Last == nil ||
+	if ch == nil || ch.Data == nil || !ch.Data.Channel || ch.Data.Cwd != l.work || ch.Data.Last == nil ||
 		len(ch.Data.Agents) != 1 || ch.Data.Agents[0].Agent != api.AgentClaude || ch.Data.Agents[0].Session != agent {
 		t.Fatalf("channel: %+v %+v", ch, ch.Data)
 	}
@@ -128,9 +128,15 @@ func TestSatoriOnSocket(t *testing.T) {
 	if c, _ := l.s.ch.Channel(made); st.Title != "Mine" || c.Name != "Mine" {
 		t.Fatalf("name: %q %q", st.Title, c.Name)
 	}
-	l.irSatori("socket", "local/local", "channel.update", map[string]any{"channel_id": agent, "data": map[string]any{"name": "Mine too"}}, nil)
-	if code, raw := l.irSatori("agent-in:"+agent, "local/local", "channel.update", map[string]any{"channel_id": agent, "data": map[string]any{"name": "Agent's"}}, nil); code != 409 {
-		t.Fatalf("agent over a person's name: %d %s", code, raw)
+	// A session is no channel: its row is named by PATCH internal/sessions/{id}.
+	if code, raw := l.irSatori("socket", "local/local", "channel.update", map[string]any{"channel_id": agent, "data": map[string]any{"name": "Mine too"}}, nil); code != 422 {
+		t.Fatalf("channel.update of a session: %d %s", code, raw)
+	}
+	mine := "Mine too"
+	l.want(200, "socket", "PATCH", "/v1/internal/sessions/"+agent, api.SessionPatch{Name: &mine}, nil)
+	theirs := "Agent's"
+	if code := l.do("agent-in:"+agent, "PATCH", "/v1/internal/sessions/"+agent, api.SessionPatch{Name: &theirs}, nil); code != 409 {
+		t.Fatalf("agent over a person's name: %d", code)
 	}
 	l.want(200, "socket", "GET", "/v1/internal/sessions/"+agent, nil, &st)
 	if st.Name != "Mine too" {

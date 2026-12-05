@@ -822,15 +822,10 @@ func (s *Server) cleared(old, next string) {
 	if kept, err := s.st.KeptUnder(spawnedKey("")); err == nil {
 		for key, v := range kept {
 			var sp api.Spawned
-			if json.Unmarshal([]byte(v), &sp) != nil || (sp.By != old && sp.Channel != old) {
+			if json.Unmarshal([]byte(v), &sp) != nil || sp.By != old {
 				continue
 			}
-			if sp.By == old {
-				sp.By = next
-			}
-			if sp.Channel == old {
-				sp.Channel = next
-			}
+			sp.By = next
 			s.keepSpawned(strings.TrimPrefix(key, spawnedKey("")), sp)
 		}
 	}
@@ -857,7 +852,7 @@ func (s *Server) channelRow(id string) (api.Session, bool) {
 }
 
 func (s *Server) rowOf(c store.Channel) api.Session {
-	row := api.Session{ID: c.ID, Cwd: c.Cwd, Machine: c.Machine, Title: c.Name, Status: api.StatusIdle, Bare: true,
+	row := api.Session{ID: c.ID, Cwd: c.Cwd, Machine: c.Machine, Title: c.Name, Status: api.StatusIdle, Channel: true,
 		UpdatedAt: max(c.Created, s.st.ChannelTouched(c.ID)), DM: s.isDM(c.ID)}
 	row.Grantable = s.grantable(c.ID) // the guest route's own test (guest.go)
 	// Its last words under its name in the list, as a session's are (kumo, 2026-11-16: an
@@ -942,7 +937,7 @@ func (s *Server) listSoon() {
 // listDelay: how long listSoon gathers.
 const listDelay = 200 * time.Millisecond
 
-// createChannel makes a channel that is no session's as c (channel.create with no agent): in
+// createChannel makes a channel as c (channel.create with no agent): in
 // req.Cwd, with the people and agents req.Members names; then req.Text, its first words, said
 // in it. Whoever may see that folder may make one there.
 func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession) (string, error) {
@@ -955,7 +950,7 @@ func (s *Server) createChannel(ctx context.Context, c caller, req api.NewSession
 	}
 	// Made by an agent's ir: that agent is in it, as whoever makes a group is (kumo, 2026-12-04);
 	// an agent speaks only where it is a member (kumo, 2026-12-06).
-	if st, e := s.ss.State(c.session); c.session != "" && e == nil && !st.Archived && !st.Subagent && !st.Bare {
+	if st, e := s.ss.State(c.session); c.session != "" && e == nil && !st.Archived && !st.Subagent && !st.Channel {
 		if m, e := s.ch.Join(id, c.session, nil, "", s.harnessOf); e != nil {
 			s.logf("server: channel %s: %s, which made it, is not in it: %v", id, c.session, e)
 		} else {
@@ -1540,15 +1535,15 @@ func (s *Server) memberPatch(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-// Faces (docs/channels.md "头像"): a channel's; a session's own channel's agent's under the
-// same id, and the channel's own beside it (?of=channel, roomKey). A session with none of its own has the one last given to a session of its model.
+// Faces (docs/channels.md "头像"): a channel's (?of=channel), and an agent's under its session's
+// id. A session with none of its own has the one last given to a session of its model.
 
 func channelAvatarKey(id string) string { return "c:" + id }
 
 // modelAvatarKey is where the face of the sessions of st's model is kept; "" while the model is
 // not known.
 func modelAvatarKey(st *api.SessionState) string {
-	if st == nil || st.Bare || st.Agent == "" {
+	if st == nil || st.Channel || st.Agent == "" {
 		return ""
 	}
 	model := cmp.Or(st.Model, st.Pick)
@@ -1569,34 +1564,18 @@ func avatarIn(src faceSrc, ch string, st *api.SessionState) (image []byte, versi
 	return faceIn(src, store.ChannelProfileKey(ch), modelAvatarKey(st))
 }
 
-// roomKey is the key of channel ch's card as a channel: a session's own channel's apart from
-// its agent's (store.RoomProfileKey; kumo, 2026-11-16: the channel's face is not the agent's),
-// another channel's the one it always had.
-func (s *Server) roomKey(ch string) string {
-	if _, own := s.ch.Channel(ch); own {
-		return store.ChannelProfileKey(ch)
-	}
-	return store.RoomProfileKey(ch)
-}
-
-// channelFace is ch's face as a channel (GET …?of=channel): a channel's own, and without one
-// none: the page draws its agents' (the user, 2026-11-16). A session's: the one its own channel
-// was given when it was one (before 2026-12-05), else its agent's.
-func (s *Server) channelFace(ch string, st *api.SessionState) (image []byte, version string, ok bool) {
-	return s.channelFaceIn(liveFaces{s.st}, ch, st)
+// channelFace is channel ch's face (GET …?of=channel): its own, and without one none: the page
+// draws its agents' (the user, 2026-11-16). A session's id is no channel: none.
+func (s *Server) channelFace(ch string) (image []byte, version string, ok bool) {
+	return s.channelFaceIn(liveFaces{s.st}, ch)
 }
 
 // channelFaceIn is channelFace, looked up in src.
-func (s *Server) channelFaceIn(src faceSrc, ch string, st *api.SessionState) (image []byte, version string, ok bool) {
-	if key := s.roomKey(ch); key != store.ChannelProfileKey(ch) {
-		if img, v, ok := faceIn(src, key, ""); ok {
-			return img, v, true
-		}
-		if len(s.ch.Agents(ch)) > 1 {
-			return nil, "", false
-		}
+func (s *Server) channelFaceIn(src faceSrc, ch string) (image []byte, version string, ok bool) {
+	if _, is := s.ch.Channel(ch); !is {
+		return nil, "", false
 	}
-	return avatarIn(src, ch, st)
+	return faceIn(src, store.ChannelProfileKey(ch), "")
 }
 
 // AgentAvatar is where the face of session id's agent is fetched; "" if it has none.
@@ -1628,7 +1607,7 @@ func (s *Server) avatarGet(w http.ResponseWriter, r *http.Request) {
 	}
 	img, v, ok := s.avatarOf(ch, st)
 	if r.URL.Query().Get("of") == "channel" {
-		img, v, ok = s.channelFace(ch, st)
+		img, v, ok = s.channelFace(ch)
 	}
 	if !ok {
 		refuse(w, http.StatusNotFound, "not_found", "no avatar")

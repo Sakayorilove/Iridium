@@ -139,7 +139,7 @@ type Login struct {
 }
 
 // SetGuest is PUT /v1/internal/apps/ir_web/logins/{login}/guest: the login out of 访客模式, or in
-// it with the folder groups it is given (Guilds: it enters every channel of its own in them,
+// it with the folder groups it is given (Guilds: it enters every channel in them,
 // those made there later too). Channels: of those it was given one by one before, the ones it
 // keeps; none is given this way any more (kumo, 2026-12-02).
 type SetGuest struct {

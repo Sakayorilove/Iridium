@@ -75,11 +75,11 @@ func (f *fake) addSession(id string, n int) {
 	}
 }
 
-// addChannel makes channel id, a row of the list that is no session (Bare).
+// addChannel makes channel id, a row of the list that is no session (Channel).
 func (f *fake) addChannel(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sessions[id] = &api.SessionState{Session: api.Session{ID: id, Bare: true, Cwd: "/w/" + id, UpdatedAt: int64(len(f.sessions))}}
+	f.sessions[id] = &api.SessionState{Session: api.Session{ID: id, Channel: true, Cwd: "/w/" + id, UpdatedAt: int64(len(f.sessions))}}
 }
 
 func (f *fake) Who(r *http.Request) (Caller, bool) {
@@ -1002,9 +1002,9 @@ func TestChannelCreate(t *testing.T) {
 	}
 }
 
-// The folders sessions are in are category channels, their sessions' parent unless they hang
-// under another; a folder's marks, a session's place and its parent change by channel.update; a
-// message waiting in the queue changes and goes by message.update and message.delete.
+// The folders channels are in are category channels, their parent; a folder's marks and a
+// channel's place change by channel.update, a session's not (it is no channel); a message waiting
+// in the queue changes and goes by message.update and message.delete.
 func TestFoldersPlacesAndQueue(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("a", 0)
@@ -1041,8 +1041,7 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	for body, code := range map[string]int{
 		`{"channel_id":"folder:/w/a","data":{"name":"x"}}`:         400,
 		`{"channel_id":"folder:/nowhere","_data":{"color":"red"}}`: 422,
-		`{"channel_id":"a","data":{"parent_id":null}}`:             422, // it hangs under none
-		`{"channel_id":"b","data":{"parent_id":"a"}}`:              200, // as it is
+		`{"channel_id":"b","_data":{"pinned":true}}`:               422, // a session is no channel
 	} {
 		var m map[string]any
 		json.Unmarshal([]byte(body), &m)
@@ -1051,9 +1050,9 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 		}
 	}
 	r.f.patches = nil
-	if up(map[string]any{"channel_id": "b", "data": map[string]any{"parent_id": nil}, "_data": map[string]any{"pinned": true, "order": 5}}); len(r.f.patches) != 1 ||
-		r.f.patches[0].Detach == nil || !*r.f.patches[0].Detach || !*r.f.patches[0].Pinned || *r.f.patches[0].Order != 5 {
-		t.Errorf("taken out, pinned, put: %+v", r.f.patches)
+	if up(map[string]any{"channel_id": "c", "_data": map[string]any{"pinned": true, "order": 5}}); len(r.f.patches) != 1 ||
+		!*r.f.patches[0].Pinned || *r.f.patches[0].Order != 5 {
+		t.Errorf("pinned, put: %+v", r.f.patches)
 	}
 	for _, c := range []struct {
 		method string

@@ -87,19 +87,11 @@ func (l *live) sessions(as string) []api.Session {
 	return out
 }
 
-// patchBody is p as channel.update takes it for session id.
+// patchBody is p as channel.update takes it for channel id.
 func patchBody(id string, p api.SessionPatch) map[string]any {
 	b := map[string]any{"channel_id": id}
 	if p.Name != nil {
 		b["data"] = map[string]any{"name": *p.Name}
-	}
-	if p.Detach != nil && *p.Detach {
-		d, _ := b["data"].(map[string]any)
-		if d == nil {
-			d = map[string]any{}
-		}
-		d["parent_id"] = nil
-		b["data"] = d
 	}
 	x := map[string]any{}
 	for k, v := range map[string]any{"archived": p.Archived, "pinned": p.Pinned, "color": p.Color, "order": p.Order, "workspace": p.Workspace} {
@@ -127,10 +119,14 @@ func isNilPtr(v any) bool {
 	return v == nil
 }
 
-// patch changes session id as as (channel.update): the status.
+// patch changes row id as as: a channel by channel.update, a session by PATCH
+// internal/sessions/{id}; the status.
 func (l *live) patch(as, id string, p api.SessionPatch) int {
 	l.t.Helper()
-	return l.sat(as, "channel.update", patchBody(id, p), nil)
+	if _, is := l.s.ch.Channel(id); is {
+		return l.sat(as, "channel.update", patchBody(id, p), nil)
+	}
+	return l.do(as, "PATCH", "/v1/internal/sessions/"+id, p, nil)
 }
 
 // send sends text to session id as as (message.create, plain words): the status, what it did.
@@ -217,10 +213,13 @@ func (l *live) page(as, id string) api.MessagePage {
 	return api.MessagePage{Blocks: p.Data.Blocks, Start: p.Data.Start, End: p.Data.End, More: p.Data.More}
 }
 
-// patchAt changes session id at base as the page (channel.update): the status.
+// patchAt changes row id at base as the page (PATCH internal/sessions/{id}, a channel channel.update): the status.
 func patchAt(t *testing.T, c *http.Client, base, id string, p api.SessionPatch) int {
 	t.Helper()
-	return satAt(t, c, base, "channel.update", patchBody(id, p), nil)
+	if code := call(t, c, "PATCH", base+"/v1/internal/sessions/"+id, p, nil); code != http.StatusUnprocessableEntity {
+		return code
+	}
+	return satAt(t, c, base, "channel.update", patchBody(id, p), nil) // a channel
 }
 
 // sendAt sends text to session id at base as the page: the status, what it did.

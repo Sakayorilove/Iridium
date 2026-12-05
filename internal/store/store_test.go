@@ -325,11 +325,29 @@ func TestMoveAgentProfile(t *testing.T) {
 	if _, err := s.AddMemory(Memory{Owner: s.MemoryOwner("a"), Text: "short answers", Session: "a"}); err != nil {
 		t.Fatal(err)
 	}
+	// Its place in a channel; nothing keyed by its id as a channel (a session is no channel).
+	for _, m := range []ChannelMember{{Channel: "room", Member: AgentMember("a")}, {Channel: "a", Member: "*"}} {
+		if err := s.PutChannelMember(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddScript(Script{Channel: "a", Name: "x", Run: "true"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.MoveAgent("a", "b"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MoveAgent("b", "c"); err != nil {
 		t.Fatal(err)
+	}
+	if ms, _ := s.ChannelMembers("room"); len(ms) != 1 || ms[0].Member != AgentMember("c") {
+		t.Errorf("its place in the channel: %+v", ms)
+	}
+	if ms, _ := s.ChannelMembers("c"); len(ms) != 0 {
+		t.Errorf("members moved as a channel: %+v", ms)
+	}
+	if _, ok, _ := s.Script("c", "x"); ok {
+		t.Error("a script moved as a channel's")
 	}
 	if p := s.Profile(ChannelProfileKey("c")); p.Persona != "tests" || p.Avatar != "🧪" || s.Profile(ChannelProfileKey("a")) != (Profile{}) {
 		t.Errorf("the card: %+v", p)

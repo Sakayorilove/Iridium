@@ -2,17 +2,20 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // sessionRoutes: a session's model, mode, effort, ultracode, preset, what an app attaches to its
 // page, its queue and its "always allow" rules (docs/api.md "会话设置", "待发队列").
 func (s *Server) sessionRoutes(mux *http.ServeMux) {
 	// What a caller may use: what it sees (perms.go).
+	mux.HandleFunc("PATCH /v1/internal/sessions/{id}", s.use(s.sessionPatch))
 	mux.HandleFunc("PUT /v1/internal/sessions/{id}/model", s.use(s.setModel))
 	mux.HandleFunc("PUT /v1/internal/sessions/{id}/mode", s.use(s.setMode))
 	mux.HandleFunc("PUT /v1/internal/sessions/{id}/effort", s.use(s.setEffort))
@@ -31,6 +34,37 @@ func (s *Server) sessionRoutes(mux *http.ServeMux) {
 func (s *Server) settle(w http.ResponseWriter, err error) {
 	if err != nil {
 		s.fault(w, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// sessionPatch renames, archives (or restores), pins, tags, moves or takes out from under its
+// launcher session {id} (a channel: Satori's channel.update). A session is no channel: these are
+// its row's in the list.
+func (s *Server) sessionPatch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, is := s.ch.Channel(id); is {
+		refuse(w, http.StatusUnprocessableEntity, "no_such_session", "a channel: channel.update")
+		return
+	}
+	var p api.SessionPatch
+	if !readJSON(w, r, &p) {
+		return
+	}
+	p.ByAgent = false
+	if p.Workspace != nil && *p.Workspace < 0 {
+		refuse(w, http.StatusBadRequest, "bad_request", "workspace")
+		return
+	}
+	ctx, cancel := agentCtx(r)
+	defer cancel()
+	if err := s.patchAs(ctx, callerOf(r), id, p); err != nil {
+		if errors.Is(err, store.ErrUserNamed) || errors.Is(err, store.ErrNoWorkspace) {
+			s.discoverError(w, err) // its row's own: 409, 422
+		} else {
+			s.error(w, err)
+		}
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"ok": true})

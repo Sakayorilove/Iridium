@@ -118,7 +118,7 @@ type Spawned struct {
 	Channel string `json:"channel"`
 }
 
-// ChannelSetup is who a new session's channel has beside its own agent. Agents: more agents,
+// ChannelSetup is who a new channel has beside the agent it is made with. Agents: more agents,
 // each a session of its own (NewMember), in it by a subscription: called by what names it, what
 // it writes there said there. People: who may speak in it ("*" everyone, "<app>/*",
 // "<app>/<login>"); none: the panel's logins and the host's. The one who makes it is always
@@ -126,7 +126,7 @@ type Spawned struct {
 type ChannelSetup struct {
 	Agents []NewMember `json:"agents,omitempty"`
 	People []string    `json:"people,omitempty"`
-	// Nick, On: the first agent's own (the session's), as NewMember's; On none: the messages of
+	// Nick, On: the first agent's (the one it is made with), as NewMember's; On none: the messages of
 	// whoever makes it (docs/channels.md "订阅事件").
 	Nick string    `json:"nick,omitempty"`
 	On   []Trigger `json:"on,omitempty"`
