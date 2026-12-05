@@ -433,6 +433,17 @@ func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
+	// A message written live, or an ask, by an app's login: what an Iridium before 0.2.108 sent
+	// its agents' words here by (docs/link.md "镜像"). Refused, not taken as words to send.
+	var old struct {
+		Data struct {
+			Writing bool            `json:"writing"`
+			Ask     json.RawMessage `json:"ask"`
+		} `json:"_data"`
+	}
+	if json.Unmarshal(body, &old) == nil && (old.Data.Writing || len(old.Data.Ask) > 0) {
+		return nil, bad("_data.writing, _data.ask: no longer taken")
+	}
 	if t := req.Data.Text; t != nil {
 		if req.Content != "" {
 			return nil, bad("content or _data.text, not both")
@@ -442,12 +453,6 @@ func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any
 	st, err := s.channel(c, req.ChannelID)
 	if err != nil {
 		return nil, err
-	}
-	if len(req.Data.Ask) > 0 {
-		return s.askBegin(c, st, req.Content, req.Data.Ask, req.Data.Asked, req.Data.For)
-	}
-	if req.Data.Writing {
-		return s.liveBegin(c, st, req.Content)
 	}
 	var groups [][]Element
 	var loose []Element
@@ -742,19 +747,11 @@ func (s *Service) messageUpdate(ctx context.Context, c Caller, body []byte) (any
 		MessageID string `json:"message_id"`
 		Content   string `json:"content"`
 		Data      struct {
-			Text    *string         `json:"text"`
-			Writing bool            `json:"writing"`
-			Answer  json.RawMessage `json:"answer"`
+			Text *string `json:"text"`
 		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
 		return nil, err
-	}
-	// An app's login's message as it is written, and the work it carries (applive.go).
-	if req.Data.Text == nil {
-		if done, err := s.liveUpdate(ctx, c, req.ChannelID, req.MessageID, req.Content, req.Data.Writing, req.Data.Answer); done {
-			return struct{}{}, err
-		}
 	}
 	text := Plain(Parse(req.Content), nil)
 	if req.Data.Text != nil {
@@ -838,12 +835,6 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 	m, logged := s.logged(st.ID, req.MessageID)
 	if !logged {
 		return s.queued(c, req.ChannelID, req.MessageID, nil)
-	}
-	// One its app's login is still writing (applive.go): never said, so no more, nothing recalled.
-	if who, ok, err := s.liveOf(c, st); ok && err == nil && m.D.Writing && m.Kind == channel_.KindUser && m.Author == who.ID {
-		s.dropLive(st.ID, m.Seq)
-		s.DropTwin(st.ID, m.Seq)
-		return struct{}{}, nil
 	}
 	if err := s.recall(c, st, m, acts); err != nil {
 		return nil, err

@@ -289,8 +289,7 @@ func (s *Service) forget(card string) {
 	s.mu.Unlock()
 }
 
-// AnswerAs answers a card whole as c (internal/button with no "#"; a link's, for one of the other
-// Iridium's people: internal/link).
+// AnswerAs answers a card whole as c (internal/button with no "#").
 func (s *Service) AnswerAs(ctx context.Context, c Caller, ans api.CardAnswer) error {
 	id := cardSession(ans.Card)
 	if id == "" {
@@ -377,14 +376,6 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 	}
 	if rest, ok := strings.CutPrefix(req.ID, "att:"); ok {
 		if err := s.pressAttached(r.Context(), c, rest); err != nil {
-			s.fail(w, err)
-			return
-		}
-		reply(w, http.StatusOK, struct{}{})
-		return
-	}
-	if rest, ok := strings.CutPrefix(req.ID, "far:"); ok {
-		if err := s.pressFar(c, rest, api.CardAnswer{Option: req.Option, Choices: req.Choices, Words: req.Words, Message: req.Message}); err != nil {
 			s.fail(w, err)
 			return
 		}

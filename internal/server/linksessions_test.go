@@ -191,3 +191,34 @@ func TestFarAlias(t *testing.T) {
 		t.Fatalf("made anew: %v", err)
 	}
 }
+
+// The apps with a session pending are known without a read: loaded, kept, and unmarked once none
+// of theirs is pending.
+func TestFarPending(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	b.s.st.Keep(farPrefix+"p1", `{"app":"east","login":"helper","pending":true}`)
+	b.s.st.Keep(farPrefix+"p2", `{"app":"west","login":"helper"}`)
+	b.s.loadFar()
+	if !b.s.farPending.apps["east"] || b.s.farPending.apps["west"] {
+		t.Fatalf("loaded: %v", b.s.farPending.apps)
+	}
+	// Its Iridium not connected: still pending, so still marked.
+	b.s.openPending(b.s.far.Remote("east"))
+	if !b.s.farPending.apps["east"] {
+		t.Fatal("unmarked while pending")
+	}
+	if err := b.s.keepFar("p1", farRow{App: "east", Login: "helper"}); err != nil {
+		t.Fatal(err)
+	}
+	b.s.openPending(b.s.far.Remote("east"))
+	if b.s.farPending.apps["east"] {
+		t.Fatal("marked with none pending")
+	}
+	if err := b.s.keepFar("p2", farRow{App: "west", Login: "helper", Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.s.farPending.apps["west"] {
+		t.Fatal("not marked as kept")
+	}
+}

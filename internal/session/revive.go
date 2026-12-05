@@ -1,9 +1,8 @@
 package session
 
-// Sessions this Iridium no longer hosts, as another Iridium runs them now (docs/link.md "会话接口"):
+// Sessions this Iridium no longer hosts, as another Iridium runs them now (docs/link.md "复活"):
 // those that ran at another computer's executor, which that computer's own Iridium carries on
-// (revive, internal/revive), and those of the kind this one had for another Iridium's agent
-// before 0.2.108 ("link"). Each is let go of here (Release); the server keeps it as that
+// (revive, internal/revive). Each is let go of here (Release); the server keeps it as that
 // Iridium's. Delete with internal/revive once every instance is past 0.2.108.
 
 import (
@@ -13,11 +12,8 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/platform"
 )
-
-// legacyLink is the kind of the sessions this Iridium had for another Iridium's agent before
-// 0.2.108: its driver forwarded to that Iridium.
-const legacyLink api.Agent = "link"
 
 // Ran is a session that ran at another computer: its ID, its agent's kind, the computer (its
 // app ID).
@@ -40,65 +36,41 @@ func (m *Manager) RanElsewhere() []Ran {
 	return out
 }
 
-// Legacy is a session of the kind this Iridium had for another Iridium's agent before 0.2.108:
-// its ID, that agent's kind as it was last told. Not hosted: Load leaves it.
-type Legacy struct {
-	ID   string
-	Kind api.Agent
-}
-
-// Legacies are the sessions of that kind Load found, till each is let go of (Release).
-func (m *Manager) Legacies() []Legacy {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]Legacy(nil), m.legacy...)
-}
-
-// legacyOf is what Load keeps of session mt, of that kind, in dir.
-func legacyOf(mt meta, dir string) Legacy {
-	var far struct {
-		Kind api.Agent `json:"kind"`
-	}
-	_ = readJSONFile(filepath.Join(dir, "far-record.json"), &far)
-	return Legacy{ID: mt.ID, Kind: far.Kind}
-}
-
 // Release lets go of session id here, another Iridium's now: its agent here stopped, its
-// directory put aside (released/, beside the hold directories), no more a session of this one's.
+// directory put aside (PutAside), no more a session of this one's.
 func (m *Manager) Release(id string) error {
+	h, err := m.get(id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	_ = m.Stop(ctx, id)
+	cancel()
 	m.mu.Lock()
-	h := m.hosted[id]
-	legacy := -1
-	for i, l := range m.legacy {
-		if l.ID == id {
-			legacy = i
-		}
-	}
-	if legacy >= 0 {
-		m.legacy = append(m.legacy[:legacy], m.legacy[legacy+1:]...)
-	}
+	delete(m.hosted, id)
 	m.mu.Unlock()
-	if h == nil && legacy < 0 {
-		return ErrNotFound
+	l := m.o.Launcher
+	if h.meta.Machine != "" { // its holder was at that computer, none here
+		l = nil
 	}
-	if h != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_ = m.Stop(ctx, id)
-		cancel()
-		m.mu.Lock()
-		delete(m.hosted, id)
-		m.mu.Unlock()
+	if err := PutAside(m.o.Config.StatePath(), l, m.o.UnitPrefix+id, id); err != nil {
+		m.o.Logf("session %s: putting it aside: %v", id, err)
 	}
-	m.putAside(id, h == nil || h.meta.Machine == "")
 	m.publishList()
 	return nil
 }
 
-// putAside moves session id's directory aside, its holder here stopped first if it has one.
-func (m *Manager) putAside(id string, here bool) {
-	unit := m.o.UnitPrefix + id
-	dir := filepath.Join(m.holdRoot(), id)
-	if l := m.o.Launcher; l != nil && here {
+// HoldRoot is where the sessions an Iridium of state directory state hosts are kept, a directory
+// each named by its ID, what it is in MetaFile there.
+func HoldRoot(state string) string { return filepath.Join(state, "hold") }
+
+// MetaFile is the file of a session's directory that says what it is.
+const MetaFile = fileMeta
+
+// PutAside moves hosted session id's directory aside (released/, beside the hold directories),
+// its holder unit stopped first (and waited for) where l is not nil.
+func PutAside(state string, l platform.Launcher, unit, id string) error {
+	if l != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_ = l.Stop(ctx, unit)
 		for ctx.Err() == nil {
@@ -109,12 +81,12 @@ func (m *Manager) putAside(id string, here bool) {
 		}
 		cancel()
 	}
-	aside := filepath.Join(filepath.Dir(m.holdRoot()), "released")
+	aside := filepath.Join(state, "released")
 	if err := os.MkdirAll(aside, 0o700); err != nil {
-		m.o.Logf("session %s: putting it aside: %v", id, err)
-		return
+		return err
 	}
-	if err := os.Rename(dir, filepath.Join(aside, id)); err != nil && !os.IsNotExist(err) {
-		m.o.Logf("session %s: putting it aside: %v", id, err)
+	if err := os.Rename(filepath.Join(HoldRoot(state), id), filepath.Join(aside, id)); err != nil && !os.IsNotExist(err) {
+		return err
 	}
+	return nil
 }

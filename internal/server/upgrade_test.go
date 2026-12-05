@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -65,5 +66,39 @@ func TestUpgradeFileRefs(t *testing.T) {
 	m2, _, _ := b.s.st.ChannelMessage(ch, seq2)
 	if m2.Data != string(d2) {
 		t.Fatalf("run again: %s", m2.Data)
+	}
+}
+
+// An Iridium paired before v0.2.101 has what it shares noted once: its approved logins that are
+// no person of its and no seat; one noted already is left as it is.
+func TestUpgradeShares(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	old, _, err := b.s.gate().CreateApp("old", linkAppType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noted, _, err := b.s.gate().CreateApp("noted", linkAppType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, id := range []string{"claude", "u:1", "local", "seat~1"} {
+		if _, err := b.s.st.AddApprovedLogin(old.ID, id, id, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.s.st.AddLogin(old.ID, "codex", "codex", 10, now); err != nil {
+		t.Fatal(err)
+	}
+	b.s.st.AddApprovedLogin(noted.ID, "claude", "claude", now)
+	b.s.st.Keep(sharesKey(noted.ID), `["pi"]`)
+	b.s.st.Keep(upgradePrefix+"0.2.109-shares", "")
+	b.s.upgrade()
+	if got := b.s.sharesOf(old.ID); len(got) != 1 || got[0] != "claude" {
+		t.Fatalf("old: %v", got)
+	}
+	if got := b.s.sharesOf(noted.ID); len(got) != 1 || got[0] != "pi" {
+		t.Fatalf("noted: %v", got)
 	}
 }

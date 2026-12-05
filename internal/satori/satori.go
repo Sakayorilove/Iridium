@@ -74,17 +74,6 @@ type SendOpts struct {
 	ID string `json:"id,omitempty"`
 	// Quote: the message it answers, from its <quote id="…"/> (api.Send's).
 	Quote int64 `json:"-"`
-	// Writing: an app's login begins a message it is still writing (applive.go): not sent yet.
-	Writing bool `json:"writing,omitempty"`
-	// Ask: an app's login says an ask of its agent (applive.go): the ask itself (api.Ask).
-	// With it: Asked, what it asked (channel.Asked), kept past its close; For, the user here it
-	// is for.
-	Ask   json.RawMessage `json:"ask,omitempty"`
-	Asked json.RawMessage `json:"asked,omitempty"`
-	For   string          `json:"for,omitempty"`
-	// Twin: the message of the channel these words are already, written there live by their
-	// sender (applive.go): the one sent, no other made.
-	Twin int64 `json:"-"`
 }
 
 // Resolver is a Backend that takes a session's id as a caller may write it: whole or the start
@@ -198,7 +187,6 @@ type RecordGuard interface {
 // Service serves /v1/ and turns the sessions' notices into events.
 type Service struct {
 	names namedCache // Named, a moment kept (mentions.go)
-	alive appLives   // what apps are writing now (applive.go)
 	b     Backend
 	logf  func(string, ...any)
 	out   *outbox

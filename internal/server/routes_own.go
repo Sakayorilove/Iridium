@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -10,47 +11,43 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// MoveOwn moves the sessions that were their own channel to channels of their own (docs/relay.md
-// "旧会话", store.MoveOwn): once, as the daemon starts, with the sessions it hosts known (m.Load)
-// and none taken up, no server made: nothing else reads or writes what it moves. The report is
-// kept as text in the state folder (iridium.own.txt) and a line of the log says what was moved.
-// A move that failed left the database as it was: the daemon starts all the same, and tries
-// again at its next start.
-func MoveOwn(cfg config.Config, m *session.Manager, logf func(string, ...any)) {
-	// And after it, once: the channels it made for the agents that had been added to a channel
-	// are removed (store.DropGreeted).
-	defer func() {
-		if n, err := m.Store().DropGreeted(); err != nil {
-			logf("server: removing the channels made for agents added to a channel: %v", err)
-		} else if n > 0 {
-			logf("server: %d channels made for agents added to a channel removed (the copy before: iridium.db.greeted.bak)", n)
-		}
-	}()
+// moveOwn moves the sessions that were their own channel to channels of their own (docs/relay.md
+// "旧会话", store.MoveOwn), then removes the channels made for the agents that had been added to
+// a channel (store.DropGreeted): an upgrade step after the sessions are loaded (AfterLoad). The
+// report is kept as text in the state folder (iridium.own.txt) and a line of the log says what
+// was moved. A move that failed left the database as it was: the daemon starts all the same, and
+// tries again at its next start. Each of the two keeps its own mark besides, done once.
+func moveOwn(cfg config.Config, m *session.Manager, logf func(string, ...any)) error {
 	d := store.OwnDefaults{Everyone: channel.Everyone, PersonRow: channel.PersonRow, AgentOn: channel.EncodeTriggers(channel.EveryoneOn)}
 	rep, err := m.Store().MoveOwn(d, session.NewChannelID, func(id string) store.OwnInfo {
 		title, cwd, machine := m.Told(id)
 		return store.OwnInfo{Name: title, Cwd: cwd, Machine: machine}
 	})
-	if rep == nil {
+	if rep != nil {
+		text := rep.Text()
 		if err != nil {
-			logf("server: moving the sessions that were their own channel: %v", err)
+			text += "not moved: " + err.Error() + "\n"
 		}
-		return
-	}
-	text := rep.Text()
-	if err != nil {
-		text += "not moved: " + err.Error() + "\n"
-	}
-	if werr := os.WriteFile(filepath.Join(cfg.StatePath(), "iridium.own.txt"), []byte(text), 0o600); werr != nil {
-		logf("server: the report of the sessions' move: %v", werr)
-	}
-	moved, copied := 0, 0
-	for _, x := range rep.Moved {
-		moved, copied = moved+x.Moved, copied+x.Copied
+		if werr := os.WriteFile(filepath.Join(cfg.StatePath(), "iridium.own.txt"), []byte(text), 0o600); werr != nil {
+			logf("server: the report of the sessions' move: %v", werr)
+		}
+		if err == nil {
+			moved, copied := 0, 0
+			for _, x := range rep.Moved {
+				moved, copied = moved+x.Moved, copied+x.Copied
+			}
+			logf("server: %d sessions that were their own channel moved to channels: %d messages moved, %d copied, %d checks failed, %d ms (the copy before: %s)", len(rep.Moved), moved, copied, len(rep.Failed), rep.Ms, rep.Backup)
+		}
 	}
 	if err != nil {
-		logf("server: the sessions that were their own channel were not moved, the database is as it was: %v (the report: iridium.own.txt)", err)
-		return
+		return fmt.Errorf("the sessions that were their own channel were not moved, the database is as it was: %w (the report: iridium.own.txt)", err)
 	}
-	logf("server: %d sessions that were their own channel moved to channels: %d messages moved, %d copied, %d checks failed, %d ms (the copy before: %s)", len(rep.Moved), moved, copied, len(rep.Failed), rep.Ms, rep.Backup)
+	n, err := m.Store().DropGreeted()
+	if err != nil {
+		return fmt.Errorf("removing the channels made for agents added to a channel: %w", err)
+	}
+	if n > 0 {
+		logf("server: %d channels made for agents added to a channel removed (the copy before: iridium.db.greeted.bak)", n)
+	}
+	return nil
 }

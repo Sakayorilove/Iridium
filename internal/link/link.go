@@ -12,11 +12,9 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,22 +30,6 @@ type Local interface {
 	// Peer is B as an app here, named name: app (its ID, kept from before) if it is still there,
 	// else a new one, whose TOKEN nobody is given.
 	Peer(app, name string) (string, error)
-	// Exists: channel here is there, not archived.
-	Exists(here string) bool
-	// Mirror makes a channel here named name, for B's channel: app among its people beside the
-	// default ones, a session of o in it, woken only by what names it. Its ID.
-	Mirror(ctx context.Context, app, name string, o Offer) (string, error)
-	// Nick is what the agent in channel here is called by ("" none in it).
-	Nick(here string) string
-	// Speak says text in channel here as user (its ID and name at B) of app: a login of app
-	// here, made if new. id: the input's own ID, the same for the same message of B.
-	Speak(ctx context.Context, app, here, user, name, text, id string) error
-	// Stop stops the turn of the agent in channel here, asked by user (its ID and name at B) of
-	// app: as that login may here.
-	Stop(ctx context.Context, app, here, user, name string) error
-	// Answer answers the ask that is message seq of channel here, as user (its ID and name at
-	// B) of app may here: by this Iridium's own rules of who answers what.
-	Answer(ctx context.Context, app, here string, seq int64, user, name string, ans api.CardAnswer) error
 	// Origin is this Iridium's own address as others reach it ("" none). Back makes B (app here,
 	// from before, or name) an app with a TOKEN of its own here, logins approved as its logins:
 	// the app and that TOKEN, for B to link back with.
@@ -57,40 +39,8 @@ type Local interface {
 	// offers (its role's; nil none).
 	Face() []byte
 	OfferFace(o Offer) []byte
-	// PeerFace gives app, B as an app here, B's own face; UserFace gives user (its ID at B), a
-	// login of app here, the face it has at B.
+	// PeerFace gives app, B as an app here, B's own face.
 	PeerFace(app string, img []byte) error
-	UserFace(app, user string, img []byte) error
-	// Follow tells f each message of a channel here from after sn on, as it begins, changes and
-	// is said, till ctx ends.
-	Follow(ctx context.Context, sn int64, f func(Said))
-	// Last is the sn Follow hears from now on with.
-	Last() int64
-}
-
-// Said is a message of a channel here, as Follow tells it, live (as a page hears it: from when
-// it begins, as it changes): its event's sn, the channel, the message's number there, who said it
-// (Satori's user id: agent:<session> for an agent), what it is (the event's _data.kind: said or
-// work while live, progress or reply once said, user…) and its content.
-type Said struct {
-	SN      int64
-	Channel string
-	ID      string
-	Author  string
-	Kind    string
-	Content string
-	// Type: "created", "updated" (the whole of it as it is now) or "deleted". Writing: its
-	// words are still being written. Input: what it was sent as (an agent's words on their way
-	// to the channel: "t:…"). Passing: one of a message as it changes, another follows soon.
-	Type    string
-	Writing bool
-	Input   string
-	Passing bool
-	// Of an ask (Kind "ask"): Ask, the ask itself while it is open (api.Ask); Asked, what it
-	// asked, and Answer, how it went (channel.Asked, channel.Answer); ForApp and ForUser, whose
-	// turn raised it: a login of that app here, the user it is at that app's own Iridium.
-	Ask, Asked, Answer json.RawMessage
-	ForApp, ForUser    string
 }
 
 // Heartbeats.
@@ -105,8 +55,7 @@ var (
 	BackoffMax = 30 * time.Second
 )
 
-// Manager runs the links kept at a path: each its event stream from B and its hearing of the
-// mirrors here, from Start till Close.
+// Manager runs the links kept at a path: each its event stream from B, from Start till Close.
 type Manager struct {
 	path  string
 	local Local
@@ -115,10 +64,9 @@ type Manager struct {
 
 	mu     sync.Mutex
 	links  []Link
-	status map[string]*status   // by link: how it stands now (not kept)
-	faces  map[string]string    // by link and whose: the face last carried over (its hash; not kept)
-	faceAt map[string]time.Time // by link and user of B: when B was last asked for its face
-	run    map[string]func()    // by link: stops its runner
+	status map[string]*status // by link: how it stands now (not kept)
+	faces  map[string]string  // by link and whose: the face last carried over (its hash; not kept)
+	run    map[string]func()  // by link: stops its runner
 	ctx    context.Context
 	stop   context.CancelFunc
 	wg     sync.WaitGroup
@@ -148,7 +96,7 @@ func New(path string, local Local, logf func(string, ...any)) (*Manager, error) 
 		logf = log.Printf
 	}
 	ls, err := load(path)
-	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, faces: map[string]string{}, faceAt: map[string]time.Time{}, run: map[string]func(){},
+	m := &Manager{path: path, local: local, logf: logf, links: ls, status: map[string]*status{}, faces: map[string]string{}, run: map[string]func(){},
 		hc: &http.Client{Timeout: 30 * time.Second}}
 	return m, err
 }
@@ -224,12 +172,10 @@ func (m *Manager) List() []View {
 	return out
 }
 
-// Add keeps l (Check's) and runs it: its view. What this Iridium says from now on is what it
-// hears of the mirrors. A link there was to the same address is replaced by it: B as an app here
-// and the mirrors stay the new link's (linked again, B is the same Iridium: not a second app of
-// its name, not a second channel for each of its channels).
+// Add keeps l (Check's) and runs it: its view. A link there was to the same address is replaced
+// by it: B as an app here stays the new link's (linked again, B is the same Iridium: not a second
+// app of its name).
 func (m *Manager) Add(l Link) (View, error) {
-	l.Local = m.local.Last()
 	m.mu.Lock()
 	was := slices.Clone(m.links)
 	if i := slices.IndexFunc(m.links, func(o Link) bool { return o.URL == l.URL }); i >= 0 {
@@ -238,7 +184,7 @@ func (m *Manager) Add(l Link) (View, error) {
 			l.App = old.App
 		}
 		if l.App == old.App {
-			l.Mirrors, l.SN = old.Mirrors, old.SN
+			l.SN = old.SN
 		}
 		if stop := m.run[old.ID]; stop != nil {
 			stop()
@@ -262,8 +208,7 @@ func (m *Manager) Add(l Link) (View, error) {
 	return l.view(), nil
 }
 
-// Remove stops link id and forgets it (its TOKEN with it). The mirrors here and B's app stay, as
-// channels and an app as any.
+// Remove stops link id and forgets it (its TOKEN with it). B's app here stays, an app as any.
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
 	i := slices.IndexFunc(m.links, func(l Link) bool { return l.ID == id })
@@ -305,7 +250,6 @@ func (m *Manager) get(id string) (Link, bool) {
 	for _, l := range m.links {
 		if l.ID == id {
 			l.Offered = slices.Clone(l.Offered)
-			l.Mirrors = slices.Clone(l.Mirrors)
 			return l, true
 		}
 	}
@@ -498,7 +442,8 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 		}
 		m.change(l.ID, true, func(l *Link) {
 			l.Token, l.Pair, l.Back = st.Token, nil, st.Back
-			// B's own name, not its address's host; one named here as it was made, or B an app here already, keeps the name it has.
+			// B's own name, not its address's host; one named here as it was made, or B an app
+			// here already, keeps the name it has.
 			if n := strings.TrimSpace(st.Name); n != "" && l.App == "" && !l.Named {
 				l.Name = n
 			}
@@ -651,66 +596,6 @@ func (m *Manager) stream(ctx context.Context, id string) (up bool, err error) {
 	}
 }
 
-// pressed: someone at B pressed a button of a message one of the offered logins wrote there
-// (B's internal/button "far:…"): "stop" stops that login's agent in the channel's mirror here,
-// as the one who pressed it may here.
-func (m *Manager) pressed(ctx context.Context, id string, ev satori.Event) {
-	if ev.Login == nil || ev.Login.User == nil || ev.Channel == nil || ev.Button == nil || ev.User == nil {
-		return
-	}
-	l, ok := m.get(id)
-	if !ok || l.App == "" {
-		return
-	}
-	mir := l.mirror(ev.Channel.ID, ev.Login.User.ID)
-	if mir == nil || !m.local.Exists(mir.Here) {
-		return
-	}
-	name := ev.User.Name
-	if name == "" {
-		name = ev.User.ID
-	}
-	switch ev.Button.ID {
-	case "stop":
-		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		if err := m.local.Stop(sctx, l.App, mir.Here, ev.User.ID, name); err != nil {
-			m.logf("link %s: %s stops the agent of %s: %v", id, ev.User.ID, mir.Here, err)
-		}
-	case "answer":
-		// Its message at B, the ask's here.
-		if ev.Message == nil || ev.XData == nil || ev.XData.Answer == nil {
-			return
-		}
-		for n, b := range mir.Asks {
-			if b != ev.Message.ID {
-				continue
-			}
-			sctx, cancel := context.WithTimeout(ctx, time.Minute)
-			defer cancel()
-			if err := m.local.Answer(sctx, l.App, mir.Here, n, ev.User.ID, name, *ev.XData.Answer); err != nil {
-				m.logf("link %s: %s answers ask %s/%d: %v", id, ev.User.ID, mir.Here, n, err)
-			}
-			return
-		}
-	}
-}
-
-func kindOf(ev satori.Event) string {
-	if ev.XData == nil {
-		return ""
-	}
-	return ev.XData.Kind
-}
-
-// inputID is the input's ID for B's message n of channel ch as login heard it by link id: a UUID
-// of them, the same each time.
-func inputID(id, ch, login string, n int64) string {
-	h := sha256.Sum256([]byte(id + "\x00" + ch + "\x00" + login + "\x00" + strconv.FormatInt(n, 10)))
-	x := hex.EncodeToString(h[:16])
-	return x[0:8] + "-" + x[8:12] + "-" + x[12:16] + "-" + x[16:20] + "-" + x[20:32]
-}
-
 // waiting: one of link id's logins is not approved at B yet.
 func (m *Manager) waiting(id string) bool {
 	m.mu.Lock()
@@ -816,20 +701,6 @@ func (m *Manager) faceLost(key string) {
 	m.mu.Unlock()
 }
 
-// PeerOf is the app here that the Iridium is whose channel is mirrored as channel here ("" here
-// is no mirror): what that Iridium, linked back, is not to hear again (it would mirror its own
-// channel's mirror, and so on).
-func (m *Manager) PeerOf(here string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, l := range m.links {
-		if l.App != "" && slices.ContainsFunc(l.Mirrors, func(x Mirror) bool { return x.Here == here }) {
-			return l.App
-		}
-	}
-	return ""
-}
-
 // Faces carries this Iridium's faces over the links that are up again: one of them changed.
 func (m *Manager) Faces() {
 	m.mu.Lock()
@@ -894,42 +765,6 @@ func (m *Manager) showFaces(ctx context.Context, id string, peer bool) {
 	if err != nil {
 		m.faceLost(id + " peer")
 		m.logf("link %s: B's face here: %v", id, err)
-	}
-}
-
-// faceAgain: how long the face of one who speaks at B is taken as it was, before B is asked again.
-const faceAgain = time.Hour
-
-// userFace gives user, one who spoke at B as login hears it, the face it has there (B's user.get:
-// its address there, with its version in it) as that login's of app here: asked once, and again
-// an hour on; taken over when its address is another.
-func (m *Manager) userFace(ctx context.Context, l Link, login, app, user string) {
-	key := l.ID + " user " + user
-	m.mu.Lock()
-	at, asked := m.faceAt[key]
-	if !asked || time.Since(at) >= faceAgain {
-		m.faceAt[key] = time.Now()
-	}
-	m.mu.Unlock()
-	if asked && time.Since(at) < faceAgain {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	var u satori.User
-	if err := m.call(ctx, l, login, "user.get", map[string]any{"user_id": user}, &u); err != nil || u.Avatar == "" {
-		return
-	}
-	if !m.faceNew(key, []byte(u.Avatar)) {
-		return
-	}
-	img, err := m.image(ctx, l, u.Avatar)
-	if err == nil && len(img) > 0 {
-		err = m.local.UserFace(app, user, img)
-	}
-	if err != nil {
-		m.faceLost(key)
-		m.logf("link %s: %s's face here: %v", l.ID, user, err)
 	}
 }
 
@@ -1064,217 +899,4 @@ func wsURL(u string) string {
 		return "wss://" + rest
 	}
 	return "ws://" + strings.TrimPrefix(u, "http://")
-}
-
-// ---- back to B ----
-
-// carried is a message of a mirror as it is at B: B's message for it, what it was last given,
-// whether its words are sent there.
-type carried struct {
-	b       string
-	content string
-	sent    bool
-}
-
-// follow hears the mirrors of link id here till ctx ends: what an agent says in one (its words
-// in a turn, as they are written, and the work it does) is a message of B's channel by the login
-// it is offered as, from when it begins: written there live (B's message.create with
-// _data.writing, message.update as it grows), sent once it is whole here, its work changed after
-// (docs/link.md "实时"). Nothing else goes back: not what B's people said (written here from B),
-// not errors or Iridium's lines.
-func (m *Manager) follow(ctx context.Context, id string) {
-	l, ok := m.get(id)
-	if !ok {
-		return
-	}
-	from := l.Local
-	if from == 0 {
-		from = m.local.Last()
-	}
-	live := map[string]*carried{} // "here seq": Follow's goroutine's alone
-	m.local.Follow(ctx, from, func(s Said) {
-		if !s.Passing {
-			m.change(id, false, func(l *Link) { l.Local = max(l.Local, s.SN) })
-		}
-		if !strings.HasPrefix(s.Author, "agent:") {
-			return
-		}
-		switch s.Kind {
-		case "said", "work", "progress", "reply", "ask":
-		default:
-			return
-		}
-		l, ok := m.get(id)
-		if !ok {
-			return
-		}
-		mir := l.mirrorHere(s.Channel)
-		if mir == nil {
-			return
-		}
-		n, err := strconv.ParseInt(s.ID, 10, 64)
-		if err != nil || n <= 0 {
-			return
-		}
-		if s.Kind == "ask" {
-			m.asked(ctx, l, *mir, n, s)
-			return
-		}
-		key := s.Channel + " " + s.ID
-		c := live[key]
-		ch, login := mir.Channel, mir.Login
-		if s.Type == "deleted" {
-			if c != nil {
-				delete(live, key)
-				if err := m.callB(ctx, l, login, "message.delete", map[string]any{"channel_id": ch, "message_id": c.b}); err != nil {
-					m.logf("link %s: message %s/%d taken back at B's channel %s: %v", id, s.Channel, n, ch, err)
-				}
-			}
-			return
-		}
-		if c == nil && n <= mir.Sent {
-			return // said there before (a restart): what it does after is not followed
-		}
-		words, work, running := ToBLive(s.Content)
-		// Whole here: its words written, and said in the mirror as the agent's (a message still
-		// "t:…" is its words on their way there); one of no words, when its work is over.
-		whole := !s.Writing && !strings.HasPrefix(s.Input, "t:")
-		if words == "" {
-			whole = !running
-		}
-		content := words + work
-		if c == nil {
-			if content == "" {
-				return
-			}
-			var made []satori.Message
-			err := m.callB(ctx, l, login, "message.create", map[string]any{"channel_id": ch, "content": content, "_data": map[string]any{"writing": true}}, &made)
-			if err != nil || len(made) == 0 || made[0].ID == "" {
-				m.logf("link %s: message %s/%d to B's channel %s: %v", id, s.Channel, n, ch, err)
-				return
-			}
-			// It speaks again: what it said before in this channel has its work done by now.
-			for k, o := range live {
-				if o.sent && strings.HasPrefix(k, s.Channel+" ") {
-					delete(live, k)
-				}
-			}
-			c = &carried{b: made[0].ID, content: content}
-			live[key] = c
-			if !whole {
-				return
-			}
-		}
-		if c.sent && words == "" {
-			return // B keeps its words; without them here there is nothing to say of it
-		}
-		if c.content == content && (c.sent || !whole) {
-			return
-		}
-		err = m.callB(ctx, l, login, "message.update", map[string]any{"channel_id": ch, "message_id": c.b, "content": content,
-			"_data": map[string]any{"writing": !whole && !c.sent}})
-		if err != nil {
-			m.logf("link %s: message %s/%d at B's channel %s: %v", id, s.Channel, n, ch, err)
-			var e *apiError
-			if errors.As(err, &e) && e.Status < 500 {
-				delete(live, key) // B has it no more
-			}
-			return
-		}
-		c.content = content
-		if whole && !c.sent {
-			c.sent = true
-			m.change(id, true, func(l *Link) {
-				if mm := l.mirrorHere(s.Channel); mm != nil {
-					mm.Sent = max(mm.Sent, n)
-				}
-			})
-		}
-		// Sent, it may still be given work (the agent's next calls are this message's): kept
-		// till that is over, or it speaks again.
-		if c.sent && work != "" && !running {
-			delete(live, key)
-		}
-		if len(live) > 256 {
-			clear(live)
-		}
-	})
-}
-
-// asked carries an ask of the agent of mirror mir (message n here) to B: open, a message of B's
-// channel by its login with the ask itself (B's message.create with _data.ask: a page there
-// draws its card), for the one of B's people whose turn raised it, if it is one's; over, that
-// message says how it went (message.update with _data.answer). Its answer comes back as B's
-// interaction/button "answer" (pressed).
-func (m *Manager) asked(ctx context.Context, l Link, mir Mirror, n int64, s Said) {
-	b, open := mir.Asks[n]
-	switch {
-	case s.Type == "created" && len(s.Ask) > 0 && !open:
-		data := map[string]any{"ask": s.Ask}
-		if len(s.Asked) > 0 {
-			data["asked"] = s.Asked
-		}
-		if s.ForApp == l.App && s.ForUser != "" {
-			data["for"] = s.ForUser
-		}
-		var made []satori.Message
-		err := m.callB(ctx, l, mir.Login, "message.create", map[string]any{"channel_id": mir.Channel, "content": satori.Escape(satori.Plain(satori.Parse(s.Content), nil)), "_data": data}, &made)
-		if err != nil || len(made) == 0 || made[0].ID == "" {
-			m.logf("link %s: ask %s/%d to B's channel %s: %v", l.ID, s.Channel, n, mir.Channel, err)
-			return
-		}
-		m.change(l.ID, true, func(l *Link) {
-			if mm := l.mirrorHere(s.Channel); mm != nil {
-				if mm.Asks == nil {
-					mm.Asks = map[int64]string{}
-				}
-				mm.Asks[n] = made[0].ID
-			}
-		})
-	case s.Type != "created" && len(s.Ask) == 0 && open:
-		data := map[string]any{}
-		if len(s.Answer) > 0 {
-			data["answer"] = s.Answer
-		}
-		if err := m.callB(ctx, l, mir.Login, "message.update", map[string]any{"channel_id": mir.Channel, "message_id": b, "_data": data}); err != nil {
-			m.logf("link %s: ask %s/%d over at B's channel %s: %v", l.ID, s.Channel, n, mir.Channel, err)
-		}
-		// How it went may be told after it is over (the one who answered, noted once the agent
-		// took the answer): kept till then; one no one answered, till many came after it.
-		m.change(l.ID, true, func(l *Link) {
-			mm := l.mirrorHere(s.Channel)
-			if mm == nil {
-				return
-			}
-			if len(s.Answer) > 0 {
-				delete(mm.Asks, n)
-			}
-			for len(mm.Asks) > 32 {
-				delete(mm.Asks, slices.Min(slices.Collect(maps.Keys(mm.Asks))))
-			}
-		})
-	}
-}
-
-// callB is call, tried again a few times where B did not answer (not where it refused).
-func (m *Manager) callB(ctx context.Context, l Link, login, method string, body any, out ...any) error {
-	var err error
-	for try := 0; ; try++ {
-		var o any
-		if len(out) > 0 {
-			o = out[0]
-		}
-		err = m.call(ctx, l, login, method, body, o)
-		if err == nil || ctx.Err() != nil || try >= 3 {
-			return err
-		}
-		var e *apiError
-		if errors.As(err, &e) && e.Status < 500 {
-			return err // refused: not again
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Duration(try+1) * 2 * time.Second):
-		}
-	}
 }

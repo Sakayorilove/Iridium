@@ -30,28 +30,13 @@ const FileName = "links.json"
 
 // Offer is one agent offered to B: a login of this Iridium's app there (its ID there, its name
 // too), and what answers to it here: a kept role (its ID or name), or else a kind of agent. A
-// member of B's channel outlives any one session here: each mirror starts a session of it.
+// member of B's channel is a session of it here, made as B adds it (docs/link.md "会话接口").
 type Offer struct {
 	Login string    `json:"login"`
 	Role  string    `json:"role,omitempty"`
 	Agent api.Agent `json:"agent,omitempty"`
-	// Cwd: where its sessions work; "" the mirror's folder (this computer's scratch folder).
+	// Cwd: where its sessions work; "" this computer's scratch folder.
 	Cwd string `json:"cwd,omitempty"`
-}
-
-// Mirror is B's channel Channel as login Login hears it, kept here as channel Here. Heard: the
-// number of B's last message written here; Sent: the number of the last message here said back
-// in B's channel. Both only go up: a message heard or said again (a resume, a restart) is not
-// written twice.
-type Mirror struct {
-	Channel string `json:"channel"`
-	Login   string `json:"login"`
-	Here    string `json:"here"`
-	Heard   int64  `json:"heard,omitempty"`
-	Sent    int64  `json:"sent,omitempty"`
-	// Asks: the asks of the agent here that are open at B: by their message's number here, B's
-	// message of each.
-	Asks map[int64]string `json:"asks,omitempty"`
 }
 
 // Pair is a link's pairing at B (B's POST internal/pair, docs/link.md "建立"), while it has no
@@ -66,21 +51,18 @@ type Pair struct {
 }
 
 // Link is one server connection as kept: B's address and TOKEN, what is offered there, and how
-// far it has got: SN, B's last event (IDENTIFY's, to resume); Local, this Iridium's last event
-// looked at (satori.Service.Follow); App, B as an app here. Token "": not paired yet, it asks B to
+// far it has got: SN, B's last event (IDENTIFY's, to resume); App, B as an app here. Token "": not paired yet, it asks B to
 // pair as As (this Iridium's name there), Pair how that stands.
 type Link struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	URL     string   `json:"url"`
-	Token   string   `json:"token"`
-	As      string   `json:"as,omitempty"`
-	Pair    *Pair    `json:"pair,omitempty"`
-	Offered []Offer  `json:"offered"`
-	SN      int64    `json:"sn,omitempty"`
-	Local   int64    `json:"local,omitempty"`
-	App     string   `json:"app,omitempty"`
-	Mirrors []Mirror `json:"mirrors,omitempty"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	URL     string  `json:"url"`
+	Token   string  `json:"token"`
+	As      string  `json:"as,omitempty"`
+	Pair    *Pair   `json:"pair,omitempty"`
+	Offered []Offer `json:"offered"`
+	SN      int64   `json:"sn,omitempty"`
+	App     string  `json:"app,omitempty"`
 	// BackOwed: B links back, and is still owed its TOKEN here for it; Back: the logins B offers
 	// here in turn (none: linked all the same).
 	BackOwed bool            `json:"backOwed,omitempty"`
@@ -91,11 +73,10 @@ type Link struct {
 }
 
 // View is a link as a route gives it: never its TOKEN. OfferState, an offer and how its login
-// stands at B; MirrorView, a mirror as listed.
+// stands at B.
 type (
 	View       = api.ServerLink
 	OfferState = api.ServerLinkOffer
-	MirrorView = api.ServerLinkMirror
 )
 
 // NewLink is what POST internal/serverlinks takes.
@@ -229,9 +210,6 @@ func (l Link) view() View {
 	for _, o := range l.Offered {
 		v.Offered = append(v.Offered, OfferState{Login: o.Login, Role: o.Role, Agent: o.Agent, Cwd: o.Cwd})
 	}
-	for _, m := range l.Mirrors {
-		v.Mirrors = append(v.Mirrors, MirrorView{Channel: m.Channel, Login: m.Login, Here: m.Here})
-	}
 	return v
 }
 
@@ -242,24 +220,4 @@ func (l Link) offer(login string) (Offer, bool) {
 		return Offer{}, false
 	}
 	return l.Offered[i], true
-}
-
-// mirror is l's mirror of B's channel ch as login hears it, if any.
-func (l *Link) mirror(ch, login string) *Mirror {
-	for i := range l.Mirrors {
-		if l.Mirrors[i].Channel == ch && l.Mirrors[i].Login == login {
-			return &l.Mirrors[i]
-		}
-	}
-	return nil
-}
-
-// mirrorHere is l's mirror kept here as channel here, if any.
-func (l *Link) mirrorHere(here string) *Mirror {
-	for i := range l.Mirrors {
-		if l.Mirrors[i].Here == here {
-			return &l.Mirrors[i]
-		}
-	}
-	return nil
 }

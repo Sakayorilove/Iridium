@@ -4,18 +4,17 @@ import (
 	"cmp"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/upgrade"
 )
 
-// What this Iridium does once, the first time it starts past the release a step is of: data an
-// older one left made as this one keeps it, so that no code goes on reading it as it was (kumo,
-// 2026-12-05). Each step done is kept (upgradePrefix + its name) and never run again; one that
-// failed is tried again at the next start. A step is deleted once every instance is past it.
+// What this Iridium does once as the server is made (internal/upgrade: the steps of the other
+// phases of a start are in upgrade_start.go). Append a step to upgrades; it runs after those
+// before it.
 
-const upgradePrefix = "upgrade:"
+const upgradePrefix = upgrade.Prefix
 
 type upgradeStep struct {
 	name string
@@ -23,55 +22,17 @@ type upgradeStep struct {
 }
 
 var upgrades = []upgradeStep{
-	{"0.2.108-link-sessions", (*Server).upgradeLinkSessions},
 	{"0.2.109-file-refs", (*Server).upgradeFileRefs},
+	{"0.2.109-shares", (*Server).upgradeShares},
 }
 
 // upgrade runs each step not yet done, in order.
 func (s *Server) upgrade() {
-	for _, u := range upgrades {
-		if s.st.Kept(upgradePrefix+u.name) != "" {
-			continue
-		}
-		at := time.Now()
-		if err := u.run(s); err != nil {
-			s.logf("server: upgrade %s: %v (tried again at the next start)", u.name, err)
-			continue
-		}
-		if err := s.st.Keep(upgradePrefix+u.name, time.Now().UTC().Format(time.RFC3339)); err != nil {
-			s.logf("server: upgrade %s: %v", u.name, err)
-		}
-		s.logf("server: upgrade %s done in %s", u.name, time.Since(at).Round(time.Millisecond))
+	steps := make([]upgrade.Step, len(upgrades))
+	for i, u := range upgrades {
+		steps[i] = upgrade.Step{Name: u.name, Run: func() error { return u.run(s) }}
 	}
-}
-
-// upgradeLinkSessions keeps each session of the kind this Iridium had for another Iridium's agent
-// before 0.2.108 as that Iridium's, to be carried on there the next time it connects
-// (openPending); its directory here put aside.
-func (s *Server) upgradeLinkSessions() error {
-	for _, lg := range s.m.Legacies() {
-		var old struct {
-			App   string `json:"app"`
-			Login string `json:"login"`
-		}
-		if v := s.st.Kept("link:" + lg.ID); v == "" || json.Unmarshal([]byte(v), &old) != nil || old.App == "" {
-			s.logf("server: session %s of another Iridium: whose it is not known; left as it is", lg.ID)
-			continue
-		}
-		kind := cmp.Or(lg.Kind, api.Agent(old.Login))
-		if err := s.keepFar(lg.ID, farRow{App: old.App, Login: old.Login, Kind: kind, Pending: true}); err != nil {
-			return err
-		}
-		s.far.Remote(old.App).Seed(api.SessionState{Session: api.Session{ID: lg.ID, Agent: kind}})
-		_ = s.st.Keep("link:"+lg.ID, "")
-		go func() {
-			if err := s.m.Release(lg.ID); err != nil {
-				s.logf("server: session %s of another Iridium: %v", lg.ID, err)
-			}
-		}()
-		s.logf("server: session %s is another Iridium's (app %s) now", lg.ID, old.App)
-	}
-	return nil
+	upgrade.Run(s.st, steps, s.logf)
 }
 
 // upgradeFileRefs: a message names its files by references of the session it is shown under

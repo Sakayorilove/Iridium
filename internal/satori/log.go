@@ -297,13 +297,11 @@ type LogData struct {
 	Ask json.RawMessage `json:"ask,omitempty"`
 	// Answer: an ask's message once a person answered it: who and what (channel.Answer).
 	Answer *channel.Answer `json:"answer,omitempty"`
-	// For: an ask of an agent of another Iridium (Far): the user here it is for, if any.
-	For string `json:"for,omitempty"`
 	// Asked: an ask's message, what it asked (channel.Asked), kept once it is over.
 	Asked *channel.Asked `json:"asked,omitempty"`
 	// Edited: when its sender last changed its words (ms; channel.Data.Edited): a page marks it.
 	Edited int64 `json:"edited,omitempty"`
-	// Far: an agent's words of another Iridium, written here live by an app's login (applive.go).
+	// Far: an agent's words of another Iridium, carried here before 0.2.108 (channel.Data.Far).
 	Far bool `json:"far,omitempty"`
 	// SaidIn: of a message of a session's own channel, the channel its agent's words were said in
 	// too, where it was called (docs/relay.md): read only with _data.all, no part of its own
@@ -318,12 +316,6 @@ func logData(m channel.Message) LogData {
 		if !strings.HasPrefix(m.Ref, "b:") {
 			d.Input = m.Ref
 		}
-		// An ask of an agent of another Iridium, open (applive.go): the ask with it, as an
-		// agent's own has.
-		if len(m.D.FarAsk) > 0 {
-			d.Ask = farAsk(m)
-		}
-		d.For = m.D.FarFor
 	case channel.KindSaid:
 		d.Kind = "progress"
 		if m.D.Final {
@@ -655,17 +647,4 @@ func (s *Service) askData(a api.Ask) json.RawMessage {
 		return nil
 	}
 	return json.RawMessage(masked)
-}
-
-// farAsk is the ask of m, an open one of an agent of another Iridium (applive.go askBegin), as a
-// page has it: its card's ID the one its answer goes to here (internal/button "far:<channel>:
-// <message>"), not the other Iridium's.
-func farAsk(m channel.Message) json.RawMessage {
-	var a map[string]json.RawMessage
-	if json.Unmarshal(m.D.FarAsk, &a) != nil {
-		return nil
-	}
-	a["card"], _ = json.Marshal(map[string]string{"id": "far:" + m.Channel + ":" + strconv.FormatInt(m.Seq, 10)})
-	b, _ := json.Marshal(a)
-	return b
 }
