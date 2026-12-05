@@ -2,6 +2,13 @@
 
 2026-12-06（kumo 提的四件事）。现状见 `term.md`；本文只写要改的。
 
+kumo 定了（2026-12-06）：
+
+- 没有“允许 agent 输入”：agent 能往人开的 shell 里输入、能结束它（下面“三”里那条作废）。
+- agent 的上下文里不告诉它有哪些终端：人叫它去看，它才 `ir sh`（“一”里那条改成不给）。
+- 主机能用别人电脑上的终端：照现在的代码，`term.md` 以后改。
+- 先做“六”（已做，见“六”的“做了什么”）；“一”“二”“三”等别的分支合进去再做。
+
 ## 现状
 
 - 一种东西：`internal/term`（`Terminal`、`Registry`，屏幕 `screen.go`，历史 10000 行，字节留 1 MB），本机 `internal/pty`，别的电脑经执行端 `term.*`（`internal/remote/executor/term.go`）。路由全在 `internal/server/terms.go`：`GET/POST internal/terms`、`POST internal/terms/run`、`GET terms/{id}/screen`、`POST terms/{id}/input`、`DELETE terms/{id}`、`GET terms/{id}/ws`（只给网页）。
@@ -14,7 +21,7 @@
 
 - 删 `Term.Channel`、`NewTerm.channel`、`termMeta.Channel`（老执行端存的照收、不用）、`termRun` 里的 `hereOf`。
 - 终端只记：在哪台电脑、谁开的（`By` 是显示名，另加 `Opener`：开它的登录的 ID，人开的是人，agent 开的是它回合的登录）、哪个会话开的（`Session`，agent 的）、是人开的 shell 还是 agent 的命令（`Kind`：`shell` / `command`）。
-- agent 的上下文：`channel.context.terms` 只列它自己开的、还在跑的（让它记得结束），改成按会话给，不看频道；和 `route.md` 的方向一致（agent 不知道频道）。别人的终端不推给它，要看就 `ir sh`。
+- agent 的上下文：不再给 `channel.context.terms`（kumo 定：人叫它去看，它才 `ir sh`）。
 - 网页：⋯ 里的“终端”删掉（`tty/menu.tsx`、`chat/chat.tsx` 那一行）；电脑详情里的“终端”一栏、`ir sh` 那一步下面的键照旧。新开的 shell 起在那台电脑的家目录。
 
 ## 二、侧栏的终端键
@@ -240,6 +247,30 @@ CREATE TABLE cli_cursor (
 - `docs/term.md`、`docs/前端设计规范.md`（用量页一条）。
 
 工作量约 3 天（其中网页半天）。
+
+### 做了什么（2026-12-06，分支 `noown-term`）
+
+照上面做的，和设计不同的地方：
+
+- 发现那头不是 `Options.TermOf` + `SetOnCLI`，是一个 `Index.SetCLI(termPIDs func() map[int]string, onCLI func([]CLI))`：服务端给本机各终端程序的进程，发现每次看进程后把在终端里的 CLI 一并告诉它（没有也给空的，好知道哪个停了）。认法：环境里的 `IRIDIUM_TERM`，否则往上找到某个终端的进程。`running.ours`（`IRIDIUM_SESSION` 对上）的不报。
+- 托管的判断：`session.Manager.Hosts(id)`（Iridium 的 ID，或经 `byAgentID` 对上的 agent 自己的 ID）。
+- 进程起始时间不准（按开机时间推的），`since` 往前放 2 秒；不知道起始时间的，取一分钟前。
+- Codex 的回合起点是 `task_started`（`turn_started`），`user_message` 只在这一回合还没起点时才算（录下来的 rollout 里没有 `user_message`）。
+- Claude 子代理的记录是一个回合，起点是它的第一条任务（`isSidechain` 的 user 行）。
+- 写行和挪偏移在同一个事务里（`SetCLICursor(cursor, rows...)`）：一行要么记了、要么没记。同一回合分几次读到的，按（会话、回合时间、模型、终端）合进同一行，算给第一次记它的人；所以 `Turns` 还是一回合一行。
+- 重启：`cli_cursor` 48 小时内读过的，启动时读到底一次（没有进程也读）；30 天没读过的删掉。
+- 记了是不是 agent 打的回车（`Typing.Agent`），行上不分。
+- 用量页：角标没有悬停提示（不是键），`aria-label` 是“终端”（`usage.cli`）。
+
+签名和表（之前 → 之后）：
+
+- `term.Env(env, agent)` → `term.Env(env, id, agent)`：每个终端设 `IRIDIUM_TERM=<编号>`（本机，和执行端 `term.open`），继承来的去掉。
+- `(*term.Terminal).Typed(p)` → `Typed(p, who)`；`Type(reader, p)` → `Type(reader, who, p)`；新 `WhoTyped(at) (Typing, bool)`、`Pid() int`；`term.Info` 加 `Opener`（执行端的 `meta` 里也存）。
+- `store.Usage` 加 `Source`、`Term`；`store.UsageDay` 加 `Source`（`UsageBy` 按它分开）；新 `store.SourceCLI = "cli"`、`CLICursor`、`CLICursors`、`SetCLICursor`、`DropCLICursors`。
+- 迁移 66（自成一条，合并时改号即可）：`usage` 加 `source`、`term` 两列和索引 `usage_cli`；新表 `cli_cursor`。
+- `api.UsageRow` 加 `cli`；`GET internal/usage` 的行据此分开，路由不变。
+- 新包 `internal/cliusage`（`Counter`：`New`、`Seen`、`Run`、`Pass`）；服务端 `startCLIUsage`（`Serve` 里，有发现时）。
+- 网页：`usage.tsx` 的 `summarize` 按 `cli` 分行（图不分），`withCLIUnder` 排序，`ModelLine` 画角标（`styles.css` `.cli-mark`）。
 
 ## 工作量和会碰的文件
 

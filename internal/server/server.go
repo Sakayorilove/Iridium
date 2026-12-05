@@ -433,6 +433,7 @@ func (s *Server) Serve(ctx context.Context, tcp, unix net.Listener) error {
 		{Handler: s.Handler(true), ReadHeaderTimeout: 10 * time.Second, BaseContext: base},
 	}
 	go s.files.Janitor(ctx)
+	s.startCLIUsage(ctx)
 	errs := make(chan error, 2)
 	for i, l := range []net.Listener{tcp, unix} {
 		go func() { errs <- servers[i].Serve(l) }()

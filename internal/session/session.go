@@ -309,6 +309,15 @@ func (m *Manager) AgentID(id string) string {
 	return ""
 }
 
+// Hosts reports whether Iridium hosts the session its agent knows as id (its own id, or the
+// agent's under another of Iridium's): its turns are counted by its driver (cliusage leaves it).
+func (m *Manager) Hosts(id string) bool {
+	if _, err := m.get(id); err == nil {
+		return true
+	}
+	return m.byAgentID(id) != nil
+}
+
 // byAgentID is the hosted session whose agent knows it as id under another id of Iridium's.
 func (m *Manager) byAgentID(id string) *Hosted {
 	m.mu.Lock()

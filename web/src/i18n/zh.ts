@@ -1035,6 +1035,7 @@ export const zh = {
   "usage.model": "模型",
   "usage.modelsOf": "{name} 的模型",
   "usage.colHit": "命中",
+  "usage.cli": "终端",
   "toast.undo": "撤销",
   "app.title": "Iridium 应用",
   "app.downloading": "下载中",

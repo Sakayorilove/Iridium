@@ -378,7 +378,7 @@ func (s *Server) termInput(w http.ResponseWriter, r *http.Request, t *term.Termi
 		typed.WriteString(b)
 	}
 	rd := reader(c)
-	ok, err := t.Type(rd, []byte(typed.String()))
+	ok, err := t.Type(rd, c.ID(), []byte(typed.String()))
 	if errors.Is(err, term.ErrEnded) {
 		out := s.screenOf(t, rd, false)
 		out.Refused, out.Error = true, "the terminal has ended: nothing was typed"
@@ -485,11 +485,11 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd, ch
 	if c.session != "" && s.ch != nil {
 		by = cmp.Or(s.ch.Nick(c.session), by)
 	}
-	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Session: c.session, Channel: channel}
+	in := term.Info{ID: s.terms.NewID(), Computer: computer, Line: line, Cwd: cwd, By: by, Opener: c.ID(), Session: c.session, Channel: channel}
 	// An agent's (its command line, its shell): nothing pages in it.
 	agent := line != "" || c.byAgent()
 	if computer == "" {
-		env := term.Env(s.m.ShellEnv(), agent)
+		env := term.Env(s.m.ShellEnv(), in.ID, agent)
 		t := s.terms.Add(in, cols, rows)
 		if err := term.Local(t, term.Argv(env, line), env, cwd); err != nil {
 			s.terms.Drop(in.ID)
@@ -521,7 +521,7 @@ func (s *Server) termOpen(ctx context.Context, c caller, computer, line, cwd, ch
 	case !mc.Has(wire.CapTerm):
 		return nil, errNoTerm
 	}
-	meta, _ := json.Marshal(termMeta{By: in.By, Session: in.Session, Channel: in.Channel})
+	meta, _ := json.Marshal(termMeta{By: in.By, Opener: in.Opener, Session: in.Session, Channel: in.Channel})
 	t := s.terms.Add(in, cols, rows)
 	far := newFarTerm(s, mc, t, -1)
 	t.Start(far)
@@ -560,6 +560,7 @@ func (s *Server) termWatch(t *term.Terminal) {
 // opened it, so that an Iridium started again takes it up as it was.
 type termMeta struct {
 	By      string `json:"by,omitempty"`
+	Opener  string `json:"opener,omitempty"`
 	Session string `json:"session,omitempty"`
 	Channel string `json:"channel,omitempty"`
 }
@@ -696,7 +697,7 @@ func (s *Server) termsSync(id string) {
 		case t == nil && st.Exit == nil:
 			var meta termMeta
 			_ = json.Unmarshal(st.Meta, &meta)
-			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Session: meta.Session, Channel: meta.Channel, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
+			t = s.terms.Add(term.Info{ID: st.Term, Computer: id, Line: st.Line, Cwd: st.Cwd, By: meta.By, Opener: meta.Opener, Session: meta.Session, Channel: meta.Channel, Started: time.UnixMilli(st.Started)}, max(st.Cols, 2), max(st.Rows, 1))
 			far := newFarTerm(s, mc, t, st.End)
 			t.Start(far)
 			if err := mc.TermAttach(ctx, st.Term, st.Base, far); err != nil {
@@ -831,6 +832,8 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	// Who types here: a CLI agent given its prompt by them is counted to them (cliusage).
+	who := callerOf(r).ID()
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 	type msg struct {
 		T      string `json:"t"`
@@ -855,7 +858,7 @@ func (s *Server) termSocket(w http.ResponseWriter, r *http.Request, t *term.Term
 				return
 			}
 			if typ == websocket.MessageBinary {
-				_ = t.Typed(data)
+				_ = t.Typed(data, who)
 				continue
 			}
 			var m msg

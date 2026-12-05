@@ -20,7 +20,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Popover } from "@base-ui/react/popover";
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { ChevronRight, CircleHelp, LoaderCircle, UserX, X } from "lucide-react";
+import { ChevronRight, CircleHelp, LoaderCircle, SquareTerminal, UserX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { api, queryClient } from "./api/client";
 import type { Agent, Usage, UsageRow } from "./api/types.gen";
@@ -78,7 +78,9 @@ export const hitOf = (s: { input: number; cacheRead: number; cacheWrite: number 
 /** Under this, a model's hit rate is drawn in amber (the user, 2026-11-10). */
 const LOW_HIT = 0.8;
 
-type ModelSum = { key: string; agent: Agent; model: string; sum: Sum };
+/** cli: what CLI agents run in web terminals used of it, counted from their transcripts (CLI 补发统计,
+ *  docs/terminal-design.md 六): a line of its own under the model's, its logo marked. */
+type ModelSum = { key: string; agent: Agent; model: string; sum: Sum; cli?: boolean };
 type LoginSum = { id: string; sum: Sum; models: ModelSum[] };
 
 const MAKERS: Record<string, string> = { gpt: "GPT", deepseek: "DeepSeek", glm: "GLM", qwen: "Qwen", kimi: "Kimi", gemini: "Gemini", grok: "Grok", claude: "" };
@@ -110,6 +112,24 @@ export function prettyModel(model: string, agent?: Agent): string {
 /** A model's key: its harness and its name as people say it, so one model under two routes or
  *  spellings (deepseek-flash, deepseek-official/deepseek-flash) is one line. */
 const modelKey = (r: UsageRow) => `${r.agent}\u0000${prettyModel(r.model, r.agent)}`;
+/** A model's line in the tables: a CLI's use of it apart (CLI 补发统计). The chart's parts stay
+ *  modelKey's: a bar is the model's whole. */
+const lineKey = (r: UsageRow) => (r.cli ? `${modelKey(r)}\u0000cli` : modelKey(r));
+const CLI_SUFFIX = "\u0000cli";
+
+/** models in order (the most first), each CLI line right under its model's line; one used only
+ *  by CLIs where its own figures put it. */
+export function withCLIUnder<T extends { key: string; cli?: boolean }>(models: readonly T[]): T[] {
+  const byKey = new Map(models.map((m) => [m.key, m]));
+  const out: T[] = [];
+  for (const m of models) {
+    if (m.cli && byKey.has(m.key.slice(0, -CLI_SUFFIX.length))) continue; // under its model's
+    out.push(m);
+    const twin = !m.cli && byKey.get(m.key + CLI_SUFFIX);
+    if (twin) out.push(twin);
+  }
+  return out;
+}
 
 /** One login's range by day and model, the models the most first: the chart's parts when it is
  *  the only login in. A model's key is modelKey, as in summarize. */
@@ -135,7 +155,7 @@ function modelsOf(rows: UsageRow[], login: string, value: (s: Sum) => number) {
 /** The range by day and login; the logins in the order of the whole range, the most first
  *  (the list and the stacks keep it as a day is chosen: nothing moves), each with its figures for
  *  the day chosen, else the range, and its models the most first. */
-function summarize(rows: UsageRow[], day: string | null, value: (s: Sum) => number) {
+export function summarize(rows: UsageRow[], day: string | null, value: (s: Sum) => number) {
   const perDay = new Map<string, Map<string, Sum>>();
   const range = new Map<string, Sum>();
   const terms = new Map<string, { sum: Sum; models: Map<string, ModelSum> }>();
@@ -152,15 +172,15 @@ function summarize(rows: UsageRow[], day: string | null, value: (s: Sum) => numb
     terms.set(r.terminal, tm);
     if (day && r.day !== day) continue;
     add(tm.sum, r);
-    const k = modelKey(r);
-    const m = tm.models.get(k) ?? { key: k, agent: r.agent, model: r.model, sum: zero() };
+    const k = lineKey(r);
+    const m = tm.models.get(k) ?? { key: k, agent: r.agent, model: r.model, sum: zero(), cli: !!r.cli };
     tm.models.set(k, m);
     add(m.sum, r);
   }
   const order = [...range.keys()].sort((a, b) => value(range.get(b)!) - value(range.get(a)!) || a.localeCompare(b));
   const byLogin: LoginSum[] = order.map((id) => {
     const x = terms.get(id)!;
-    return { id, sum: x.sum, models: [...x.models.values()].sort((a, b) => value(b.sum) - value(a.sum) || totalOf(b.sum) - totalOf(a.sum)) };
+    return { id, sum: x.sum, models: withCLIUnder([...x.models.values()].sort((a, b) => value(b.sum) - value(a.sum) || totalOf(b.sum) - totalOf(a.sum))) };
   });
   return { perDay, order, byLogin };
 }
@@ -1308,7 +1328,17 @@ function Models({ open, onOpen, x, name, mark, small, top }: { open: boolean; on
 function ModelLine({ md }: { md: ModelSum }) {
   return (
     <div className="contents">
-      <Logo agent={md.agent} size={13} />
+      {md.cli ? (
+        <span className="relative inline-grid size-[13px] place-items-center">
+          <Logo agent={md.agent} size={13} />
+          {/* Counted from a CLI run in a web terminal: a terminal at the logo's corner. */}
+          <span className="cli-mark" role="img" aria-label={t("usage.cli")}>
+            <SquareTerminal size={8} strokeWidth={2.5} aria-hidden />
+          </span>
+        </span>
+      ) : (
+        <Logo agent={md.agent} size={13} />
+      )}
       <span className="min-w-0 truncate text-ink-2" title={md.model}>
         {prettyModel(md.model, md.agent)}
       </span>
@@ -1324,15 +1354,15 @@ function ModelLine({ md }: { md: ModelSum }) {
 /** The models of the logins in the chart, the most first by cost, then tokens, one line a model
  *  (its key as the list's: one model under two routes is one line); the logins' own popovers say
  *  each one's. Beside the list with the room (kumo, 2026-11-25). */
-function ModelTable({ logins }: { logins: LoginSum[] }) {
+export function ModelTable({ logins }: { logins: LoginSum[] }) {
   const all = new Map<string, ModelSum>();
   for (const x of logins)
     for (const md of x.models) {
-      const m = all.get(md.key) ?? { key: md.key, agent: md.agent, model: md.model, sum: zero() };
+      const m = all.get(md.key) ?? { key: md.key, agent: md.agent, model: md.model, sum: zero(), cli: md.cli };
       all.set(md.key, m);
       add(m.sum, md.sum);
     }
-  const rows = [...all.values()].filter((m) => totalOf(m.sum) > 0).sort((a, b) => b.sum.cost - a.sum.cost || totalOf(b.sum) - totalOf(a.sum));
+  const rows = withCLIUnder([...all.values()].filter((m) => totalOf(m.sum) > 0).sort((a, b) => b.sum.cost - a.sum.cost || totalOf(b.sum) - totalOf(a.sum)));
   return (
     <section aria-label={t("usage.model")} className="g-fade grid grid-cols-[0.875rem_minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-2 text-xs tabular-nums">
       {/* Its head on the list's head's line (as tall as its 来源 / 电脑 switch), the model's name first under it. */}
