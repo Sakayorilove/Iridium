@@ -32,6 +32,8 @@ GET internal/channels/{id}/members - -> ChannelMembers  who is in the channel: i
 POST internal/channels/{id}/members {session | agent | role | remoteRole, cwd?, machine?, model?, mode?, effort?, preset?, attach?, nick?, persona?, avatar?, on?, text?} -> ChannelMembers  put an agent in the channel: a session there is, or a new one (in the channel's folder unless cwd); it is a session as any, sees there only what is said, is woken by what names it (@nick) and by what its on names (ir api help wake; none: @ only); what it writes in a turn the channel called is said there
   The way to bring another agent in to work with you and the people here: invite it with a nick and text: what you want of it, said by you in the channel as "@nick text" once it is in. Its answers are said in the channel; one that answers you calls you. Later, @ its nick in what you say there.
 PUT internal/channels/{id}/people {people} -> ChannelMembers  who may speak in the channel: ["*"] everyone (also none given), "<app>/*", "<app>/<login>"; whoever sets them stays one; the rest still read; person only
+POST internal/channels/{id}/far {app, login, nick?, wake?} -> ChannelMembers  an agent another Iridium shares (app: that Iridium here, login: what it shares) added to the channel, any number of times, each by its own nick; wake: at (its @ alone), self (what the one adding says), all; 409 far_old: that Iridium is too old; who may change the channel
+DELETE internal/channels/{id}/far/{app}/{login} - -> ChannelMembers  one so added taken out
 GET internal/channels/{id}/avatar - -> image  the channel's face (a session's: its agent's); its own, else the one last given to a session of its model; 404 none
 PUT internal/channels/{id}/avatar {avatar} -> {ok}  give it a face: avatar a PNG, JPEG or WebP image in base64 (or the image itself as the body), at most 2 MB; a session's: its agent's face, kept for its model too. The channel's own face (the list's, the title's): PATCH internal/channels/{id} avatar=<image file>
 DELETE internal/channels/{id}/avatar - -> {ok}  take its own face away
@@ -202,6 +204,7 @@ GET internal/github/pull/{owner}/{repo}/{number} - -> GitHubPull  a pull request
 # apps (admin)
 GET internal/me - -> Me  the caller: app, login, host, web, guest
 PUT internal/me/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  own name, avatar (base64); the host's too: unset it is Iridium
+POST internal/me/far - -> {ok}  an Iridium linked says it knows agents added by POST internal/channels/{id}/far; apps of type iridium only
 PUT internal/me/device {device} -> {device}  own device: computer|laptop|phone|none
 PUT internal/apps/{id}/profile {name?, avatar?, removeAvatar?} -> EndpointInfo  an app's name, avatar; not a guest (a computer's: its owner too)
 PUT internal/apps/{id}/device {device} -> {device}  a browser's or the host's device (an app has none); not a guest
