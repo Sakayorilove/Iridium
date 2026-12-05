@@ -86,24 +86,25 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
   const me = useMembers(id)?.me;
   const [busy, setBusy] = useState<string | null>(null);
   // Added: the panel goes at once, its menus with it (kumo, 2026-11-25: it stayed over the
-  // channel); the one added is in the conversation, 连接中, till it has joined (joining.tsx).
-  const put = (name: string, face: ReactNode, key: string, body: NewMember, after?: () => void) => {
+  // channel); the conversation says 正在邀请 till its 已加入 line is there (joining.tsx).
+  const put = (name: string, key: string, body: NewMember, after?: () => void) => {
     setBusy(key);
+    const before = new Set((qc.getQueryData<ChannelMembers>(["members", id])?.members ?? []).map((m) => m.member));
     const p = api.addMember(id, { ...body, ...(wake ? { on: wakeOn(wake, me) } : {}), greet: true }).then(
-      (ms) => (qc.setQueryData<ChannelMembers>(["members", id], ms), after?.()),
-      (e) => toast(memberError(e), { error: true, description: errText(e) }),
+      (ms) => (qc.setQueryData<ChannelMembers>(["members", id], ms), after?.(), ms.members.find((m) => m.session && !before.has(m.member))?.member ?? ""),
+      (e) => (toast(memberError(e), { error: true, description: errText(e) }), null),
     );
-    joining(id, name, face, p.finally(() => setBusy(null)));
+    joining(id, name, p.finally(() => setBusy(null)));
     done?.();
     return p;
   };
-  /** who: the name and face it shows while it joins (a role's; a kind's own by default). */
-  const add = (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "", who?: { name: string; face: ReactNode }) =>
-    put(who?.name ?? agentName(agent), who?.face ?? <Logo agent={agent} size={20} />, as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: "host" } : {}) }, () => !as && notePicked(qc, agent, model, effort));
+  /** who: the name said while it joins (a role's; a kind's own by default). */
+  const add = (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "", who?: string) =>
+    put(who ?? agentName(agent), as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: "host" } : {}) }, () => !as && notePicked(qc, agent, model, effort));
   /** An agent another Iridium runs (docs/link.md "无转发"): login, what app shares here, as a
    *  member called nick, with the model and effort picked of that Iridium's (Kind). */
-  const addFar = (app: string, login: string, nick: string, face: ReactNode, model = "", effort = "", preset = "", attach = "") =>
-    put(nick, face, `far:${app}/${login}`, { agent: "link" as Agent, app, login, nick, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}), ...(attach ? { attach } : {}) }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
+  const addFar = (app: string, login: string, nick: string, model = "", effort = "", preset = "", attach = "") =>
+    put(nick, `far:${app}/${login}`, { agent: "link" as Agent, app, login, nick, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}), ...(attach ? { attach } : {}) }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
   return { busy, add, addFar };
 }
 
@@ -186,7 +187,7 @@ export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; 
                 i={i}
                 off={off || !has.includes(r.agent)}
                 busy={busy === `role:${r.id}`}
-                add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to, "", { name: r.name, face: <RoleFace role={r} size={36} /> })}
+                add={(effort) => void add(r.agent, "", "", "", roleStart(r, { effort }), to, "", r.name)}
                 {...waking}
               />
             ))}
@@ -333,7 +334,7 @@ export function Kind({ id, k, m, far, i, off, busy, add, wake, setWake }: { id: 
   const base = far && !farKind(far.login) ? far.login.name : agentName(k);
   const named = far && !farKind(far.login) ? (draftDefault(asked).def ? `${base} · ${draftDefault(asked).def!.name}` : base) : draftName(k, asked);
   const put = (model: string, eff: string, preset?: string, attach?: string) =>
-    far ? void far.add(far.app.id, far.login.id, farNick(base), farFace(far.login, farKind(far.login) ? 20 : 36), model, eff, preset, attach) : void add(k, model, eff, preset, undefined, m, attach);
+    far ? void far.add(far.app.id, far.login.id, farNick(base), model, eff, preset, attach) : void add(k, model, eff, preset, undefined, m, attach);
   const plain = () => put(p.model || send, draftEffort(asked, p.model || send, effort), p.preset, p.attach);
   useEffect(() => {
     if (!wanted || shape === "asking") return;

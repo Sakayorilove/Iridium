@@ -58,6 +58,8 @@ describe("the worker", () => {
       "/v1/internal/people/u1/background": "face",
       "/v1/internal/roles/r1/avatar": "face",
       "/_ir/avatar/bot": "face",
+      "/v1/internal/apps/otter/logins/claude/avatar": "face",
+      "/v1/internal/apps/otter/logins": null,
       "/v1/internal/face": "face",
       "/v1/internal/sessions/s1/image": "image",
       "/v1/internal/sessions/s1/files/f1/thumb": "image",

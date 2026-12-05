@@ -80,7 +80,7 @@ function part<P extends object>(get: () => Promise<ComponentType<P>>) {
   return Object.assign(Part, { load });
 }
 const ChatPage = part(() => import("./chat/chat").then((m) => m.ChatPage));
-// A session's record in a window over the page (查看会话; a row of 会话 pressed), whatever page
+// A session's record in a window over the page (上下文; a row of 会话 pressed), whatever page
 // is under it: its code comes with the chat's (chat/recordopen.ts).
 const RecordWindow = part(() => import("./chat/recordwindow").then((m) => m.RecordWindow));
 const SettingsPage = part(() => import("./settings").then((m) => m.SettingsPage));

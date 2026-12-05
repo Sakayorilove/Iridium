@@ -16,7 +16,7 @@ const STORES = ["entries", "conf", "chats"];
 
 /** The kind of picture a path is ("face", "image"), or null: not kept. */
 function category(path) {
-  if (/^\/v1\/internal\/(channels|people|roles)\/[^/]+\/(avatar|background)$/.test(path) || /^\/_ir\/avatar\/[^/]+$/.test(path) || path === "/v1/internal/face") return "face";
+  if (/^\/v1\/internal\/(channels|people|roles)\/[^/]+\/(avatar|background)$/.test(path) || /^\/_ir\/avatar\/[^/]+$/.test(path) || /^\/v1\/internal\/apps\/[^/]+\/logins\/[^/]+\/avatar$/.test(path) || path === "/v1/internal/face") return "face";
   if (/^\/v1\/internal\/sessions\/[^/]+\/(image|files\/[^/]+\/thumb)$/.test(path)) return "image";
   return null;
 }

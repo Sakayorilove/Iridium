@@ -15,8 +15,7 @@ import { Dispatch, Sent as SentTo, TaskBack } from "./dispatched";
 import { handBack, toldOf } from "./dispatch";
 import { Children, createContext, forwardRef, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { givenTurn, linkNicks } from "./channel/lib";
-import { AfterContext, ChannelContext } from "./context";
-import { parseGiven, type GivenRec } from "./given";
+import type { GivenRec } from "./given";
 import { reactionLine } from "./react";
 import { Nicks, NickWords, SeqRefs } from "./channel/nick";
 import { Face as ChannelFace } from "./channel/face";
@@ -646,47 +645,23 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
   );
 });
 
-/** A message of the agent's record as it was given it (Said's given): the whole text, its
- *  sender's tag and all; a channel's message as its head ("[kumo] #12: words") in the bubble and
- *  its <channel-context> under it (context.tsx), then what came after the block. */
-function AsGiven({ b, rec, src, session, onJump, card, menu, left }: { b: Block; rec: GivenRec; src: Source; session: string; onJump: (id: string) => void; card?: (b: Block) => ReactNode; menu?: (b: Block) => FaceMenu | undefined; left?: (b: Block) => boolean }) {
-  const g = rec.kind === "turn-prefix" ? parseGiven(rec.text, rec.heads) : null;
-  const words = g ? g.head : rec.text;
-  const under = g && (
-    <>
-      <ChannelContext g={g} />
-      <AfterContext text={g.after} />
-    </>
-  );
-  const files = b.files?.map((f) => <Attached key={f.ref} session={session} f={f} />);
-  if (src.kind === "iridium")
-    return (
-      <div className="flex min-w-0 flex-col items-center gap-2">
-        <Line icon={<RotateCcw size={12} />}>{words}</Line>
-        {under}
-      </div>
-    );
-  if (src.kind === "letter")
-    return (
-      <div className="flex min-w-0 flex-col items-end gap-2">
-        <Letter src={src} text={words} time={b.time} onJump={onJump}>
-          {files}
-        </Letter>
-        {under}
-      </div>
-    );
+/** What the agent was given, as it was given (the 上下文 window; kumo, 2026-12-06): one block of
+ *  its text, whoever it came from, no face, no bubble; its files under it. */
+function GivenText({ text, files, session }: { text: string; files?: FileRef[] | null; session: string }) {
   return (
-    <YouBubble text={words} who={src} time={b.time} card={card?.(b)} menu={menu?.(b)} left={left?.(b)} words={<NickWords text={words} />} under={under || undefined}>
-      {files}
-    </YouBubble>
+    <div className="flex min-w-0 flex-col gap-2 rounded-xl bg-fill px-3.5 py-2.5">
+      {text && <p className="m-0 text-sm leading-6 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{text}</p>}
+      {files?.map((f) => <Attached key={f.ref} session={session} f={f} />)}
+    </div>
   );
 }
 
 /** card: what a person's face opens (their card, chat.tsx), for one not the one looking. left:
  *  another person's words, on the left: only the one looking is on the right (kumo, 2026-11-16).
- *  given: what the agent was given as the block, kept (given.ts; a channel member's agent's
- *  record): shown as it was given, verbatim. */
-export function Said({ b, session, cwd, source, onJump, card, menu, left, given: givenAs }: { b: Shown; session: string; cwd: string; source: (b: { from?: string; fromTerminal?: string; fromDevice?: Device }) => Source; onJump: (id: string) => void; card?: (b: Block) => ReactNode; menu?: (b: Block) => FaceMenu | undefined; left?: (b: Block) => boolean; given?: (b: Block) => GivenRec | undefined }) {
+ *  plain: every block as its agent had it (the 上下文 window): what it was given a block of text
+ *  (GivenText; given: as it was given, where kept, given.ts), what it said under it as it said
+ *  it, its steps as anywhere. */
+export function Said({ b, session, cwd, source, onJump, card, menu, left, given: givenAs, plain }: { b: Shown; session: string; cwd: string; source: (b: { from?: string; fromTerminal?: string; fromDevice?: Device }) => Source; onJump: (id: string) => void; card?: (b: Block) => ReactNode; menu?: (b: Block) => FaceMenu | undefined; left?: (b: Block) => boolean; given?: (b: Block) => GivenRec | undefined; plain?: boolean }) {
   // In the record of the channel's own session, a block is a message of the channel too: reacted
   // to and taken back as one (react.tsx). Not in another's record shown here (an agent's work).
   const named = useContext(Nicks);
@@ -695,9 +670,8 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
   const row = useListRow(b.kind === "assistant" ? session : undefined);
   switch (b.kind) {
     case "user": {
+      if (plain) return <GivenText text={givenAs?.(b)?.text ?? b.text ?? ""} files={b.files} session={session} />;
       const src = source(b);
-      const rec = givenAs?.(b);
-      if (rec) return <AsGiven b={b} rec={rec} src={src} session={session} onJump={onJump} card={card} menu={menu} left={left} />;
       const text = b.text ?? "";
       // A reaction its agent was given, alone in its channel: who put which emoji on what.
       const rl = src.kind === "iridium" ? reactionLine(text) : null;
@@ -705,7 +679,7 @@ export function Said({ b, session, cwd, source, onJump, card, menu, left, given:
       if (src.kind === "iridium") return <Line icon={<RotateCcw size={12} />}>{text}</Line>;
       // The server writes each attachment as a line "[附件] `path`" (absolute): the file shows as itself instead.
       // A channel's message as the agent was given it (chat/channel/lib givenTurn): its words
-      // alone, where what it was given is not kept (AsGiven).
+      // alone; as given, whole, in the 上下文 window (plain).
       const given = givenTurn(text);
       const paths = new Set(b.files?.map((f) => f.path));
       const words = given ? given.words : paths.size ? withoutFiles(text, paths) : text;

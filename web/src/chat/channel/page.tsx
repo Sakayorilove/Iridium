@@ -594,8 +594,8 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 <Compaction since={compactSince.current} />
               </div>
             )}
-            {/* One being added (joining.tsx): there at once, 连接中. */}
-            {!hold && <JoiningRows channel={id} />}
+            {/* One being added (joining.tsx): 正在邀请, till its 已加入 line is here. */}
+            {!hold && <JoiningRows channel={id} msgs={log.msgs} />}
           </div>
         </Stick>
         {bar(s)}
@@ -754,7 +754,7 @@ export function ReadMarks({ readers, agents }: { readers: Reader[]; agents: Agen
 }
 
 /** Something of one agent's above the composer (its queue, its asks), under its logo and nick,
- *  pressed its record (查看会话, recordopen.ts). off: shown, not to be answered (the one looking is
+ *  pressed its record (上下文, recordopen.ts). off: shown, not to be answered (the one looking is
  *  not of the channel's people). */
 export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off?: boolean }) {
   // A guest sees no agent's own session (docs/api.md "身份"): its name, not a key to it.

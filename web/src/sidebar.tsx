@@ -1442,7 +1442,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   // Held and moved: dragged among those beside it, as with a mouse (reorder.ts touchDrag).
   const lp = useLongPress((p) => setMenuAt({ x: p.x, y: p.y }), { onHeldMove: lane && place && !renaming ? (row, from, pid) => (setMenuAt(null), touchDrag({ kind: "s", id: s.id, lane }, row, from, pid)) : undefined });
   // A session is no chat (kumo, 2026-12-06): pressed, its record in the window over the page
-  // (查看会话, recordopen.ts), fetched ahead as a channel's chat is.
+  // (上下文, recordopen.ts), fetched ahead as a channel's chat is.
   const record = !s.channel && !s.subagent;
   const hover = {
     onPointerMove: (e: React.PointerEvent) => {

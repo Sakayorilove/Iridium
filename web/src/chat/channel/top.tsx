@@ -124,7 +124,14 @@ export function TopRight({ id }: { id: string }) {
     prefetchRoles();
     prefetchChoices(qc, kinds, { channel: id });
     // What each Iridium linked shares here, its models asked of it (InviteBody's tabs).
-    for (const a of apps?.apps ?? []) if (a.type === "iridium" && a.far) for (const l of farShared(a, apps?.logins ?? [])) prefetchChoices(qc, ["link" as Agent], farAt(a.id, l.id));
+    for (const a of apps?.apps ?? [])
+      if (a.type === "iridium" && a.far)
+        for (const l of farShared(a, apps?.logins ?? [])) {
+          prefetchChoices(qc, ["link" as Agent], farAt(a.id, l.id));
+          // Its face too (kumo, 2026-12-06: four blank faces on a slow network): fetched ahead,
+          // kept by this device (public/sw.js), drawn at once as the tab opens.
+          if (l.avatar) new Image().src = l.avatar;
+        }
     for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], HERE);
   };
   // Again as a computer comes (kumo, 2026-12-01: its agents' models are asked of it the first time,

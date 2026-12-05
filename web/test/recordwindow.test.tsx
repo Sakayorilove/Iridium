@@ -94,16 +94,17 @@ test("fetched ahead: its first frame has what it was given, as given, what it wr
   await act(async () => {});
   const win = document.querySelector('[role="dialog"]')!;
   expect(win).toBeTruthy();
-  // Given verbatim: its head as written, its <channel-context> drawn under it.
+  // Given verbatim, a block of text (kumo, 2026-12-06): its head as written, its
+  // <channel-context> as given, not drawn as sections of its own.
   expect(win.textContent).toContain("[kumo] #3: run the tests");
-  expect(win.textContent).toContain(t("channel.ctx"));
+  expect(win.textContent).toContain("<channel-context>");
   expect(win.textContent).toContain("All tests pass.");
   expect(win.textContent).toContain("go test ./..."); // its step, by its command
   // Nothing asked for again as it opened.
   expect(asked.slice(before).filter((u) => u.includes("/first") || u.includes("/injections"))).toEqual([]);
 });
 
-test("every 查看会话 opens the window (showRecord), never the page of the session", () => {
+test("every 上下文 opens the window (showRecord), never the page of the session", () => {
   const src = join(import.meta.dirname, "../src");
   const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
   const lines = files(src).flatMap((f) =>
@@ -115,8 +116,10 @@ test("every 查看会话 opens the window (showRecord), never the page of the se
   expect(lines.length).toBeGreaterThanOrEqual(3);
   for (const [f, l] of lines) {
     expect(l, f).not.toMatch(/openChat|openRecord/);
-    expect(l, f).toMatch(/showRecord|record\(|view/);
+    // The context ring's popover: its key's whole() is showRecord (meters.tsx ContextRing).
+    expect(l, f).toMatch(f.endsWith("meters.tsx") ? /channel\.session/ : /showRecord|record\(|view/);
   }
+  expect(readFileSync(join(src, "chat/meters.tsx"), "utf8")).toContain("const whole = () => (setShown(false), showRecord(session));");
   // The work panel's subagent rows too.
   const work = readFileSync(join(src, "chat/channel/workkey.tsx"), "utf8");
   expect(work).toContain("showRecord(");
