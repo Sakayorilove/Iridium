@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/sessions"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -23,6 +24,9 @@ const maxUsageDays = 366
 // hour, the rows' days "1T14" (Monday, 14:00; 7 is Sunday; the heat map, the user, 2026-11-10).
 // machine=<app ID or name>: only the turns of the sessions at that computer (an executor; a
 // session's usage key at another computer asks for its own, the user, 2026-11-12).
+// session=<ID>: the usage where that session's agent runs (Sessions.Usage): another Iridium's
+// for one it runs, asked of it, as its quota is (kumo, 2026-12-06: its bars held down showed
+// this Iridium's).
 // A row the agent gave no cost is priced at its maker's list price (s.Prices; the user, 2026-11-10). Without an app it is everyone's for those who
 // manage (ir_web's logins, the host), else the caller's own; another's only for those who manage.
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +41,25 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 	by := r.URL.Query().Get("by")
-	hourly := by == "hour"
+	// session=<ID>: where that session's agent runs (another Iridium's, asked of it; the kept
+	// sessions.Router says which), for one who manages and sees it.
+	if id := r.URL.Query().Get("session"); id != "" {
+		if !s.manager(c) {
+			forbid(w, errors.New("only ir_web's logins and the host see the usage where a session runs"))
+			return
+		}
+		if at, ok := s.ss.Where(id); !ok || !s.seenBy(c, at) {
+			refuse(w, http.StatusNotFound, "not_found", "no such session")
+			return
+		}
+		u, err := s.ss.Usage(r.Context(), id, sessions.UsageAsk{Days: days, By: by})
+		if err != nil {
+			s.error(w, err)
+			return
+		}
+		reply(w, http.StatusOK, u)
+		return
+	}
 	var only []string
 	ref := r.URL.Query().Get("app")
 	if ref == "" {
@@ -82,6 +104,18 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 		of.Channel = ch
 	}
+	out, err := s.usageOf(days, by, of, only...)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// usageOf is the usage GET /v1/internal/usage answers: the last days' (by: by day, hour or
+// weekhour; of narrows the rows), only those of the apps and logins only names ("": everyone's).
+func (s *Server) usageOf(days int, by string, of store.UsageOf, only ...string) (api.Usage, error) {
+	hourly := by == "hour"
 	now := time.Now()
 	y, m, d := now.Date()
 	n, step, format := days, func(i int) time.Time { return time.Date(y, m, d-days+1+i, 0, 0, 0, 0, time.Local) }, time.DateOnly
@@ -106,8 +140,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	got, err := s.st.UsageBy(step(0).UnixMilli(), bucket, price, of, only...)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, err.Error())
-		return
+		return api.Usage{}, err
 	}
 	out := api.Usage{Days: make([]string, n), Rows: make([]api.UsageRow, 0, len(got)), Terminals: map[string]api.UsageWho{}}
 	for i := range n {
@@ -153,7 +186,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	for _, id := range only { // asked for: named even with no use
 		name(id)
 	}
-	reply(w, http.StatusOK, out)
+	return out, nil
 }
 
 // usageMove is POST /v1/internal/usage/reassign (api.UsageMove): usage counted to the host, to no

@@ -403,6 +403,10 @@ func (r *Remote) Quota(ctx context.Context, id string, refresh bool) (q *api.Age
 	err = r.call(ctx, "Quota", []any{&q}, id, refresh)
 	return q, err
 }
+func (r *Remote) Usage(ctx context.Context, id string, ask UsageAsk) (u api.Usage, err error) {
+	err = r.call(ctx, "Usage", []any{&u}, id, ask)
+	return
+}
 
 func (r *Remote) SessionPresets(ctx context.Context, id string) (p api.Presets, err error) {
 	err = r.call(ctx, "SessionPresets", []any{&p}, id)

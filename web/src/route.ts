@@ -107,25 +107,30 @@ function leave() {
 
 export const route = () => current;
 
-/** The computer the usage was asked for at (a session's there: an executor's app ID), "" everyone's. */
-let usageMachine = "";
-const machineSubs = new Set<() => void>();
-export const setUsageMachine = (m = "") => {
-  if (m === usageMachine) return;
-  usageMachine = m;
-  machineSubs.forEach((f) => f());
+/** Where the usage was asked for: a session's at another computer (machine, an executor's app
+ *  ID), or where a session runs (session: another Iridium's, asked of it, as its quota is); none,
+ *  everyone's here. */
+export type UsageAt = { machine?: string; session?: string };
+const EVERYONE: UsageAt = {};
+let usageAt = EVERYONE;
+const atSubs = new Set<() => void>();
+export const setUsageAt = (at: UsageAt = EVERYONE) => {
+  const next = at.session ? { session: at.session } : at.machine ? { machine: at.machine } : EVERYONE;
+  if (next.session === usageAt.session && next.machine === usageAt.machine) return;
+  usageAt = next;
+  atSubs.forEach((f) => f());
 };
-export const useUsageMachine = () =>
+export const useUsageAt = () =>
   useSyncExternalStore(
-    (f) => (machineSubs.add(f), () => void machineSubs.delete(f)),
-    () => usageMachine,
+    (f) => (atSubs.add(f), () => void atSubs.delete(f)),
+    () => usageAt,
   );
 /** The usage: a window over the whole page, as the file browser is (app.tsx, kumo, 2026-11-25).
- *  Asked twice (a long press, then its contextmenu): once. machine: a session's at another
- *  computer asks for that one's. */
-export function openUsage(machine?: string) {
+ *  Asked twice (a long press, then its contextmenu): once. at: a session's asks for where it
+ *  runs (UsageAt). */
+export function openUsage(at?: UsageAt) {
   if (current.name === "usage") return;
-  setUsageMachine(machine);
+  setUsageAt(at);
   go({ name: "usage" }, over(current));
 }
 /** The settings and the terminals: a dialog over the chat, not a page of their own. */

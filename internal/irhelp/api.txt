@@ -80,7 +80,7 @@ GET internal/guilds/{id}/voice - -> ws  the folder group's voice: a member's con
 GET internal/guilds/{id}/voice/members - -> Member[]  who is in the group's voice  view=id,name,app,muted
 GET internal/apps - -> Apps  apps (a computer is an app: type computer), their computers (the host's too; computer.under: one more connection of that app's computer), logins; online: usable now (a computer connected, a bot with a connection, a login in a browser), false written out; owner: whose computer, a login of ir_web  view=apps.name,apps.type,apps.owner.name,apps.online,logins.name,logins.online
 GET internal/files?path&machine - -> DirListing  list a directory; socket only  view=entries.name,entries.size,entries.type
-GET internal/usage?days&app&by&machine&channel - -> Usage  tokens, cost; app=id|name|me, by=hour|weekhour|channel (rows.day the channel, named in channels), machine=a computer's id|name (rows.machine: where the turns ran), channel=<id> only the turns for it  view=rows.day,rows.agent,rows.model,rows.output,rows.costUsd
+GET internal/usage?days&app&by&machine&channel&session - -> Usage  tokens, cost; app=id|name|me, by=hour|weekhour|channel (rows.day the channel, named in channels), machine=a computer's id|name (rows.machine: where the turns ran), channel=<id> only the turns for it, session=<id> where that session's agent runs (another Iridium's, asked of it: the sessions it runs for this one; else its computer's)  view=rows.day,rows.agent,rows.model,rows.output,rows.costUsd
 
 # satori
 meta - -> Meta  this app's approved logins; ir speaks as the first

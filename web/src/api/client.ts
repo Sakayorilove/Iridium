@@ -583,8 +583,8 @@ export const api = {
     write<{ ok: boolean }>("PUT", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/${enc(id)}/device`, { device: device as Device } satisfies PasskeyDevice),
   removePasskey: (login: string, id: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/apps/ir_web/logins/${enc(login)}/passkeys/${enc(id)}`),
 
-  /** GET /v1/internal/usage: the last days' tokens by day, app, agent and model; terminal: one app only; by hour: the last 24 hours'; by weekhour: by weekday and hour; machine: only the sessions at that computer (an executor's app ID). */
-  usage: (days: number, terminal?: string, by?: "hour" | "weekhour", machine?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${machine ? `&machine=${enc(machine)}` : ""}`),
+  /** GET /v1/internal/usage: the last days' tokens by day, app, agent and model; terminal: one app only; by hour: the last 24 hours'; by weekhour: by weekday and hour; machine: only the sessions at that computer (an executor's app ID); session: where that session runs (another Iridium's, asked of it). */
+  usage: (days: number, terminal?: string, by?: "hour" | "weekhour", machine?: string, session?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${machine ? `&machine=${enc(machine)}` : ""}${session ? `&session=${enc(session)}` : ""}`),
   /** GET /v1/internal/quota: each agent's account as last read, its quota windows or its balance. */
   quota: () => get<Quota>("/v1/internal/quota"),
   /** GET /v1/internal/sessions/{id}/quota: the account session id's agent runs under where it runs (another Iridium's, asked of it); refresh: read now first. */

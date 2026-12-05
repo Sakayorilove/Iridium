@@ -1036,10 +1036,12 @@ type UsageDay struct {
 }
 
 // UsageOf narrows and groups UsageBy's rows. Keep: only the rows of the computers it keeps.
-// Channel: only the turns for that channel. ByChannel: the rows' keys (UsageDay.Day) are the
-// channels the turns were for ("" not known), not bucket's.
+// Sessions: only the rows of the sessions it keeps. Channel: only the turns for that channel.
+// ByChannel: the rows' keys (UsageDay.Day) are the channels the turns were for ("" not known),
+// not bucket's.
 type UsageOf struct {
 	Keep      func(machine string) bool
+	Sessions  func(session string) bool
 	Channel   string
 	ByChannel bool
 }
@@ -1105,7 +1107,7 @@ func (s *Store) UsageByDay(at int64, terminals ...string) ([]UsageDay, error) {
 // summed; of narrows and groups them (UsageOf).
 func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of UsageOf, terminals ...string) ([]UsageDay, error) {
 	keep := of.Keep
-	q := `SELECT at, terminal, via, IFNULL(machine, ''), channel, agent, model, input, output, cache_read, cache_write, cost_usd FROM usage WHERE at >= ?`
+	q := `SELECT at, terminal, via, IFNULL(machine, ''), session, channel, agent, model, input, output, cache_read, cache_write, cost_usd FROM usage WHERE at >= ?`
 	args := []any{at}
 	if len(terminals) > 0 {
 		in := `(?` + strings.Repeat(`, ?`, len(terminals)-1) + `)`
@@ -1133,11 +1135,11 @@ func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of
 		var k key
 		var in, o, cr, cw int64
 		var cost sql.NullFloat64
-		var channel string
-		if err := rows.Scan(&ms, &k.terminal, &k.via, &k.machine, &channel, &k.agent, &k.model, &in, &o, &cr, &cw, &cost); err != nil {
+		var session, channel string
+		if err := rows.Scan(&ms, &k.terminal, &k.via, &k.machine, &session, &channel, &k.agent, &k.model, &in, &o, &cr, &cw, &cost); err != nil {
 			return nil, err
 		}
-		if keep != nil && !keep(k.machine) {
+		if keep != nil && !keep(k.machine) || of.Sessions != nil && !of.Sessions(session) {
 			continue
 		}
 		k.day = bucket(time.UnixMilli(ms))
