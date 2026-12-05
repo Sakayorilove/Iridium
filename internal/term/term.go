@@ -59,7 +59,6 @@ type Info struct {
 	By       string // who opened it, as shown
 	Opener   string // who opened it: the gate ID of the login (or app) it was, or its agent's turn was for
 	Session  string // the agent's session that opened it; "": a person did
-	Channel  string // the channel it was opened from, or its agent was working for; "": none
 	Started  time.Time
 }
 

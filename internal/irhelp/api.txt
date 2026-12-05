@@ -72,7 +72,7 @@ POST internal/sessions/{id}/tasks/{task}/stop - -> {ok}  stop one background tas
 POST internal/sessions/{id}/stop - -> {ok}  stop the agent process; the next message restarts it
 POST internal/button {id, option?, choices?, words?, message?} -> {}  answer an ask: id its card (asks[].card.id); or press a button (<card>#<option>; one attached: att:<session>:<from>:<id>, SessionState.attached)
 POST internal/files/copy {from, to} -> ndjson  copy a file: from, to are paths here or app:path at an app's computer; prints path, size, sha256; run again to resume; socket only
-POST internal/terms/run {computer, line, cwd?, wait?} -> TermScreen  ir sh <computer>[:dir] -- <line>: a command line in a terminal of its own at a computer (id or name; host: Iridium's own), told as a person would see it: text, and exit; still running when it goes quiet (it waits to be typed to, or takes long): running, with term, read and typed to from then on (ir api help shell); who manages, and a computer's owner (an agent: of its owner's turn)  [more]
+POST internal/terms/run {computer, line, cwd?, wait?} -> TermScreen  ir sh <computer>[:dir] -- <line>: a command line in a terminal of its own at a computer (id or name; host: Iridium's own), told as a person would see it: text, and exit; still running when it goes quiet (it waits to be typed to, or takes long): running, with term, read and typed to from then on (ir api help shell); who manages, the host at any computer, and a computer's owner (an agent: of its owner's turn)  [more]
   Command lines off there (403 no_shell), or a path outside the folders it serves (403 denied, "not under the folders"): a card in your session asks the user to allow it, and the person at that computer confirms it there. Tell the user so, wait, try again; do not work around it. A computer not connected: someone starts it there with the line in 应用管理 → 电脑 → +: curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <iridium url> (with ir there already: ir join <iridium url>); you cannot start it from here.
 PATCH internal/guilds/{id} {name?, position?} -> {ok}  rename a folder group, move it (0 first); host or web
 GET internal/guilds/{id}/voice - -> ws  the folder group's voice: a member's connection (docs/voice.md); a login only
@@ -142,12 +142,12 @@ POST internal/sessions/{id}/queue/{input}/steer - -> {ok}  send a queued input n
 POST internal/sessions/{id}/continue - -> {ok}  resume a paused queue
 
 # shell
-GET internal/terms - -> [Term]  the terminals at the computers you may run command lines at: people's shells and each ir sh, an ended one for ten minutes  view=id,computer,by,line,ended,exit
+GET internal/terms?mine - -> [Term]  the terminals at the computers you may run command lines at: people's shells and each ir sh, an ended one for ten minutes; of no channel; mine: those you opened (an agent: its session)  view=id,computer,by,line,ended,exit
 GET internal/terms/{id} - -> Term  one terminal
-GET internal/terms/{id}/screen?wait&full&now - -> TermScreen  ir sh <terminal>: its screen as text, once it has ended or gone quiet (now: as it is); full: all it wrote, not the last screen
+GET internal/terms/{id}/screen?wait&full&tail&now - -> TermScreen  ir sh <terminal>: its screen as text, once it has ended or gone quiet (now: as it is); full: all it wrote, not the last screen; tail=N: its last N lines. A person's shell too: read, typed into and ended as an agent's own
 POST internal/terms/{id}/input {text?, raw?, keys?, wait?} -> TermScreen  ir sh <terminal> -- <text>: text typed, then Enter (raw: no Enter), then keys (enter tab esc space backspace delete up down left right home end pageup pagedown ctrl-<letter>); done only if you have read the terminal as it is now: changed since (its program wrote, somebody typed), nothing is typed and the answer is refused, with its screen now: read it, then type again if that is still right
 DELETE internal/terms/{id} - -> TermScreen  ir sh <terminal> --stop: its program ended (a hangup, then for good)
-POST internal/terms {computer?, cwd?, cols?, rows?} -> Term  a shell opened at a computer (none: Iridium's own), for a page to draw; person only
+POST internal/terms {computer?, cwd?, cols?, rows?} -> Term  a shell opened at a computer (none: Iridium's own), in cwd (none: the home there), for a page to draw; person only
 GET internal/terms/{id}/ws?from - -> WebSocket  a terminal's bytes for a page that draws it, and what is typed; person only
 POST internal/computers/{id}/shell {line, cwd?} -> output  the older way to run a command line at a computer, not in a terminal; host or agents
 POST internal/sessions/{id}/shell {line, cwd?} -> {run?, cwd}  run a command line in the session's folder; host or web

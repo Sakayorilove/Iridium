@@ -3088,7 +3088,6 @@ export interface Term {
   cwd?: string; // the folder it was opened in; "": the home there
   by?: string; // who opened it
   session?: string; // the agent's session that opened it; "": a person did
-  channel?: string; // the channel it was opened from (a person's, from its menu) or its agent was working for
   cols: number /* int */;
   rows: number /* int */;
   started: number /* int64 */; // ms
@@ -3098,13 +3097,12 @@ export interface Term {
 }
 /**
  * NewTerm is POST /v1/internal/terms: a person's terminal opened at Computer ("" or HostID:
- * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). Channel: the
- * channel it is opened from (one the caller sees), whose agents are told of it while it runs.
+ * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). A terminal is
+ * of its computer and who opened it, never of a channel.
  */
 export interface NewTerm {
   computer?: string;
   cwd?: string;
-  channel?: string;
   cols?: number /* int */;
   rows?: number /* int */;
 }

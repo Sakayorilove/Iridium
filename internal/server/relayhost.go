@@ -30,7 +30,6 @@ func (h relayHost) UnnoteInput(input string)                       { h.s.unnoteI
 func (h relayHost) Spawned(id string) *api.Spawned                 { return h.s.spawnedOf(id) }
 func (h relayHost) TellIn(id, ch string) bool                      { return h.s.tellIn(id, ch) }
 func (h relayHost) ReadsChanged(ch string)                         { h.s.readsChanged(ch) }
-func (h relayHost) TermsEnded(told, now []string) []string         { return h.s.termsEnded(told, now) }
 
 // HasIR: session id's agent has an ir that reaches this Iridium: one hosted here, or one another
 // Iridium runs that sends its ir on here in the turns this one calls (sessions.TakesIr).
@@ -66,10 +65,6 @@ func (h relayHost) Recalled(id, ch string, seen int64) []int64 {
 
 func (h relayHost) Edited(id, ch string, seen int64) []assemble.Edited {
 	return h.s.editedFor(id, ch, seen)
-}
-
-func (h relayHost) Terms(to, ch string, origin *gate.Identity) []assemble.ChannelTerm {
-	return h.s.termsFor(to, ch, origin)
 }
 
 func (h relayHost) NoteInput(id, input string, o gate.Identity)          { h.s.noteInput(id, input, o) }

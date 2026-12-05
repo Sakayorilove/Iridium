@@ -1,7 +1,7 @@
 // The terminals (docs/term.md): the list of them, and the one window that draws one
 // (tty/window.tsx, loaded as it is first wanted: xterm.js is in it alone). One function opens it
 // from every key (docs/前端设计规范.md "入口可以有几处，实现只有一个"): a computer's list in its
-// detail, an ir sh step's card. What it draws is here before it opens: the list (kept fresh by the
+// detail, an ir sh step's card, the file browser's key beside 在此新建 (a shell in the folder shown). What it draws is here before it opens: the list (kept fresh by the
 // stream's count "terms") and the window's code.
 import { useEffect, useSyncExternalStore } from "react";
 import { api, queryClient } from "../api/client";
@@ -36,9 +36,6 @@ export const loadTermWindow = () => (code ??= import("./window").catch((e) => ((
 
 /** What a key that opens a terminal fetches as it is pointed at or pressed. */
 export const termAhead = () => void Promise.all([loadTermWindow(), queryClient.prefetchQuery(termsQ)]).catch(() => {});
-
-/** What a menu that lists terminals fetches while idle: the list alone, not the window's code. */
-export const termsAhead = () => void queryClient.prefetchQuery(termsQ).catch(() => {});
 
 let shown: string | null = null;
 let asked = 0;
@@ -81,13 +78,13 @@ export function mayShell(a: App, me?: Me | null): boolean {
   return !!m?.shell && a.online && m.os !== "windows" && (!!me?.host || (!!me?.login && a.owner?.id === me.login));
 }
 
-/** A new shell at computer ("": Iridium's own), opened in the window. from: the channel whose
- *  menu opened it (its agents are told of it while it runs) and the folder it starts in. */
-export async function openShell(computer: string, from?: { channel?: string; cwd?: string }): Promise<void> {
+/** A new shell at computer ("": Iridium's own), opened in the window, in folder cwd (none: the
+ *  home there). A terminal is of its computer and who opened it, never of a channel. */
+export async function openShell(computer: string, cwd?: string): Promise<void> {
   try {
     await loadTermWindow();
     // A usual window's size till the page says its own, as it draws.
-    const made = await api.termNew({ ...(computer ? { computer } : {}), ...(from?.channel ? { channel: from.channel } : {}), ...(from?.cwd ? { cwd: from.cwd } : {}), cols: 100, rows: 30 });
+    const made = await api.termNew({ ...(computer ? { computer } : {}), ...(cwd ? { cwd } : {}), cols: 100, rows: 30 });
     queryClient.setQueryData<Term[]>(["terms"], (l) => [...(l ?? []).filter((x) => x.id !== made.id), made]);
     shown = made.id;
     asked++;

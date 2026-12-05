@@ -5,7 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { type UseQueryResult } from "@tanstack/react-query";
 import { useQuery } from "./api/query";
-import { ArrowLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, Folder, FolderOpen, House, Link2, FolderPlus, LoaderCircle, Plus, RefreshCw, SquareTerminal } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, ApiError, queryClient } from "./api/client";
 import type { DirEntry, DirListing } from "./api/types.gen";
@@ -15,10 +15,11 @@ import { openChat } from "./route";
 import { size } from "./chat/files";
 import { previewKind } from "./chat/preview-lib";
 import { Choose } from "./choose";
-import { useMachines } from "./data";
+import { useApps, useMachines, useMe } from "./data";
 import { t } from "./i18n";
 import { MenuItems, type MenuItem } from "./sidebar";
 import { errText, toast } from "./toast";
+import { mayShell, openShell, termAhead } from "./tty/open";
 import { cn, IconKey, Tip, useLongPress, useMenuAt, usePointAnchor, MenuPortal } from "./ui";
 
 const preview = () => import("./chat/preview");
@@ -91,6 +92,10 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
   const previewOpen = !!file;
   if (selected && folders.data && !file) setSelected(null);
   const computer = machines.find((m) => m.id === machine);
+  // Whether who looks may open a shell at the computer shown (its key beside 在此新建).
+  const me = useMe().data;
+  const app = useApps().data?.apps.find((a) => (machine ? a.id === machine && !a.host : a.host));
+  const shell = !!app && mayShell(app, me);
   const computers = [
     { value: "", label: t("term.local") },
     ...machines.filter((m) => m.id).map((m) => ({
@@ -223,16 +228,35 @@ export default function FileBrowser({ machine: initialMachine, path: initialPath
           <FilePreview file={file} dir={dir} machine={machine} title={title} />
         </div>
         {/* 在此新建 (kumo, 2026-11-25), at the window's lower right while no file is looked at: a
-            channel in the folder shown, at the computer shown; the folder is its group. */}
+            channel in the folder shown, at the computer shown; the folder is its group. Left of it,
+            for one who may open a shell there (kumo, 2026-12-06), a shell in that folder, shown in
+            the terminal's window (tty/open.ts openShell, as the computer's 终端 + does). */}
         {!file && (
-          <Dialog.Close
-            disabled={!canCreate || (!!machine && !computer?.online)}
-            onClick={() => void newChannelAt(nativeAt(computer, dir), machine || undefined, workspace).then((id) => id && openChat(id))}
-            className="g-press absolute right-3 bottom-3 flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg disabled:opacity-40 pointer-coarse:h-11"
-          >
-            <Plus size={16} />
-            {t("browse.newHere")}
-          </Dialog.Close>
+          <div className="absolute right-3 bottom-3 flex items-center gap-2">
+            {shell && (
+              <Tip label={t("tty.new")}>
+                <Dialog.Close
+                  aria-label={t("tty.new")}
+                  disabled={!folders.data?.path}
+                  onPointerEnter={termAhead}
+                  onFocus={termAhead}
+                  onPointerDown={termAhead}
+                  onClick={() => void openShell(machine, nativeAt(computer, dir))}
+                  className="g-press grid size-9 place-items-center rounded-full border border-edge bg-paper text-ink-2 shadow-lg hover:text-ink disabled:opacity-40 pointer-coarse:size-11"
+                >
+                  <SquareTerminal size={16} />
+                </Dialog.Close>
+              </Tip>
+            )}
+            <Dialog.Close
+              disabled={!canCreate || (!!machine && !computer?.online)}
+              onClick={() => void newChannelAt(nativeAt(computer, dir), machine || undefined, workspace).then((id) => id && openChat(id))}
+              className="g-press flex h-9 items-center gap-1.5 rounded-full bg-ink pr-3.5 pl-2.5 text-sm font-medium text-on-ink shadow-lg disabled:opacity-40 pointer-coarse:h-11"
+            >
+              <Plus size={16} />
+              {t("browse.newHere")}
+            </Dialog.Close>
+          </div>
         )}
       </div>
     </>
