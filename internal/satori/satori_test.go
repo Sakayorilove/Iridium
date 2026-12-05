@@ -181,6 +181,8 @@ func (f *fake) MarkFolder(_ Caller, path string, p api.FolderPatch) error {
 
 func (f *fake) EditGiven(Caller, string, int64, string, *string) (int, error) { return 0, nil }
 
+func (f *fake) Settled(time.Duration) {}
+
 func (f *fake) EditQueued(_ Caller, id, input string, text *string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -256,7 +258,7 @@ func (f *fake) Watch(ctx context.Context, _ *http.Request, _ Caller, keys []stri
 	return nil
 }
 
-func (f *fake) Send(_ context.Context, c Caller, id, text string, refs []string, _ SendOpts) (SendResult, error) {
+func (f *fake) Post(_ context.Context, c Caller, id, text string, refs []string, _ SendOpts) (SendResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, c.Login+": "+text+" "+strings.Join(refs, ","))

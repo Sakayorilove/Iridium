@@ -415,21 +415,11 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 }
 
 // settleWait is how long message.list and message.get wait for the notices before them
-// (Settler): what a turn just ended said is read whole.
+// (Channels.Settled): what a turn just ended said is read whole.
 const settleWait = 2 * time.Second
 
-// Settler is a Backend that writes what the agents say from their notices: Settled waits, at
-// most for wait, till the notices before it are written (internal/relay).
-type Settler interface {
-	Settled(wait time.Duration)
-}
-
-// settled waits for what was said before to be written (Settler), at most settleWait.
-func (s *Service) settled() {
-	if st, ok := s.b.(Settler); ok {
-		st.Settled(settleWait)
-	}
-}
+// settled waits for what was said before to be written (Channels.Settled), at most settleWait.
+func (s *Service) settled() { s.b.Settled(settleWait) }
 
 // ListLimit is how many messages a page of message.list holds when none is asked; ListMax, at most.
 const (

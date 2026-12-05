@@ -85,5 +85,5 @@ func (h relayHost) Heard(ch string, seq int64, text, member, name string, lk rel
 	h.s.heard(ch, seq, text, member, name, lk)
 }
 
-// Settled waits till what the agents said before is written (satori.Settler).
+// Settled waits till what the agents said before is written (satori.Channels).
 func (b satoriBackend) Settled(wait time.Duration) { b.s.relay.Settled(wait) }

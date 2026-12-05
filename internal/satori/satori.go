@@ -104,55 +104,74 @@ type Identity interface {
 	User(id string) (User, bool)
 }
 
-// Backend is what the protocol needs of Iridium; the server implements it. Errors go out as
-// Fault says. Who calls is its Identity; the rest is still sessions and channels as one
-// (docs/route.md "接缝": Channels and Sessions apart next).
-type Backend interface {
-	Identity
+// Channels are the channels as Satori acts on them (docs/route.md "接缝"): what is posted in one
+// goes to internal/relay, which wakes whom it calls; what is said there Satori reads from the
+// channels' log (Service.Channels) and tells out as it is written.
+type Channels interface {
+	// Post says text with attachments (file refs of the channel) in channel ch as c. A person's
+	// command to a session (/clear, the agent's own) is the one post that names a session, in no
+	// channel.
+	Post(ctx context.Context, c Caller, ch, text string, refs []string, o SendOpts) (SendResult, error)
+	// Create makes channel req as c (channel.create): its id.
+	Create(ctx context.Context, c Caller, req api.NewSession) (string, error)
+	// Patch changes channel ch as c may (a rename, archiving it, its place in the list).
+	Patch(ctx context.Context, c Caller, ch string, p api.SessionPatch) error
+	// Upload stores a file for channel ch: its ref; File is the path of file ref of ch, if c may
+	// take it.
+	Upload(c Caller, ch, name string, size int64, body io.Reader) (string, error)
+	File(c Caller, ch, ref string) (string, error)
+	// EditGiven changes message seq of channel ch (its words were old) where it waits in the
+	// queues of the agents it was given to, each under an input of its own; nil takes it back.
+	// How many queues had it.
+	EditGiven(c Caller, ch string, seq int64, old string, text *string) (int, error)
+	// Settled waits, at most for wait, till what the agents said before it is written in the
+	// channels (internal/relay): message.list and message.get read it whole.
+	Settled(wait time.Duration)
+}
 
-	// Sessions lists the sessions; Session is one (an error Fault calls not there, if not).
+// Records are the sessions as Satori reads them: an agent's record (internal/block.list,
+// block.get, block.outline), its asks and keys, its queue; an agent as a user. The list's rows
+// are read here too, the channels' among them (api.Session.Bare): a channel's method takes only
+// those (Service.channel).
+type Records interface {
+	// Sessions lists the rows; Session is one (an error Fault calls not there, if not).
 	Sessions(ctx context.Context) ([]api.Session, error)
 	Session(id string) (*api.SessionState, error)
-	// Workspaces are the web's folder groups.
-	Workspaces() ([]api.Workspace, error)
-	// SeesGuild: c may see folder group w (its scope has the folder, or leads there).
-	SeesGuild(c Caller, w api.Workspace) bool
-	// Sees: c may see session id. What it may not see is not there for it.
+	// Sees: c may see row id. What it may not see is not there for it. SeesListed is Sees of a
+	// row of the list, by its row: a list asks it of every row, and Sees makes each one's whole
+	// state for it (otae, 2026-11-25: a page of the list in 10 s).
 	Sees(c Caller, id string) bool
-	// SeesListed is Sees of a session of the list, by its row: a list asks it of every row, and
-	// Sees makes each one's whole state for it (otae, 2026-11-25: a page of the list in 10 s).
 	SeesListed(c Caller, ss api.Session) bool
-	// Messages is a page of session id's transcript (Manager.Messages), its blocks' files named.
+	// Messages is a page of session id's record (Manager.Messages), its blocks' files named; Full
+	// the whole text of the block at at.
 	Messages(id string, before, after int64) (api.MessagePage, error)
-	// Full is the whole text of the block at at.
 	Full(id, at string) (string, error)
-	// Send sends text with attachments (file refs of the session) to session id as c.
-	Send(ctx context.Context, c Caller, id, text string, refs []string, o SendOpts) (SendResult, error)
-	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what ir_web
-	// shows beyond chat (the session list, a session's whole state, drafts), till ctx ends.
-	Watch(ctx context.Context, r *http.Request, c Caller, keys []string, emit func(kind string, data []byte) error) error
-	// Create starts session req as c (channel.create): its id.
-	Create(ctx context.Context, c Caller, req api.NewSession) (string, error)
-	// Patch changes session id as c may (a rename, archiving it, its place in the list).
-	Patch(ctx context.Context, c Caller, id string, p api.SessionPatch) error
-	// Marks are the folders marked by hand; MarkFolder marks the folder of path (as grouped) as c.
-	Marks() []api.FolderMark
-	MarkFolder(c Caller, path string, p api.FolderPatch) error
 	// EditQueued changes the text of input of session id while it waits in the queue; nil drops it.
 	EditQueued(c Caller, id, input string, text *string) error
-	// EditGiven changes message seq of channel ch (its words were old) where it waits in the
-	// queues of the agents it was given to, each under an input of its own (a channel of several
-	// agents, or of none of its own); nil takes it back. How many queues had it.
-	EditGiven(c Caller, ch string, seq int64, old string, text *string) (int, error)
 	// Answer answers an ask's card as c.
 	Answer(ctx context.Context, c Caller, a api.CardAnswer) error
 	// Press gives button id, attached to session sid's page from source from, pressed by c, back
 	// to where it came from; app: an app's, for its interaction/button.
 	Press(ctx context.Context, c Caller, sid, from, id string) (app string, err error)
-	// Upload stores a file for session id: its ref.
-	Upload(c Caller, id, name string, size int64, body io.Reader) (string, error)
-	// File is the path of file ref of session id, if c may take it.
-	File(c Caller, id, ref string) (string, error)
+}
+
+// Backend is what the protocol needs of Iridium; the server implements it. Errors go out as
+// Fault says.
+type Backend interface {
+	Identity
+	Channels
+	Records
+
+	// Workspaces are the web's folder groups.
+	Workspaces() ([]api.Workspace, error)
+	// SeesGuild: c may see folder group w (its scope has the folder, or leads there).
+	SeesGuild(c Caller, w api.Workspace) bool
+	// Watch sends the states keys name to an event stream (Iridium's own, op STATE): what ir_web
+	// shows beyond chat (the session list, a session's whole state, drafts), till ctx ends.
+	Watch(ctx context.Context, r *http.Request, c Caller, keys []string, emit func(kind string, data []byte) error) error
+	// Marks are the folders marked by hand; MarkFolder marks the folder of path (as grouped) as c.
+	Marks() []api.FolderMark
+	MarkFolder(c Caller, path string, p api.FolderPatch) error
 	// ServeFile serves the file at path.
 	ServeFile(w http.ResponseWriter, r *http.Request, path string)
 	// Mask masks the credentials' values in text.

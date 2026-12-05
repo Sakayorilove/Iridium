@@ -360,7 +360,7 @@ func sourceTag(c satori.Caller) string {
 	return clean(c.AppName)
 }
 
-func (b satoriBackend) Send(ctx context.Context, c satori.Caller, id, text string, refs []string, o satori.SendOpts) (satori.SendResult, error) {
+func (b satoriBackend) Post(ctx context.Context, c satori.Caller, id, text string, refs []string, o satori.SendOpts) (satori.SendResult, error) {
 	s, cl := b.s, callerAs(c)
 	// Files by their path here: ir on the socket only, as POST …/attach is.
 	if len(o.Paths) > 0 && !cl.socket {

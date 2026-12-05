@@ -488,7 +488,7 @@ func (s *Service) sendOne(ctx context.Context, c Caller, st *api.SessionState, e
 	if text == "" && len(refs) == 0 && len(o.Paths) == 0 {
 		return nil, bad("an empty message")
 	}
-	r, err := s.b.Send(ctx, c, st.ID, text, refs, o)
+	r, err := s.b.Post(ctx, c, st.ID, text, refs, o)
 	if err != nil {
 		return nil, err
 	}
