@@ -180,18 +180,11 @@ func (m *Manager) sizeOf(id string) (int64, bool) {
 }
 
 // adoptShown: a session an earlier daemon hosted, taken up. It is Iridium's, so shown, unless
-// the old archive flag (or a marker) says otherwise.
+// a marker says otherwise.
 func (h *Hosted) adoptShown(v store.Visibility) {
 	a := string(h.meta.Agent)
 	for _, k := range h.keys() {
-		r, ok := v.Row(a, k)
-		switch {
-		case ok && r.Legacy:
-			if err := h.hide(0); err != nil {
-				h.logf("%v", err)
-			}
-			return
-		case ok:
+		if _, ok := v.Row(a, k); ok {
 			return
 		}
 	}

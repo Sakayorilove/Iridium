@@ -90,3 +90,13 @@ func TestComputerStateAndManualPath(t *testing.T) {
 		t.Fatalf("adopted = %+v", adopted)
 	}
 }
+
+// A model set before models were dsh's (no provider) was DeepSeek's own; any other stays.
+func TestModelNow(t *testing.T) {
+	var c Channel
+	for kept, want := range map[string]string{"deepseek-flash": "deepseek-official/deepseek-flash", "a/m": "a/m", "": "", "default": "default"} {
+		if got := c.ModelNow(kept); got != want {
+			t.Errorf("%q: %q", kept, got)
+		}
+	}
+}

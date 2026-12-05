@@ -220,7 +220,7 @@ agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（
 
 | 请求 | 正文 | 说明 |
 |---|---|---|
-| `PUT /v1/internal/sessions/{id}/model` | `{model}` | `""` 是 agent 的默认。Claude：`set_model`。dsh（用户，2026-11-08：模型和供应商不写死）：会话状态的 `models` 是会话所在机器上 dsh 的 sdk profile 注册的全部供应商的模型，值是 `供应商/模型`，思考强度按模型，默认是 dsh 的默认模型。Iridium 在那台机器上起一次探测（`dsh --profile sdk --patch` 插一个 cordis 插件，读 `llm` 的 `listProviders`、`listModels`、`resolveModelInfo` 和 `agentDefaultModel`，打一行就退出），每台机器缓存 3 分钟，失败 1 分钟内不重试；启动时按值里的供应商初始化。以前存的不带供应商的值（`deepseek-flash`）按目录里有这个模型的供应商算。和 DSH Desktop 同步（用户，2026-11-08）：Desktop 设置里的供应商和默认模型存在它的 web profile，sdk 进程本来没有；远端有 dsh 插件时，会话和探测都多带 `--patch`，是插件按 Desktop 此刻生效的设置写的（`agent.prepare`），所以列出的和能跑的都同 Desktop。本机的 Desktop 装了插件、配对到本机的 Iridium 时也一样；否则用 sdk profile 自己的。agent 还没起来的会话（新建未发消息的、Desktop 开的只是列出来的）也有模型可选（用户，2026-11-09）：页面打开它时后台对那台机器探测一次，回来后状态里的 `models` 用那台机器的目录，`model` 是默认模型；在 Desktop 开的会话上选模型、强度或预设会先接管它（同发消息，但不启动 agent）；Desktop 拿着、这边没在跑的会话改模型、强度不接管，直接在 Desktop 里改（`held.set`，`docs/exec.md`“可选”），预设照旧接管（2026-11-09）|
+| `PUT /v1/internal/sessions/{id}/model` | `{model}` | `""` 是 agent 的默认。Claude：`set_model`。dsh（用户，2026-11-08：模型和供应商不写死）：会话状态的 `models` 是会话所在机器上 dsh 的 sdk profile 注册的全部供应商的模型，值是 `供应商/模型`，思考强度按模型，默认是 dsh 的默认模型。Iridium 在那台机器上起一次探测（`dsh --profile sdk --patch` 插一个 cordis 插件，读 `llm` 的 `listProviders`、`listModels`、`resolveModelInfo` 和 `agentDefaultModel`，打一行就退出），每台机器缓存 3 分钟，失败 1 分钟内不重试；启动时按值里的供应商初始化。以前存的不带供应商的值（`deepseek-flash`）升级后一次改成 `deepseek-official/…`（会话和角色，0.2.109）；不带供应商的值启动和切换时报错。和 DSH Desktop 同步（用户，2026-11-08）：Desktop 设置里的供应商和默认模型存在它的 web profile，sdk 进程本来没有；远端有 dsh 插件时，会话和探测都多带 `--patch`，是插件按 Desktop 此刻生效的设置写的（`agent.prepare`），所以列出的和能跑的都同 Desktop。本机的 Desktop 装了插件、配对到本机的 Iridium 时也一样；否则用 sdk profile 自己的。agent 还没起来的会话（新建未发消息的、Desktop 开的只是列出来的）也有模型可选（用户，2026-11-09）：页面打开它时后台对那台机器探测一次，回来后状态里的 `models` 用那台机器的目录，`model` 是默认模型；在 Desktop 开的会话上选模型、强度或预设会先接管它（同发消息，但不启动 agent）；Desktop 拿着、这边没在跑的会话改模型、强度不接管，直接在 Desktop 里改（`held.set`，`docs/exec.md`“可选”），预设照旧接管（2026-11-09）|
 | `PUT /v1/internal/sessions/{id}/mode` | `{mode}` | 审批模式，只收 `SessionState.modes` 里的。Claude：`set_permission_mode` |
 | `PUT /v1/internal/sessions/{id}/effort` | `{effort}` | 思考强度，只收 `SessionState.efforts` 里的。Claude：先 `get_settings` 问 ultracode 开没开，再 `apply_flag_settings` 照原样带上 |
 | `PUT /v1/internal/sessions/{id}/ultracode` | `{ultracode}` | 只 Claude（`GET /v1/internal/agents` 的 `ultracode`），别的 400。在跑时先 `get_settings`，要开而 `ultracodeAvailable` 不为真（CLI 不认 `get_settings` 也算）就 400；只发 `apply_flag_settings {ultracode}`，强度不变。没在跑时不查，只记下，下次拉起带上 |
@@ -272,7 +272,7 @@ agent 用 `ir sh <电脑>[:目录] -- 命令`：2026-12-04 起在终端里跑（
 
 ## 推送
 
-Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配置里旧的 `push` 读时忽略；库里的 `push_subscriptions`、`push_rules` 留着不读。
+Web Push 已删（kumo，2026-11-26）：没有 `/v1/internal/web/push/*`，配置里旧的 `push` 读时忽略；库里的 `push_subscriptions`、`push_rules` 在 0.2.109 删掉。
 
 ## 频道
 
@@ -309,7 +309,7 @@ agent 在频道里（`docs/channels.md`）。`{id}` 是频道的 ID；给会话�
 
 ## 公开链接
 
-已删除（kumo，2026-11-26）：会话的只读公开链接和 `/p/<令牌>` 页面都没有了，表 `public_links` 留着不读。`ir public`（公网地址）和 Passkey 门照旧。
+已删除（kumo，2026-11-26）：会话的只读公开链接和 `/p/<令牌>` 页面都没有了，表 `public_links` 在 0.2.109 删掉。`ir public`（公网地址）和 Passkey 门照旧。
 
 ## 应用的接口
 

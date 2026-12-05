@@ -321,13 +321,13 @@ func TestDefaultNick(t *testing.T) {
 	}
 }
 
-// A row's subscriptions read from what rows kept before them, and checked as they are set.
+// A row's subscriptions as it keeps them (a person's "all"), and checked as they are set: the
+// event names from before them as theirs now.
 func TestTriggersOf(t *testing.T) {
 	for raw, want := range map[string]string{
 		"all":                              `[{"message":{"from":["*"]}}]`,
-		"at":                               `[]`,
+		"[]":                               `[]`,
 		"":                                 `[]`,
-		`["*","agent:x"]`:                  `[{"message":{"from":["*","agent:x"]}}]`,
 		`[{"event":["join"],"text":"hi"}]`: `[{"event":["join"],"text":"hi"}]`,
 	} {
 		if got := EncodeTriggers(TriggersOf(raw)); got != want {

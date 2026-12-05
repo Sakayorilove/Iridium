@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
@@ -313,4 +314,13 @@ func (c *Channel) ProbedAt() time.Time {
 		return e.at
 	}
 	return time.Time{}
+}
+
+// ModelNow: a model set before models were dsh's (2026-11-08) has no provider ("deepseek-flash"):
+// it was DeepSeek's own (agentdsh.DefaultProvider).
+func (c *Channel) ModelNow(kept string) string {
+	if kept == "" || kept == "default" || strings.Contains(kept, "/") {
+		return kept
+	}
+	return agentdsh.DefaultProvider + "/" + kept
 }

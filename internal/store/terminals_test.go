@@ -30,8 +30,7 @@ func TestDevicesOpenersTokens(t *testing.T) {
 	if n, _ := s.TokensSince("z", 0); n != 0 {
 		t.Fatalf("none: %d", n)
 	}
-	// keep: only the rows of the computers it keeps; a row from before they said theirs (NULL) is
-	// where its session is now.
+	// keep: only the rows of the computers it keeps.
 	must(t, s.AddUsage(Usage{Terminal: "x", Session: "s2", Machine: "m1", Agent: "pi", Model: "m", Input: 7}))
 	day := func(time.Time) string { return "d" }
 	got, err := s.UsageBy(0, day, nil, UsageOf{Keep: func(m string) bool { return m == "m1" }})
@@ -55,9 +54,21 @@ func TestDevicesOpenersTokens(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE usage SET machine = NULL WHERE session = 's1'`); err != nil {
 		t.Fatal(err)
 	}
-	got, err = s.UsageBy(0, day, nil, UsageOf{MachineOf: func(id string) string { return map[string]string{"s1": "m2"}[id] }, Keep: func(m string) bool { return m == "m2" }})
+	// A row from before they said theirs (NULL): placed once (the server's upgrade), the others
+	// as they are.
+	if ids, err := s.UsageSessionsUnplaced(); err != nil || len(ids) != 1 || ids[0] != "s1" {
+		t.Fatalf("unplaced: %v %v", ids, err)
+	}
+	must(t, s.PlaceUsage("s1", "m2"))
+	if ids, _ := s.UsageSessionsUnplaced(); len(ids) != 0 {
+		t.Fatalf("still unplaced: %v", ids)
+	}
+	got, err = s.UsageBy(0, day, nil, UsageOf{Keep: func(m string) bool { return m == "m2" }})
 	if err != nil || len(got) != 2 || got[0].Machine != "m2" {
 		t.Fatalf("the old rows at m2: %+v %v", got, err)
+	}
+	if got, _ = s.UsageBy(0, day, nil, UsageOf{Keep: func(m string) bool { return m == "m1" }}); len(got) != 1 {
+		t.Fatalf("m1's moved: %+v", got)
 	}
 }
 

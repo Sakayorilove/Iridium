@@ -48,7 +48,7 @@ func (s *Server) onText(ts []api.Trigger) string {
 
 // eventKinds are the kinds of event (api.Events) a line of a channel, or an agent's error or ask
 // (ev.Type), is: "people" a join where people came or everyone may speak now, a leave where
-// people went; the kinds before the subscriptions as theirs now (channel.EventKind).
+// people went; "script" (a command's change) a wake.
 func eventKinds(ev *channel.Event) []string {
 	if ev == nil {
 		return nil
@@ -63,8 +63,11 @@ func eventKinds(ev *channel.Event) []string {
 		}
 		return out
 	}
-	if k := channel.EventKind(ev.Type); slices.Contains(api.Events, k) {
-		return []string{k}
+	if ev.Type == "script" {
+		return []string{"wake"}
+	}
+	if slices.Contains(api.Events, ev.Type) {
+		return []string{ev.Type}
 	}
 	return nil
 }
@@ -72,7 +75,7 @@ func eventKinds(ev *channel.Event) []string {
 // eventFires: one of on is for an event of kinds; texts, those of them with words.
 func eventFires(on []api.Trigger, kinds []string) (texts []api.Trigger, ok bool) {
 	for _, t := range on {
-		if slices.ContainsFunc(t.Event, func(e string) bool { return slices.Contains(kinds, channel.EventKind(e)) }) {
+		if slices.ContainsFunc(t.Event, func(e string) bool { return slices.Contains(kinds, e) }) {
 			ok = true
 			if t.Text != "" {
 				texts = append(texts, t)

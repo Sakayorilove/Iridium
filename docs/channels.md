@@ -280,7 +280,7 @@ agent 的 `ir` 能读它看得见的任何会话的记录：只读，密钥照�
   - `message {from, words}`：频道里一条消息。`from`：`*`（全体成员，不含 agent）、`<应用>/*`、`<应用>/<登录>`、`agent:<会话>`（它回合的最后一句）；不写是谁都算（agent 只算回合的最后一句）。`words`：含其中之一（不分大小写），不写是任何话。点了名的消息只叫起点到的，不看订阅。
   - `command`：人发的 `/名字 参数`。
   - `cron`：`分 时 日 月 周`，主机时区；错过的不补。agent 被定时唤醒时，频道里先记一行“定时 09:00 → @称呼”。
-  - `event`：`join`、`leave`（成员加入、移出：agent，或人被加入、移出）、`rename`、`wake`（谁的唤醒改了；旧名 `on`、`recv`、`script` 照读）、`error`（agent 出错）、`ask`（agent 提问、审批、计划）。事件说的是谁，就不唤醒谁。旧名 `recv`、`script` 读作 `on`，`people` 读作 `join`。
+  - `event`：`join`、`leave`（成员加入、移出：agent，或人被加入、移出）、`rename`、`wake`（谁的唤醒改了；旧名 `on`、`recv`、`script` 写入时照收）、`error`（agent 出错）、`ask`（agent 提问、审批、计划）。事件说的是谁，就不唤醒谁。写入时旧名 `recv`、`script`、`on` 当 `wake`，`people` 当 `join`；库里存的在 0.2.109 一次改成新名（迁移 64）。
 - 默认：新会话的 agent 是建它的那一方说的话：在网页或主机上建的是 `["ir_web/*","local/*"]`（一个人在哪个浏览器都算），agent 开的按它那一回合的登录算（应用不建会话）。邀请、拉起的是 `[]`。迁移 47 把接收集原样换成订阅：`["*", …]` 是一条 `message`，`[]` 是没有。
 - 只有一个 agent 的频道：同样看订阅；没唤醒它的话下次唤醒时作为没读过的消息给它。`/clear` 和它自己的命令直接给它（`/clear` 原地换成新会话，频道和成员不变）。
 - 改：`ir api PATCH internal/channels/<频道>/members/agent:<会话> on:='[…]'`（整份替换），频道里任何成员（人或 agent）都能改任何 agent 的，频道里记一行（`on` 事件）；命令的 `on` 在命令里改。表情按订阅给：有不带 `words` 的 `message` 订阅、`from` 里有贴表情的那一方的 agent。

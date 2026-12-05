@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,61 @@ func (m *Manager) SetModel(ctx context.Context, id, model string) error {
 		go h.readApplied(proc)
 	}
 	return nil
+}
+
+// UpgradeModels names each model kept of an agent whose channel says them otherwise now
+// (harness.ModelNamer), once (the server's upgrade): a hosted session's (the store's settings,
+// its session.json) and a role's. A running agent is not told: what it runs as is the same
+// model. How many changed.
+func (m *Manager) UpgradeModels() (int, error) {
+	named := func(a api.Agent, model string) string {
+		if mn, ok := channelOf[harness.ModelNamer](m, a); ok {
+			return mn.ModelNow(model)
+		}
+		return model
+	}
+	n := 0
+	for _, h := range m.all() {
+		h.mu.Lock()
+		old := h.meta.Model
+		now := named(h.meta.Agent, old)
+		if now == old {
+			h.mu.Unlock()
+			continue
+		}
+		h.meta.Model = now
+		if h.model == old {
+			h.model = now
+		}
+		mt := h.meta
+		h.mu.Unlock()
+		if err := m.o.Store.UpdateSettings(h.id, func(s *store.Settings) {
+			if s.Model == old {
+				s.Model = now
+			}
+		}); err != nil {
+			return n, err
+		}
+		if err := writeJSON(filepath.Join(h.dir, fileMeta), mt); err != nil {
+			return n, err
+		}
+		h.publish()
+		n++
+	}
+	roles, err := m.o.Store.Roles()
+	if err != nil {
+		return n, err
+	}
+	for _, r := range roles {
+		if v := named(api.Agent(r.Agent), r.Model); v != r.Model {
+			r.Model = v
+			if err := m.o.Store.PutRole(r); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
 }
 
 // SetMode sets the session's approval mode.

@@ -49,7 +49,7 @@ func (s *Service) written(channel string, base func(session string) string) erro
 	if _, err := s.nickOf(channel, base); err != nil {
 		return err
 	}
-	return s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: store.AgentMember(channel), Triggers: EncodeTriggers(EveryoneOn), Send: store.SendDirect, Seen: end})
+	return s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: store.AgentMember(channel), Triggers: EncodeTriggers(EveryoneOn), Seen: end})
 }
 
 // nickOf is session's nick: the one it has, else one made from its harness's name (base,
@@ -192,7 +192,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, b
 	} else if _, err := s.nickOf(session, base); err != nil {
 		return Member{}, err
 	}
-	row := store.ChannelMember{Channel: channel, Member: store.AgentMember(session), Triggers: EncodeTriggers(on), Send: store.SendIR}
+	row := store.ChannelMember{Channel: channel, Member: store.AgentMember(session), Triggers: EncodeTriggers(on)}
 	err = s.st.PutChannelMember(row)
 	s.changed()
 	if err != nil {

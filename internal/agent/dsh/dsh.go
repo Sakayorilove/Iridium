@@ -51,11 +51,10 @@ const (
 )
 
 const (
-	// LegacyProvider and DefaultModel are a session's route when dsh's catalog cannot be had, and
-	// LegacyProvider a model's set before models were dsh's ("deepseek-flash", no provider).
-	LegacyProvider = "deepseek-official"
-	DefaultModel   = LegacyProvider + "/deepseek-flash"
-	DefaultEffort  = "high" // what a session runs at when none is given: sent to dsh as such
+	// DefaultProvider and DefaultModel are a session's route when dsh's catalog cannot be had.
+	DefaultProvider = "deepseek-official"
+	DefaultModel    = DefaultProvider + "/deepseek-flash"
+	DefaultEffort   = "high" // what a session runs at when none is given: sent to dsh as such
 )
 
 // Commands are the slash commands the sdk server runs itself (session/query).
@@ -341,8 +340,10 @@ func (d *Driver) Spawn(o agent.SpawnOptions) (hold.Spec, error) {
 	if model == "" || model == "default" {
 		model = cmp.Or(cat.Default, DefaultModel)
 	}
-	provider, id := Route(model, cat)
-	model = provider + "/" + id
+	provider, id, ok := Route(model)
+	if !ok {
+		return hold.Spec{}, fmt.Errorf("dsh: model %q: <provider>/<model>", model)
+	}
 	if m := modelIn(model, cat); o.Effort != "" && m != nil && !m.NoEffort && !slices.Contains(m.Efforts, o.Effort) {
 		return hold.Spec{}, fmt.Errorf("dsh: %s has no effort %q (%s)", model, o.Effort, strings.Join(m.Efforts, ", "))
 	}
@@ -415,8 +416,10 @@ func (d *Driver) spawnInproc(o agent.SpawnOptions, env []string, mode string) (h
 	if !explicitModel {
 		model = cmp.Or(cat.Default, DefaultModel)
 	}
-	provider, id := Route(model, cat)
-	model = provider + "/" + id
+	provider, id, ok := Route(model)
+	if !ok {
+		return hold.Spec{}, fmt.Errorf("dsh: model %q: <provider>/<model>", model)
+	}
 	if m := modelIn(model, cat); o.Effort != "" && m != nil && !m.NoEffort && !slices.Contains(m.Efforts, o.Effort) {
 		return hold.Spec{}, fmt.Errorf("dsh: %s has no effort %q (%s)", model, o.Effort, strings.Join(m.Efforts, ", "))
 	}
@@ -862,7 +865,10 @@ func (d *Driver) SetModel(ctx context.Context, model string) error {
 	if model == "" || model == "default" {
 		model = cmp.Or(cat.Default, DefaultModel)
 	}
-	if p, id := Route(model, cat); p+"/"+id == now {
+	if _, _, ok := Route(model); !ok {
+		return fmt.Errorf("dsh: model %q: <provider>/<model>", model)
+	}
+	if model == now {
 		return nil
 	}
 	return agent.ErrRestart

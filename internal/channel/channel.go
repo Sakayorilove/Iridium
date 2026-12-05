@@ -48,25 +48,17 @@ const PersonRow = "all"
 // one (the sessions from before 2026-11-23): the words of every person wake it.
 var EveryoneOn = []api.Trigger{{Message: &api.MessageTrigger{From: []string{Everyone}}}}
 
-// TriggersOf are the subscriptions an agent's row keeps (docs/channels.md "订阅事件"): what
-// wakes it beside what names it. Rows from before them: a receive set ["*", …] is one message
-// subscription from those, "all" every person's words, "at" or none nothing.
+// TriggersOf are the subscriptions a member's row keeps (docs/channels.md "订阅事件"): an
+// agent's, what wakes it beside what names it; a person's (PersonRow), every person's words.
 func TriggersOf(raw string) []api.Trigger {
-	switch raw {
-	case PersonRow:
+	if raw == PersonRow {
 		return slices.Clone(EveryoneOn)
-	case "at", "":
-		return []api.Trigger{}
 	}
 	var on []api.Trigger
-	if json.Unmarshal([]byte(raw), &on) == nil && on != nil {
-		return on
+	if json.Unmarshal([]byte(raw), &on) != nil || on == nil {
+		return []api.Trigger{}
 	}
-	var set []string
-	if json.Unmarshal([]byte(raw), &set) == nil && len(set) > 0 {
-		return []api.Trigger{{Message: &api.MessageTrigger{From: set}}}
-	}
-	return []api.Trigger{}
+	return on
 }
 
 // EncodeTriggers is on as a row keeps it.
@@ -112,7 +104,7 @@ const TextMax = 2000
 // CleanOn checks the subscriptions of self (an agent's member, a script's: what it may not
 // subscribe to of its own; "" none), each of one kind: Message (from as cleanFrom, words
 // trimmed and each once), Command (a name), Cron (as cron reads it), Event (of api.Events).
-// The kinds from before them (recv, script, people) are read as theirs now (on, join).
+// The kinds from before them (recv, script, on, people) are taken as theirs now (wake, join).
 func CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
 	out := make([]api.Trigger, 0, len(on))
 	for i, t := range on {
@@ -155,7 +147,7 @@ func CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
 			kinds++
 			var evs []string
 			for _, e := range t.Event {
-				e = EventKind(e)
+				e = eventKind(e)
 				if !slices.Contains(api.Events, e) {
 					return nil, at("event %q: of %s", e, strings.Join(api.Events, " "))
 				}
@@ -177,9 +169,10 @@ func CleanOn(on []api.Trigger, self string) ([]api.Trigger, error) {
 	return out, nil
 }
 
-// EventKind is an event entry's name of a kind of line: those of before it as theirs now,
-// "recv", "script" and "on" (2026-11-23) are "wake", "people" "join" (and "leave").
-func EventKind(e string) string {
+// eventKind is an event entry's name as a client gives it: those of before them as theirs now,
+// "recv", "script" and "on" (2026-11-23) are "wake", "people" "join" (what is kept has the
+// names of now: store migration 64).
+func eventKind(e string) string {
 	switch e = strings.TrimSpace(e); e {
 	case "recv", "script", "on":
 		return "wake"
@@ -577,7 +570,7 @@ func (s *Service) Members(channel string) ([]Member, error) {
 	if len(rows) == 0 {
 		rows = []store.ChannelMember{{Channel: channel, Member: Everyone, Triggers: PersonRow}}
 		if _, own := ix.own[channel]; !own {
-			rows = append(rows, store.ChannelMember{Channel: channel, Member: store.AgentMember(channel), Triggers: EncodeTriggers(EveryoneOn), Send: store.SendDirect})
+			rows = append(rows, store.ChannelMember{Channel: channel, Member: store.AgentMember(channel), Triggers: EncodeTriggers(EveryoneOn)})
 		}
 	}
 	out := make([]Member, len(rows))

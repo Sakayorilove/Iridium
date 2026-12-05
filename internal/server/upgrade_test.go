@@ -1,11 +1,13 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
@@ -65,5 +67,37 @@ func TestUpgradeFileRefs(t *testing.T) {
 	m2, _, _ := b.s.st.ChannelMessage(ch, seq2)
 	if m2.Data != string(d2) {
 		t.Fatalf("run again: %s", m2.Data)
+	}
+}
+
+// A usage row from before the rows said where they ran is placed once: where its session is (one
+// this Iridium does not host: here).
+func TestUpgradeUsageMachine(t *testing.T) {
+	t.Parallel()
+	s, cfg, _ := setup(t)
+	if err := s.st.AddUsage(store.Usage{Terminal: "x", Session: "gone", Agent: "claude", Model: "m", Input: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.AddUsage(store.Usage{Terminal: "x", Session: "far", Machine: "m1", Agent: "claude", Model: "m", Input: 7}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(cfg.StateDir, "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE usage SET machine = NULL WHERE session = 'gone'`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for _, u := range upgrades {
+		_ = s.st.Keep(upgradePrefix+u.name, "")
+	}
+	s.upgrade()
+	if ids, err := s.st.UsageSessionsUnplaced(); err != nil || len(ids) != 0 {
+		t.Fatalf("unplaced: %v %v", ids, err)
+	}
+	here, err := s.st.UsageBy(0, func(time.Time) string { return "d" }, nil, store.UsageOf{Keep: func(m string) bool { return m == "" }})
+	if err != nil || len(here) != 1 || here[0].Input != 5 {
+		t.Fatalf("here: %+v %v", here, err)
 	}
 }

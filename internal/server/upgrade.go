@@ -25,6 +25,8 @@ type upgradeStep struct {
 var upgrades = []upgradeStep{
 	{"0.2.108-link-sessions", (*Server).upgradeLinkSessions},
 	{"0.2.109-file-refs", (*Server).upgradeFileRefs},
+	{"0.2.109-usage-machine", (*Server).upgradeUsageMachine},
+	{"0.2.109-models", (*Server).upgradeModels},
 }
 
 // upgrade runs each step not yet done, in order.
@@ -159,4 +161,32 @@ func (s *Server) refElsewhere(ch, owner string, f api.FileRef) (string, string) 
 		}
 	}
 	return "", ""
+}
+
+// upgradeUsageMachine: a usage row from before the rows said where they ran (store migration 58)
+// is given the computer its session is at (a hosted session's executor; any other, this one).
+func (s *Server) upgradeUsageMachine() error {
+	ids, err := s.st.UsageSessionsUnplaced()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		mid, _ := s.m.MachineOf(id)
+		if err := s.st.PlaceUsage(id, mid); err != nil {
+			return err
+		}
+	}
+	s.logf("server: upgrade: the usage of %d sessions placed", len(ids))
+	return nil
+}
+
+// upgradeModels: a model kept as an older Iridium named it, a session's or a role's, named as
+// now (harness.ModelNamer: dsh's of before 2026-11-08, of no provider).
+func (s *Server) upgradeModels() error {
+	n, err := s.m.UpgradeModels()
+	if err != nil {
+		return err
+	}
+	s.logf("server: upgrade: %d models named as now", n)
+	return nil
 }

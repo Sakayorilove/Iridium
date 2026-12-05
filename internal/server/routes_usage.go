@@ -60,11 +60,6 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 		only = []string{info.ID}
 	}
-	// A row from before the rows said where they ran: where its session is now.
-	machineOf := func(id string) string {
-		mid, _ := s.m.MachineOf(id)
-		return mid
-	}
 	var keep func(string) bool
 	if ref := r.URL.Query().Get("machine"); ref != "" {
 		info, ok := s.gate().Find(ref)
@@ -78,7 +73,7 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 		}
 		keep = func(m string) bool { return m == at }
 	}
-	of := store.UsageOf{MachineOf: machineOf, Keep: keep, ByChannel: by == "channel"}
+	of := store.UsageOf{Keep: keep, ByChannel: by == "channel"}
 	// channel=<ID>: only the turns for that channel (kumo, 2026-12-04), for one who sees it.
 	if ch := r.URL.Query().Get("channel"); ch != "" {
 		if !s.seesUsageOf(c, ch) {

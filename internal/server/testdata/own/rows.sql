@@ -50,9 +50,9 @@ export function glide(by: number) {
 
 That is all of it.
 grep');
-INSERT INTO channel_members (channel, member, triggers, seen, joined_at, send) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 'agent:ee7582c5-9ff1-4194-be61-047fb11ee34c', '[{"message":{"from":["ir_web/*","local/*"]}}]', 2, 1796416216781, 'direct');
-INSERT INTO channel_members (channel, member, triggers, seen, joined_at, send) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 'ir_web/*', 'all', 0, 1796416216781, '');
-INSERT INTO channel_members (channel, member, triggers, seen, joined_at, send) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 'local/*', 'all', 0, 1796416216781, '');
+INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 'agent:ee7582c5-9ff1-4194-be61-047fb11ee34c', '[{"message":{"from":["ir_web/*","local/*"]}}]', 2, 1796416216781);
+INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 'ir_web/*', 'all', 0, 1796416216781);
+INSERT INTO channel_members (channel, member, triggers, seen, joined_at) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 'local/*', 'all', 0, 1796416216781);
 INSERT INTO channel_messages (channel, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone, said_in) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 1, 'local', 'Iridium', 'user', 'first', '{"session":"ee7582c5-9ff1-4194-be61-047fb11ee34c","block":"0.0"}', 'b9ce55ab-de1b-43cf-a6d5-95465af6946f', 'local', 0, 1796416216778, 0, 0, '');
 INSERT INTO channel_messages (channel, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone, said_in) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 2, 'agent:ee7582c5-9ff1-4194-be61-047fb11ee34c', '', 'said', 'ok: first', '{"session":"ee7582c5-9ff1-4194-be61-047fb11ee34c","block":"253.0","final":true}', 'b:ee7582c5-9ff1-4194-be61-047fb11ee34c:253.0', '', 0, 1796416216779, 0, 0, '');
 INSERT INTO channel_messages (channel, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone, said_in) VALUES ('ee7582c5-9ff1-4194-be61-047fb11ee34c', 3, 'local', 'Iridium', 'user', 'again FASTSTREAM', '', 'dc89fc39-9b20-49f5-a50f-ad1a70cf78c4', 'local', 0, 1796416216784, 0, 0, '');

@@ -52,12 +52,6 @@ func (x *Index) activity(agent api.Agent, id string, size int64, mtime time.Time
 		}
 	case r.Shown:
 		return false
-	case r.Legacy:
-		// Hidden by the old archive flag: from now on by its agent, from this size.
-		if err := st.Hide(string(agent), id, size, 0); err != nil {
-			x.o.Logf("discover: %v", err)
-		}
-		return false
 	case size <= r.Size || time.Now().UnixMilli() < r.QuietUntil:
 		return false
 	case mtime.UnixMilli() < r.At-hiddenSlack.Milliseconds():
