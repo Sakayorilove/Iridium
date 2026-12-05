@@ -17,11 +17,12 @@ import { Pills } from "../../pills";
 import { RoleFace, roleStart, useRoles } from "../../roles";
 import { Row as ListRow } from "../../sidebar";
 import { useList, useSession } from "../../store";
-import { errText, toast, toasts } from "../../toast";
+import { errText, toast } from "../../toast";
 import { agentName, AGENTS, Avatar, cn, IconKey, Logo, PeerFace, ServerFace } from "../../ui";
 import { choicesQ, draftDefault, draftEffort, HERE, pickedEffort } from "../choices";
 import { useMembers } from "./gate";
 import { useAdd, wakeOn, WAKES, type Wake } from "./invite";
+import { joining } from "./joining";
 import { memberError } from "./key";
 import { intendChoices } from "./pick";
 import { hasApp, hasLogin, isSeat, loginOf, peopleOf, pressApp, pressLogin } from "./setup";
@@ -52,12 +53,6 @@ function Pick({ id, face, name, line, on, off, onClick }: { id: string; face: Re
 }
 
 const hex4 = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
-
-/** The one being added, said at once (the page is gone by then) till it has joined. */
-function joining(name: string, p: Promise<unknown>) {
-  const id = toast(`${name} ${t("top.connecting")}`, { timeout: 60000 });
-  void p.finally(() => toasts.close(id));
-}
 
 const KEY = "g-press flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ink px-4 text-sm text-paper disabled:opacity-40 pointer-coarse:h-11";
 
@@ -192,8 +187,8 @@ function Local({ id, done, wake, setWake }: { id: string; done: () => void; wake
   const go = () => {
     if (!sel || !kind) return;
     const e = draftEffort(asked, using, effort);
-    if (sel.role) joining(sel.role.name, add(sel.role.agent as Agent, "", "", "", roleStart(sel.role, { effort: e }), far ? ({ id: "" } as never) : undefined));
-    else joining(agentName(kind as Agent), add(kind as Agent, using, e, "", undefined, far ? ({ id: "" } as never) : undefined));
+    if (sel.role) joining(id, sel.role.name, <RoleFace role={sel.role} size={36} />, add(sel.role.agent as Agent, "", "", "", roleStart(sel.role, { effort: e }), far ? ({ id: "" } as never) : undefined));
+    else joining(id, agentName(kind as Agent), <Logo agent={kind as Agent} size={20} />, add(kind as Agent, using, e, "", undefined, far ? ({ id: "" } as never) : undefined));
     done(); // at once: the one added shows in the channel as it joins
   };
   return (
@@ -274,7 +269,9 @@ function Far({ id, done, app, logins, wake, setWake }: { id: string; done: () =>
     if (!sel) return;
     // At once: the page goes, the one added shows in the channel as it joins.
     joining(
+      id,
       nick.trim() || byDefault,
+      kindOf(sel) ? <Logo agent={kindOf(sel)!} size={20} /> : <Avatar src={sel.avatar} name={sel.name} size={36} />,
       api.addMember(id, { agent: "link" as Agent, app: app.id, login: sel.id, nick: nick.trim() || byDefault, on: wakeOn(wake, me), greet: true }).then(
         (ms) => (qc.setQueryData<ChannelMembers>(["members", id], ms), void qc.invalidateQueries({ queryKey: ["apps"] })),
         (e) => toast(memberError(e), { error: true, description: errText(e) }),

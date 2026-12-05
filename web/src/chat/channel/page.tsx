@@ -7,6 +7,7 @@
 // Iridium's lines small and centred.
 // When the channel has a single agent, /commands, /model, /mode, /clear, Shift+Tab and Esc work
 // directly on that agent.
+import { JoiningRows } from "./joining";
 import { flushSync } from "react-dom";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
@@ -592,6 +593,8 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
                 <Compaction since={compactSince.current} />
               </div>
             )}
+            {/* One being added (addpage.tsx): there at once, 连接中. */}
+            {!hold && <JoiningRows channel={id} />}
           </div>
         </Stick>
         {bar(s)}
