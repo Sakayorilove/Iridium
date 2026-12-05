@@ -602,9 +602,12 @@ func TestChannelSlashWords(t *testing.T) {
 		t.Fatalf("a command to two: %d %+v", code, r)
 	}
 	l.waitSaid("web", first, fmt.Sprintf("ok: #%d: @claude @claude2 /compact", r.Seq))
-	// (Behind at first, 409: given what it missed, then it says it.)
-	if code, r = l.send("agent-in:"+first, ch, api.Send{Text: "@claude2 /compact"}); code == 409 {
-		code, r = l.send("agent-in:"+first, ch, api.Send{Text: "@claude2 /compact"})
+	// (Behind, 409: given what it missed, then it says it; the others' replies may still be
+	// coming in, so it may be behind more than once.)
+	for i := 0; i < 5; i++ {
+		if code, r = l.send("agent-in:"+first, ch, api.Send{Text: "@claude2 /compact"}); code != 409 {
+			break
+		}
 	}
 	if code != 200 || !r.Said || r.Seq == 0 {
 		t.Fatalf("an agent's command: %d %+v", code, r)
@@ -614,8 +617,11 @@ func TestChannelSlashWords(t *testing.T) {
 			t.Errorf("the other agent was given the command: %s", m)
 		}
 	}
+	// The command itself is not said; what the agent answers it is said as any reply ("ok: …" of
+	// the fake agent, arriving whenever its turn ends), so only words not an agent's are looked at.
 	for _, m := range l.said("web", ch) {
-		if strings.Contains(m, "/compact now") || strings.Contains(m, "/compact again") {
+		if f := strings.SplitN(m, " ", 3); len(f) == 3 && !strings.HasPrefix(f[2], "ok: ") &&
+			(strings.Contains(f[2], "/compact now") || strings.Contains(f[2], "/compact again")) {
 			t.Errorf("the command was said in the channel: %s", m)
 		}
 	}
