@@ -61,7 +61,7 @@ import type { Agent, AgentQuota, Quota, QuotaRefresh, SecretInfo, Secrets, SetSe
 import type { JoinCode, NewServerLink, ServerLink } from "./types.gen";
 import type { NewTerm, Term, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
-import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Self } from "./types.gen";
+import type { Favorites, FavoritesPatch, MemberCard, Memory, Profile as Card, ProfilePatch, Recall, RecallHit, Self } from "./types.gen";
 import type { NewScript, Script, ScriptPatch, ScriptRun } from "./types.gen";
 import type { Approvals, GitHubBinding, GitHubDevice, GitHubDeviceState, GitHubList, GitHubPull, SetGitHub } from "./types.gen";
 
@@ -454,6 +454,14 @@ export const api = {
   /** Per-computer agent settings (sync new sessions toggle, host manual path fallback). */
   putAgentConfig: (agent: string, p: ComputerAgentConfig) => write<ComputerAgentState>("PUT", `/v1/internal/computers/local/${enc(agent)}/config`, p),
   /** On-demand search of unsynced sessions held by external host apps (DSH Desktop). */
+  /** The words said in every channel the login sees (POST internal/recall, all: what an agent's
+   *  recall finds): the latest first; before, the page after the last's key. A read: not one of
+   *  the writes counted out (posting). */
+  recall: async (q: string, limit: number, before = 0, signal?: AbortSignal): Promise<RecallHit[]> => {
+    const r = await request("/v1/internal/recall", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ q, all: true, limit, ...(before ? { before } : {}) } satisfies Recall), signal });
+    if (!r.ok) return fail(r);
+    return (await r.json()) as RecallHit[];
+  },
   searchExternal: (q: string, limit = 30, signal?: AbortSignal) => get<ExternalSession[]>(`/v1/internal/external/sessions?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
   /** Adopt an unsynced external session into Iridium's list. */
   adoptExternal: (s: ExternalSession) => write<{ id: string; ok: boolean }>("POST", "/v1/internal/external/adopt", s),

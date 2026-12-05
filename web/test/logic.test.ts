@@ -326,7 +326,7 @@ describe("buildTree", () => {
     expect(t.archived.map((s) => s.id)).toEqual(["d"]);
     expect([...t.unlisted].sort()).toEqual(["e", "f", "fs", "h"]);
     expect(flat(t).map((s) => s.id)).toEqual(["l", "a", "b", "g"]);
-    expect(jumpList(list.filter((s) => !t.unlisted.has(s.id)), flat(t), "", null, []).map((s) => s.id)).toEqual(["l", "a", "b", "g"]);
+    expect(jumpList(list.filter((s) => !t.unlisted.has(s.id)), flat(t), "c:").map((s) => s.id)).toEqual(["a", "b", "g", "d"]);
     expect([...listedRemote(list, wss)]).toEqual(["m:C:/Code/Starmod"]);
     // Its own one archived (归档这里的): the group no longer listed; that one in 归档 to bring back.
     const off = buildTree(list.map((s) => (s.id === "a" ? { ...s, archived: true } : s)), wss, "未归类");
@@ -464,12 +464,13 @@ describe("buildTree", () => {
 
 describe("jumpList", () => {
   const all = [S("a", "/w/ir", { name: "Holder" }), S("b", "/w/kdj", { title: "mini player", last: { role: "assistant", text: "the holder is done" } }), S("c", "/w/x", { name: "old", archived: true })];
-  test("nothing typed: lately opened first, the open one not at all, no archived", () => {
-    expect(jumpList(all, all.slice(0, 2), "", "a", ["b"]).map((s) => s.id)).toEqual(["b"]);
+  test("nothing typed: none (kumo, 2026-12-06: the search opens empty)", () => {
+    expect(jumpList(all, all.slice(0, 2), "")).toEqual([]);
+    expect(jumpList(all, all.slice(0, 2), "  ")).toEqual([]);
   });
   test("typed: name start, then name or folder, then the last words; archived last", () => {
-    expect(jumpList(all, all.slice(0, 2), "hold", null, []).map((s) => s.id)).toEqual(["a", "b"]);
-    expect(jumpList(all, all.slice(0, 2), "old", null, []).map((s) => s.id)).toEqual(["a", "b", "c"]);
+    expect(jumpList(all, all.slice(0, 2), "hold").map((s) => s.id)).toEqual(["a", "b"]);
+    expect(jumpList(all, all.slice(0, 2), "old").map((s) => s.id)).toEqual(["a", "b", "c"]);
   });
 });
 

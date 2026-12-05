@@ -37,6 +37,7 @@ describe("Jump external Desktop session search", () => {
       { id: "s-ext", agent: "dsh", cwd: "C:/Code/dsh", title: "Windows rewrite debug", updatedAt: 200 },
       { id: "s-bare", agent: "dsh", cwd: "C:/Code/rewrite", updatedAt: 150 },
     ]);
+    vi.spyOn(api, "recall").mockResolvedValue([]);
     const adoptSpy = vi.spyOn(api, "adoptExternal").mockResolvedValue({ id: "s-ext", ok: true });
     const close = vi.fn();
 

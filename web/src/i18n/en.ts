@@ -695,7 +695,8 @@ export const en: Dict = {
   "new.own": "Own",
 
   "jump.placeholder": "Session, folder or something said",
-  "jump.none": "No matching session",
+  "jump.none": "No results",
+  "jump.said": "Messages",
   "jump.you": "You: ",
   "jump.unsynced": "Unsynced sessions",
   "jump.adopt": "Pull in",
