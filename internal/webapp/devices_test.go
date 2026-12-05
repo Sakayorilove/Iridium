@@ -262,7 +262,8 @@ func TestLegacyBindsKey(t *testing.T) {
 	old := gate.NewSecret()
 	h.secrets = append(h.secrets, old)
 	now := h.clock.Now()
-	h.store.Apply(Change{Sessions: []Session{{Hash: gate.HashSecret(old), Login: me.ID, CreatedAt: now.Add(-100 * 24 * time.Hour),
+	// Its ID as store migration 53 gave it.
+	h.store.Apply(Change{Sessions: []Session{{ID: "h" + gate.HashSecret(old)[:9], Hash: gate.HashSecret(old), Login: me.ID, CreatedAt: now.Add(-100 * 24 * time.Hour),
 		LastSeenAt: now, ExpiresAt: now.Add(80 * 24 * time.Hour)}}})
 	h.open(testOrigin)
 	h.cookie = old
