@@ -2686,17 +2686,26 @@ export interface Remember {
   text: string;
 }
 /**
- * Recall asks what the records say of Q (POST internal/recall): the messages of the channels
- * the agent is in, its earlier contexts' channels, its memory. All: every channel it sees.
+ * Recall asks what the records say of Q (POST internal/recall): an agent's memory, then the
+ * messages of the channels it is in, every kind of them (a person's words, an agent's as it
+ * went and its last, an ask, an error); All: every channel it sees. The page's search asks
+ * the same (All: every channel its login sees). The latest first, Limit of them (at most
+ * RecallMax); Before: the next page, those before the last hit's Key.
  */
 export interface Recall {
   q: string;
   all?: boolean;
   limit?: number /* int */;
+  before?: number /* int64 */;
 }
 /**
+ * RecallMax is the most hits a recall gives at a time.
+ */
+export const RecallMax = 50;
+/**
  * RecallHit is one thing found: Kind "message" (Channel, Seq: read it whole with Get) or
- * "memory" (ID). Head: its first words.
+ * "memory" (ID). Head: its words around the first found, "…" where cut. Key: a message's place
+ * among those found, newer higher (Recall.Before).
  */
 export interface RecallHit {
   kind: string;
@@ -2708,6 +2717,7 @@ export interface RecallHit {
   at: number /* int64 */;
   head: string;
   get?: string;
+  key?: number /* int64 */;
 }
 /**
  * MemberCard is a member looked up (GET internal/members/{who}): its card, the channels the

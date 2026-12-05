@@ -508,7 +508,7 @@ func looksUpOnly(a api.Ask) bool {
 		return len(args) == 0
 	case path == "internal/recall" && !get:
 		for _, w := range args {
-			if !strings.HasPrefix(w, "q=") && w != "all:=true" && !strings.HasPrefix(w, "limit:=") {
+			if !strings.HasPrefix(w, "q=") && w != "all:=true" && !strings.HasPrefix(w, "limit:=") && !strings.HasPrefix(w, "before:=") {
 				return false
 			}
 		}

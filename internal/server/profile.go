@@ -857,11 +857,14 @@ func (s *Server) memoryDelete(w http.ResponseWriter, r *http.Request) {
 // ---- recall ----
 
 // recallChannels are the channels recall reads for session id's agent: those it is a member
-// of; all: every channel c sees.
-func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bool) []string {
-	var out []string
+// of; all (or no session): every channel c sees, of the list as it was last told to the pages
+// (state "list"; made again it took a tenth of a second at 300 channels, at each key typed).
+func (s *Server) recallChannels(c caller, id string, all bool) []string {
+	out := []string{}
+	seen := map[string]bool{}
 	add := func(ch string) {
-		if !slices.Contains(out, ch) {
+		if !seen[ch] {
+			seen[ch] = true
 			out = append(out, ch)
 		}
 	}
@@ -871,10 +874,11 @@ func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bo
 		}
 	}
 	if all || id == "" {
-		if list, err := s.m.List(ctx); err == nil {
+		var list []api.Session
+		if json.Unmarshal(s.hub.Get("list"), &list) == nil {
 			for _, ss := range list {
 				// A session is no channel: its words are in those that called it (docs/route.md).
-				if _, is := s.ch.Channel(ss.ID); is && s.seenBy(c, ss) {
+				if _, is := s.ch.Channel(ss.ID); is && ss.Channel && !seen[ss.ID] && s.seenBy(c, ss) {
 					add(ss.ID)
 				}
 			}
@@ -883,6 +887,9 @@ func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bo
 	return out
 }
 
+// recall is POST /v1/internal/recall: what an agent's ir recall and the page's search ask
+// (api.Recall). The messages are one query over the index (channel.Find), not one for each
+// channel.
 func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 	c := callerOf(r)
 	var req api.Recall
@@ -895,46 +902,91 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := req.Limit
-	if limit <= 0 || limit > 50 {
+	if limit <= 0 {
 		limit = 12
 	}
+	limit = min(limit, api.RecallMax)
 	out := []api.RecallHit{}
-	// What it chose to remember first: fewest, and written to be found.
-	if c.session != "" {
+	// What it chose to remember first: fewest, and written to be found. On the first page only.
+	if c.session != "" && req.Before <= 0 {
 		rows, _ := s.st.Memories(s.st.MemoryOwner(c.session), 0)
 		words := strings.Fields(strings.ToLower(q))
 		for _, m := range rows {
 			low := strings.ToLower(m.Text)
 			if slices.ContainsFunc(words, func(w string) bool { return strings.Contains(low, w) }) {
-				out = append(out, api.RecallHit{Kind: "memory", ID: m.ID, At: m.At, Head: head(m.Text, 200), Channel: m.Channel, Seq: m.Seq})
+				out = append(out, api.RecallHit{Kind: "memory", ID: m.ID, At: m.At, Head: excerpt(m.Text, q, 200), Channel: m.Channel, Seq: m.Seq})
 			}
 		}
 	}
-	var hits []api.RecallHit
-	for _, ch := range s.recallChannels(r.Context(), c, c.session, req.All) {
-		st, err := s.ss.State(ch)
-		if err != nil || !s.seenBy(c, st.Session) {
-			continue
+	found, err := s.ch.Find(s.recallChannels(c, c.session, req.All), q, req.Before, limit)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	// Each channel's name and agents once, however many of its messages are found.
+	type about struct {
+		name string
+		by   map[string]channel.Member
+	}
+	chans := map[string]about{}
+	for _, m := range found {
+		a, ok := chans[m.Channel]
+		if !ok {
+			_, by := s.relay.Agents(m.Channel)
+			a = about{s.channelName(m.Channel), by}
+			chans[m.Channel] = a
 		}
-		ms, err := s.ch.Search(ch, q, limit)
-		if err != nil {
-			continue
+		out = append(out, api.RecallHit{Kind: "message", Channel: m.Channel, Name: a.name, Seq: m.Seq, Who: relay.WhoOf(m.Message, a.by), At: m.At, Head: excerpt(s.MaskText(m.Text), q, 120),
+			Get: fmt.Sprintf("ir api message.get channel_id=%s message_id=%d", m.Channel, m.Seq), Key: m.Key})
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// excerpt is text in one line, at most n characters of it, around the first of the words of q
+// it has (the first of a word's characters, for one of CJK it has only in part): its start
+// where none is found; "…" where it is cut.
+func excerpt(text, q string, n int) string {
+	rs := []rune(strings.Join(strings.Fields(text), " "))
+	if len(rs) <= n {
+		return string(rs)
+	}
+	low := make([]rune, len(rs))
+	for i, r := range rs {
+		low[i] = unicode.ToLower(r)
+	}
+	at := -1
+	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		ws := []rune(w)
+		i := runeIndex(low, ws)
+		if i < 0 && len(ws) > 2 && unicode.Is(unicode.Han, ws[0]) {
+			i = runeIndex(low, ws[:2]) // found by two of its characters (search.Query)
 		}
-		_, by := s.relay.Agents(ch)
-		name := s.channelName(ch)
-		for _, m := range ms {
-			if m.Gone || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
-				continue
-			}
-			hits = append(hits, api.RecallHit{Kind: "message", Channel: ch, Name: name, Seq: m.Seq, Who: relay.WhoOf(m, by), At: m.At, Head: head(s.MaskText(m.Text), 120),
-				Get: fmt.Sprintf("ir api message.get channel_id=%s message_id=%d", ch, m.Seq)})
+		if i >= 0 && (at < 0 || i < at) {
+			at = i
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b api.RecallHit) int { return cmp.Compare(b.At, a.At) })
-	if len(hits) > limit {
-		hits = hits[:limit]
+	from := 0
+	if at > n/4 {
+		from = min(at-n/4, len(rs)-n)
 	}
-	reply(w, http.StatusOK, append(out, hits...))
+	cut := string(rs[from : from+n])
+	if from > 0 {
+		cut = "…" + cut
+	}
+	if from+n < len(rs) {
+		cut += "…"
+	}
+	return cut
+}
+
+// runeIndex is where w first is in rs; -1 nowhere.
+func runeIndex(rs, w []rune) int {
+	for i := 0; i+len(w) <= len(rs); i++ {
+		if slices.Equal(rs[i:i+len(w)], w) {
+			return i
+		}
+	}
+	return -1
 }
 
 // saidBy are the last things member said in the channels c sees: an agent's (session id: the

@@ -694,7 +694,8 @@ export const zh = {
   "new.own": "自己",
 
   "jump.placeholder": "会话名、目录或说过的话",
-  "jump.none": "没有对上的会话",
+  "jump.none": "无结果",
+  "jump.said": "消息",
   "jump.you": "你：",
   "jump.unsynced": "未同步的会话",
   "jump.adopt": "拉入",

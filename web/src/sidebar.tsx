@@ -20,7 +20,7 @@ import { NO_GUILDS, placesOf, withGroupOrder, withMark, type Places } from "./gu
 import { colorVar, COLORS, useFolderColors } from "./colors";
 import { ahead, behind } from "./chats";
 import { t, useLang } from "./i18n";
-import { useMoves } from "./motion";
+import { motion, useMoves } from "./motion";
 import { allFolders, folderSessions, foldersHolding, foldMore, groupHolding, machineOf, remotePath, type Folder as FolderNode, type Tree, type WsNode } from "./tree";
 import { createAt, onOpenPlace, type Place } from "./places";
 import { FileBrowserTrigger } from "./filebrowser-trigger";
@@ -553,13 +553,16 @@ export function Sidebar(p: Props) {
     </div>
   );
 
+  const searchShown = useGoing(p.searching) || p.searching;
   const aside = (
     <aside className={cn("relative flex h-full flex-col select-none [-webkit-touch-callout:none]", p.phone ? "w-full" : "shrink-0 bg-rail [--row-bg:var(--rail)]")} style={p.phone ? undefined : { width }}>
       {!p.phone && <Divider width={width} setWidth={setWidth} />}
       {head}
       {/* While searching, the jump box in the tree's place; the tree stays mounted, hidden, and
-          comes back scrolled as it was. */}
-      {p.searching && <div className="flex min-h-0 flex-1 flex-col">{p.search}</div>}
+          comes back scrolled as it was. Put away, the box fades out over the tree come back, where
+          it stood (its words and hits as they were), and comes back from where its fading is if
+          opened again meanwhile (SearchBox). */}
+      {searchShown && <SearchBox open={p.searching}>{p.search}</SearchBox>}
       <div ref={list} {...listDrop()} hidden={p.searching} onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
         <DropLine list={list} />
         {/* 需要你's confirmations, first of all (kumo, 2026-12-05: over the favourites, not under
@@ -689,6 +692,39 @@ export function SideKey({ label, onClick, className }: { label: string; onClick?
         <IrMark size={18} className="text-ink" />
       </button>
     </Tip>
+  );
+}
+
+/** on, and for a fade after it is off: what goes stays as long as it fades. */
+function useGoing(on: boolean): boolean {
+  const [was, setWas] = useState(on);
+  const [going, setGoing] = useState(false);
+  // Told in the draw it changes in (not an effect after): what goes is never taken out a frame.
+  if (was !== on) (setWas(on), setGoing(!on));
+  useEffect(() => {
+    if (!going) return;
+    const t = setTimeout(() => setGoing(false), motion.fade());
+    return () => clearTimeout(t);
+  }, [going]);
+  return going && !on;
+}
+
+/** The jump box where the tree is; put away (open false), over the tree, at the place it stood,
+ *  on the list's ground, fading out (opacity alone, of a box the list's size), not to be pressed
+ *  nor typed in. */
+function SearchBox({ open, children }: { open: boolean; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const top = useRef(0);
+  useLayoutEffect(() => void (open && box.current && (top.current = box.current.offsetTop)));
+  return (
+    <div
+      ref={box}
+      inert={!open || undefined}
+      className={cn("flex min-h-0 flex-col transition-opacity duration-(--fade) ease-(--ease-out)", open ? "flex-1" : "pointer-events-none absolute inset-x-0 bottom-0 z-10 opacity-0")}
+      style={open ? undefined : { top: top.current, background: "var(--row-bg, var(--paper))" }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -1351,7 +1387,9 @@ function CrossRow({ k, item, srv, place }: { k: string; item: FavItem; srv: FavS
 
 /** Drawn again only as its props change, not with every draw of the list: a page of the phone's
  *  sheet turned drew every row, its menu and its tip, again (the user, 2026-11-08). */
-export const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder, option }: { s: Session; where?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void; option?: string }) {
+/** said: a message of it the search found (jump.tsx), under its name and at its time in place
+ *  of the last said. */
+export const SessionRow = memo(function SessionRow({ s, where, depth, flip, selected, onSelect, chatCode, kidsAt, asked, machineShown, lane, anyLane, place, pinLine, pinFolder, option, said }: { s: Session; where?: string; depth: number; flip: string; selected: boolean; onSelect: (id: string) => void; chatCode: () => void; kidsAt?: boolean; asked?: boolean; machineShown?: boolean; lane?: string; anyLane?: boolean; place?: (id: string, target: Session, edge: Edge, lane: string) => void; pinLine?: string; pinFolder?: (path: string, lane: string) => void; option?: string; said?: { line: ReactNode; at: number } }) {
   useLang();
   const machines = useMachines();
   const unread = useUnread(s.id);
@@ -1384,9 +1422,10 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   const busy = BUSY.has(status);
   const lastBusy = useRef<typeof status | null>(null);
   if (busy) lastBusy.current = status;
-  const when = s.updatedAt > 0 && !s.archived && (
-    <span aria-hidden={busy || undefined} className={cn("text-xs whitespace-nowrap tabular-nums transition-colors duration-(--dur-2)", fresh ? "font-medium text-ink" : "text-ink-4")}>
-      {ago(s.updatedAt, now, true)}
+  const whenAt = said?.at ?? s.updatedAt;
+  const when = whenAt > 0 && !s.archived && (
+    <span aria-hidden={busy || undefined} className={cn("text-xs whitespace-nowrap tabular-nums transition-colors duration-(--dur-2)", fresh && !said ? "font-medium text-ink" : "text-ink-4")}>
+      {ago(whenAt, now, true)}
     </span>
   );
   // Under its name, who last spoke and what (the user, 2026-11-13): you, a person by name, its
@@ -1523,7 +1562,7 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
           )
         }
         end={end}
-        sub={at ? <><span className="text-err">{t(at.everyone ? "row.atAll" : "row.atMe")}</span>{line ? ` ${line}` : ""}</> : line}
+        sub={said ? said.line : at ? <><span className="text-err">{t(at.everyone ? "row.atAll" : "row.atMe")}</span>{line ? ` ${line}` : ""}</> : line}
         face
         dim={dim}
         option={option}

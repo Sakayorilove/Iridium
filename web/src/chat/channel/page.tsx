@@ -52,6 +52,7 @@ import { betweenAgents, linesOf, oldRead } from "./folds";
 import { Foldable } from "../longwords";
 import { foldsOnce, useReadTo } from "../foldstate";
 import { around, goTo, seqEl } from "./jump";
+import { onSeek, takeSeek } from "./seek";
 import { LazyRows } from "./lazyrows";
 import { PickPlates } from "./pickplates";
 import { Forwards, quoteText } from "../forwardcard";
@@ -426,6 +427,16 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   const seqs = useRef<Seqs>({ end: 0, jump }).current;
   seqs.jump = jump;
   seqs.end = log.loaded || log.msgs.length ? log.end : 0;
+  // A hit of the search pressed (seek.ts): gone to once the log is in and drawn, a frame after.
+  useEffect(() => {
+    if (hold || !log.loaded) return;
+    const go = () => {
+      const n = takeSeek(id);
+      if (n !== undefined) requestAnimationFrame(() => seqs.jump(n));
+    };
+    go();
+    return onSeek(go);
+  }, [id, hold, log.loaded]);
   // Who works, lent to the top bar's work key (workkey.tsx) at each draw, once the conversation is.
   // Stopping a turn is a non-guest's (docs/api.md "身份").
   const full = useManages();
