@@ -7,7 +7,8 @@
 // 2026-11-15: no filled 添加 key). On a phone (no hover) a press opens the menu, a row there adds.
 // The agent joins the channel as a session of its own, ready. The same kind may be added again.
 // Beside Iridium's own at the top, each Iridium linked (FarRows): what it shares here, added as
-// one of this Iridium's agents is (docs/link.md "无转发").
+// one of this Iridium's agents is (docs/link.md "无转发"); and 已有的会话 (had.tsx): a session
+// this Iridium has, invited as it is.
 import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
@@ -15,14 +16,14 @@ import { useQuery } from "../../api/query";
 import { LoaderCircle, Mail, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Agent, AgentChoices, App, ChannelMembers, Login, NewMember, Role, Trigger } from "../../api/types.gen";
+import type { Agent, AgentChoices, App, ChannelMembers, Login, NewMember, Role, Session, Trigger } from "../../api/types.gen";
 import { agentsQ, useMachines } from "../../data";
 import { t, useLang } from "../../i18n";
 import { MachineFace, type Machine } from "../../machines";
 import { picked, RoleFace, RoleLine, roleStart, useRoles, type RoleAs, type RoleNow } from "../../roles";
 import { useList, useSession } from "../../store";
 import { errText, toast } from "../../toast";
-import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, useLongPress, MENU_ITEM } from "../../ui";
+import { AGENTS, agentName, Avatar, cn, Logo, MenuPortal, titleOf, useLongPress, MENU_ITEM } from "../../ui";
 import { joining } from "./joining";
 import { isSeat } from "./setup";
 import { useMembers } from "./gate";
@@ -105,7 +106,9 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
    *  member called nick, with the model and effort picked of that Iridium's (Kind). */
   const addFar = (app: string, login: string, nick: string, model = "", effort = "", preset = "", attach = "") =>
     put(nick, `far:${app}/${login}`, { agent: "link" as Agent, app, login, nick, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}), ...(attach ? { attach } : {}) }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
-  return { busy, add, addFar };
+  /** A session this Iridium has (had.tsx: 已有的会话), by its id. */
+  const addSession = (s: Session) => put(titleOf(s), `s:${s.id}`, { session: s.id });
+  return { busy, add, addFar, addSession };
 }
 
 /** A tab beside Iridium's own (AddAgents): its key at the top (face, name) and what it shows. */

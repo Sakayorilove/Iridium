@@ -31,8 +31,8 @@ func TestRowed(t *testing.T) {
 	}
 }
 
-// A session started for a channel and in it no longer is listed: the page lists it among the
-// sessions in no channel (会话).
+// A session started for a channel and in it no longer is listed: the page finds it (the jump box,
+// 邀请's 已有的会话).
 func TestLeftSessionListed(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(_ *config.Config, o *Options) {
