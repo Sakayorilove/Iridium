@@ -33,7 +33,7 @@ import { hueColor, useHues } from "./hues";
 import { keptQuery, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
 import { useList } from "./store";
-import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
+import { agentName, AGENTS, Avatar, cn, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
 import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
 
@@ -579,30 +579,33 @@ export function UsagePage() {
       })()}
     </section>
   );
+  // Only once it has been a moment: a quick answer shows no spinner flashing.
+  const fetching = (q.isFetching || (heat && hq.isFetching)) && u && <span className="g-fade mr-1.5 grid [animation-delay:200ms]"><LoaderCircle size={14} className="animate-spin text-ink-4" /></span>;
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       {/* The title's line as the file browser's; the page's two choices on it with the room, else
-          on a line of their own under it, as plain words and marks (the user, 2026-11-08). */}
-      <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
-        {/* No title at its top left (kumo, 2026-11-27): the window says what it is; another
-            computer's, its name in its place. */}
-        <Dialog.Title className="sr-only">{place ? `${t("usage.title")} · ${place}` : t("usage.title")}</Dialog.Title>
-        <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{place}</span>
-        {/* Only once it has been a moment: a quick answer shows no spinner flashing. */}
-        {(q.isFetching || (heat && hq.isFetching)) && u && <span className="g-fade mr-1.5 grid [animation-delay:200ms]"><LoaderCircle size={14} className="animate-spin text-ink-4" /></span>}
-        {wide && (
-          <div className="mr-2 flex items-center gap-4">
-            <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
-            <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
-          </div>
-        )}
-        <Dialog.Close render={<IconKey label={t("nav.close")} className="-mr-1" />}>
-          <X size={17} />
-        </Dialog.Close>
-      </header>
+          on a line of their own under it, as plain words and marks (the user, 2026-11-08). No
+          close key (kumo, 2026-12-06: a press beside the window shuts it): narrow, the line only
+          for another computer's name, the turning mark on the choices' line. */}
+      <Dialog.Title className="sr-only">{place ? `${t("usage.title")} · ${place}` : t("usage.title")}</Dialog.Title>
+      {(wide || place) && (
+        <header className="flex h-12 shrink-0 items-center gap-1 px-3 pointer-coarse:h-13">
+          {/* No title at its top left (kumo, 2026-11-27): the window says what it is; another
+              computer's, its name in its place. */}
+          <span className="min-w-0 flex-1 truncate text-sm text-ink-3">{place}</span>
+          {wide && fetching}
+          {wide && (
+            <div className="flex items-center gap-4">
+              <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
+              <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
+            </div>
+          )}
+        </header>
+      )}
       {!wide && (
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
+        <div className={cn("flex h-9 shrink-0 items-center gap-2 px-3", !place && "mt-3")}>
           <Ranges value={days} onChange={(n) => (capture(), setDays(n), setDay(null))} />
+          <span className="flex min-w-0 flex-1 justify-center">{fetching}</span>
           <Harnesses on={(a) => !hidden.has(a)} onToggle={(a) => (capture(), toggleHarness(a))} onOnly={(a) => (capture(), onlyHarness(a))} />
         </div>
       )}

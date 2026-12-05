@@ -164,7 +164,6 @@ export const zh = {
   "msg.previewRows": "仅显示前 {n} 行",
   "msg.noPreview": "无法预览",
   "msg.loading": "加载中",
-  "msg.close": "关闭",
   "empty.swipe": "上滑打开群组列表",
   "empty.pick": "选择文件夹",
   "browse.title": "文件",
@@ -693,7 +692,6 @@ export const zh = {
   "new.recvAll": "全部",
   "new.own": "自己",
 
-  "jump.placeholder": "会话名、目录或说过的话",
   "jump.none": "无结果",
   "jump.said": "消息",
   "jump.you": "你：",

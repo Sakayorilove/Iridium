@@ -5,12 +5,11 @@
 // showRecord (recordopen.ts) once what it draws is here; one window for the page, drawn by the
 // app (app.tsx), over whatever page is under it.
 import { Dialog } from "@base-ui/react/dialog";
-import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FileWindow } from "../file-window";
 import { t, useLang } from "../i18n";
 import { onMove, openChat } from "../route";
-import { IconKey, PHONE, titleOf, useMedia } from "../ui";
+import { PHONE, titleOf, useMedia } from "../ui";
 import { Face } from "./channel/face";
 import { RecordBody, useRecord } from "./record";
 import { hideRecord, recordChat, useShownRecord, type Shown } from "./recordopen";
@@ -55,9 +54,6 @@ export function RecordPage({ at }: { at: Shown }) {
           {sub ? <SubFace agent={agent} size={18} /> : <Face id={at.id} agent={agent} size={18} />}
           <span className="min-w-0 truncate">{name}</span>
         </Dialog.Title>
-        <Dialog.Close render={<IconKey label={t("nav.close")} className="-mr-1" />}>
-          <X size={17} />
-        </Dialog.Close>
       </header>
       <div className="relative min-h-0 flex-1">
         {s ? (

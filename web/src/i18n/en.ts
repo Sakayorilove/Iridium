@@ -164,7 +164,6 @@ export const en: Dict = {
   "msg.previewRows": "First {n} rows only",
   "msg.noPreview": "No preview",
   "msg.loading": "Loading",
-  "msg.close": "Close",
   "empty.swipe": "Swipe up for the groups",
   "empty.pick": "Choose a folder",
   "browse.title": "Files",
@@ -693,7 +692,6 @@ export const en: Dict = {
   "new.recvAll": "All",
   "new.own": "Own",
 
-  "jump.placeholder": "Session, folder or something said",
   "jump.none": "No results",
   "jump.said": "Messages",
   "jump.you": "You: ",
