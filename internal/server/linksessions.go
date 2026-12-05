@@ -83,7 +83,8 @@ func (s *Server) linkSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(64 << 20)
-	if machine := r.Header.Get(revive.MachineHeader); machine != "" { // revive
+	// Revive: once for each Iridium linked, the first time it connects past 0.2.107 (upgrade.go).
+	if machine := r.Header.Get(revive.MachineHeader); machine != "" && s.st.Kept(reviveDone(c.App)) == "" {
 		go s.reviveAt(c.App, machine)
 	}
 	rm := s.far.Remote(c.App)

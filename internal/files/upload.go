@@ -66,6 +66,20 @@ func (s *Service) loadUploads() {
 	}
 }
 
+// UploadSessions are the sessions an upload done to path was given to.
+func (s *Service) UploadSessions(path string) []string {
+	s.loadUploads()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, u := range s.uploads {
+		if u.Done && u.Path == path {
+			out = append(out, u.Session)
+		}
+	}
+	return out
+}
+
 func (s *Service) save(u *upload) error {
 	if err := os.MkdirAll(s.recordDir(), 0o700); err != nil {
 		return err

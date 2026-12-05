@@ -1,0 +1,69 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/store"
+)
+
+// A message naming its file by another session's reference (its agent's: a picture uploaded
+// into it) names it by a link of its own after the upgrade, found under the channel; each step
+// is done once.
+func TestUpgradeFileRefs(t *testing.T) {
+	t.Parallel()
+	b := start(t)
+	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: b.work, Text: "first"})
+	b.waitReply("web", ch, "ok: first")
+	agent := b.agentOf(ch)
+	p := filepath.Join(b.work, "pic.png")
+	if err := os.WriteFile(p, []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := b.s.files.Attach(agent, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.s.knownRef(ch, f.Ref) {
+		t.Fatal("known under the channel before")
+	}
+	d, _ := json.Marshal(channel.Data{Files: []api.FileRef{f}})
+	seq, _, err := b.s.st.AddChannelMessage(store.ChannelMessage{Channel: ch, Kind: channel.KindUser, Text: "look", Data: string(d)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As the first start past them: started already, so its marks taken back.
+	for _, u := range upgrades {
+		_ = b.s.st.Keep(upgradePrefix+u.name, "")
+	}
+	b.s.upgrade()
+	m, _, err := b.s.st.ChannelMessage(ch, seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got channel.Data
+	if json.Unmarshal([]byte(m.Data), &got) != nil || len(got.Files) != 1 || got.Files[0].Ref == f.Ref {
+		t.Fatalf("not named anew: %s", m.Data)
+	}
+	if q, err := b.s.files.Lookup(ch, got.Files[0].Ref); err != nil || !strings.HasSuffix(q, "pic.png") {
+		t.Fatalf("lookup: %q %v", q, err)
+	}
+	for _, u := range upgrades {
+		if b.s.st.Kept(upgradePrefix+u.name) == "" {
+			t.Fatalf("%s not marked done", u.name)
+		}
+	}
+	// Done: not again, whatever is there now.
+	d2, _ := json.Marshal(channel.Data{Files: []api.FileRef{f}})
+	seq2, _, _ := b.s.st.AddChannelMessage(store.ChannelMessage{Channel: ch, Kind: channel.KindUser, Text: "again", Data: string(d2)})
+	b.s.upgrade()
+	m2, _, _ := b.s.st.ChannelMessage(ch, seq2)
+	if m2.Data != string(d2) {
+		t.Fatalf("run again: %s", m2.Data)
+	}
+}

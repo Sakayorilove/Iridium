@@ -67,38 +67,6 @@ func (s *Server) loadFar() {
 	}
 }
 
-// migrateLegacy keeps each session of the kind this Iridium had for another Iridium's agent
-// before 0.2.108 as that Iridium's, to be carried on there the next time it connects; its
-// directory here put aside.
-func (s *Server) migrateLegacy() {
-	for _, lg := range s.m.Legacies() {
-		var old struct {
-			App   string `json:"app"`
-			Login string `json:"login"`
-		}
-		if v := s.st.Kept("link:" + lg.ID); v == "" || json.Unmarshal([]byte(v), &old) != nil || old.App == "" {
-			s.logf("server: session %s of another Iridium: whose it is not known; left as it is", lg.ID)
-			continue
-		}
-		kind := lg.Kind
-		if kind == "" {
-			kind = api.Agent(old.Login)
-		}
-		if err := s.keepFar(lg.ID, farRow{App: old.App, Login: old.Login, Kind: kind, Pending: true}); err != nil {
-			s.logf("server: session %s of another Iridium: %v", lg.ID, err)
-			continue
-		}
-		s.far.Remote(old.App).Seed(api.SessionState{Session: api.Session{ID: lg.ID, Agent: kind}})
-		_ = s.st.Keep("link:"+lg.ID, "")
-		go func() {
-			if err := s.m.Release(lg.ID); err != nil {
-				s.logf("server: session %s of another Iridium: %v", lg.ID, err)
-			}
-		}()
-		s.logf("server: session %s is another Iridium's (app %s) now", lg.ID, old.App)
-	}
-}
-
 // openPending asks rm's Iridium, connected, to carry on each session of its this one has yet to
 // ask it of (farRow.Pending).
 func (s *Server) openPending(rm *sessions.Remote) {

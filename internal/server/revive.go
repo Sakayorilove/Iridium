@@ -5,6 +5,7 @@ package server
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
@@ -15,14 +16,27 @@ import (
 // (machineid.Hash): the sessions that ran at that computer's executor, of a kind it shares (a
 // login named as the kind), become ones it runs; their next start asks it to carry each on.
 func (s *Server) reviveAt(app, machine string) {
+	if err := s.revive(app, machine); err != nil {
+		s.logf("server: revive: %v", err)
+		return
+	}
+	if err := s.st.Keep(reviveDone(app), time.Now().UTC().Format(time.RFC3339)); err != nil {
+		s.logf("server: revive: %v", err)
+	}
+}
+
+// reviveDone is the mark that app's Iridium was looked for the sessions it may carry on: done
+// once, never again.
+func reviveDone(app string) string { return upgradePrefix + "0.2.107-revive:" + app }
+
+func (s *Server) revive(app, machine string) error {
 	ran := s.m.RanElsewhere()
 	if len(ran) == 0 { // all carried on, or none ever: nothing read, nothing asked
-		return
+		return nil
 	}
 	rows, err := s.st.Machines()
 	if err != nil {
-		s.logf("server: revive: %v", err)
-		return
+		return err
 	}
 	there := map[string]bool{}
 	for _, r := range rows {
@@ -32,7 +46,7 @@ func (s *Server) reviveAt(app, machine string) {
 		}
 	}
 	if len(there) == 0 {
-		return
+		return nil
 	}
 	shared := map[string]bool{}
 	for _, l := range s.sharesOf(app) {
@@ -59,6 +73,7 @@ func (s *Server) reviveAt(app, machine string) {
 			s.openPending(rm)
 		}
 	}
+	return nil
 }
 
 // reviveDrive (A): B's session id asks to be this computer's session open.Resume, which ran

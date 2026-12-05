@@ -312,6 +312,25 @@ func (s *Store) channelMessages(channel string, before, after int64, limit int, 
 	return out, rows.Err()
 }
 
+// MessagesWithFiles are every channel's messages that name files (their data has files), not
+// gone, in order: for a one-time look over them (server/upgrade.go).
+func (s *Store) MessagesWithFiles() ([]ChannelMessage, error) {
+	rows, err := s.db.Query(`SELECT ` + messageCols + ` FROM channel_messages WHERE gone = 0 AND data LIKE '%"files":%' ORDER BY channel, seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ChannelMessage
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // ChannelEnd is the number of channel's last message (gone or not); 0 if it has none.
 func (s *Store) ChannelEnd(channel string) (int64, error) {
 	var n int64
