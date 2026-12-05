@@ -229,6 +229,14 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		}
 		return s.far.Remote(app).Last(id), true
 	}
+	// A nick no person or app goes by: "@kumo" calls one, never both (kumo, 2026-12-06).
+	s.ch.PersonNamed = func(name string) bool {
+		if s.g == nil {
+			return false
+		}
+		_, ok := s.g.Find(name)
+		return ok
+	}
 	m.SetNamed(func(id string) (string, string) { return s.ch.Nick(id), s.st.RoleName(id) })
 	s.loadFar()
 	s.upgrade() // upgrade.go

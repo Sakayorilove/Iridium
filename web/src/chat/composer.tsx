@@ -30,7 +30,7 @@ import { useHome, useMachines, useManages, useWorkspaces } from "../data";
 import { ago, agentName, cn, fine, IconKey, keep, kept, OwnPopup, SHELL, SHELL_LINE, tilde, Tip, titleOf, useMinute } from "../ui";
 import { MentionMarks, mentionOf, PlaceIcon, SessionFace } from "./mention";
 import { atWord } from "./refs";
-import { boxAt, boxed, edited, outOf, wordsAt } from "./boxed";
+import { boxAt, boxed, edited, outOf, wordsAt, type Name } from "./boxed";
 import { arrowInto, atPath, atSections, pathSection, placeMention, typedPath, type AtHead, type AtRow, type AtSection, type NamedPlace } from "./at";
 import { MachineFace, MachineLink } from "../machines";
 import { foldersQ } from "../create";
@@ -203,9 +203,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
     picker.current?.click();
   };
   // What @ may name: each is one piece in the box, as a session named is (kumo, 2026-11-21).
-  const nameKey = [...(nicks ?? []).map((a) => a.nick), ...(people ?? []).map((p) => p.nick)].join("\n");
+  // An agent by what calls it (its nick, its name where no other goes by it); one called by its
+  // id (<at id/>) is shown by its name all the same, never as the tag.
+  const nameKey = [...(nicks ?? []).map((a) => (callOf(a).startsWith("agent:") ? `${callOf(a)}\t${a.nick}` : callOf(a))), ...(people ?? []).map((p) => p.nick)].join("\n");
   const hasEveryone = multi || (nicks !== undefined && ((nicks.length + (people?.length ?? 0)) > 1));
-  const names = useMemo(() => [...nameKey.split("\n"), ...(hasEveryone ? [ALL_MEMBERS, ALL_AGENTS] : [])].filter(Boolean), [nameKey, hasEveryone]);
+  const names = useMemo(
+    (): Name[] => [...nameKey.split("\n").map((n): Name => (n.includes("\t") ? { id: n.slice(0, n.indexOf("\t")), shown: n.slice(n.indexOf("\t") + 1) } : n)), ...(hasEveryone ? [ALL_MEMBERS, ALL_AGENTS] : [])].filter(Boolean),
+    [nameKey, hasEveryone],
+  );
   const shownBox = boxed(text, names);
   const marked = shownBox.refs.length > 0;
   // Where the box's caret was last: an arrow stepping into a name goes on past it (boxed.ts outOf).
@@ -530,6 +535,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       // turn's lamp says it.
       sent.gone = r.command && !r.queued;
       sent.seq = r.seq;
+      sent.to = r.to;
     } catch (e) {
       sent.failed = errText(e);
     }

@@ -24,12 +24,12 @@ const folderKey = (path: string) => ["browse-files", "", path];
 let host: HTMLDivElement;
 let root: Root;
 
-function draw(path: string, directories: Record<string, DirEntry[]>) {
+function draw(path: string, directories: Record<string, DirEntry[]>, apps: unknown[] = []) {
   const listing = (path: string): DirListing => ({ path, open: true, entries: directories[path] ?? [] });
   vi.spyOn(api, "browseFiles").mockImplementation(async (path) => listing(path));
   vi.spyOn(api, "browseFileURL").mockReturnValue("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
   queryClient.setQueryData(["me"], LOCAL_ME);
-  queryClient.setQueryData(["apps"], { apps: [] });
+  queryClient.setQueryData(["apps"], { apps });
   for (const dir of Object.keys(directories)) queryClient.setQueryData(folderKey(dir), listing(dir));
   host = document.createElement("div");
   document.body.append(host);
@@ -143,4 +143,24 @@ test("a file switches the preview, and an open row menu closes on scroll or remo
   });
   expect(Array.from(list.querySelectorAll("button"), (row) => row.textContent)).not.toContain("file 2.png");
   expect(menu()).toBeNull();
+});
+
+test("left of 在此新建, a shell in the folder shown, for one who may open one there", async () => {
+  const made = vi.spyOn(api, "termNew").mockResolvedValue({ id: "t-1a2b", computer: "local", cwd: "/top", cols: 100, rows: 30, started: 1 });
+  vi.spyOn(api, "terms").mockResolvedValue([]);
+  draw("/top", { "/top": [entry("a", "dir")] }, [{ id: "local", name: "Iridium", host: true, online: true, computer: { os: "linux", home: "/home/x", sep: "/" } }]);
+  const key = button(document, t("tty.new"));
+  const create = button(document, t("browse.newHere"));
+  expect(key.parentElement).toBe(create.parentElement);
+  expect(key.nextElementSibling).toBe(create);
+  await act(async () => key.click());
+  // The window's code first, then the shell.
+  await vi.waitFor(() => expect(made).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/top" })), { timeout: 5000 });
+  expect(made.mock.calls[0][0]).not.toHaveProperty("computer");
+});
+
+test("no shell key where none may be opened", () => {
+  draw("/top", { "/top": [] });
+  expect(() => button(document, t("tty.new"))).toThrow();
+  button(document, t("browse.newHere"));
 });

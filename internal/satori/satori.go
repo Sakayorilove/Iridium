@@ -124,6 +124,10 @@ type Channels interface {
 	// queues of the agents it was given to, each under an input of its own; nil takes it back.
 	// How many queues had it.
 	EditGiven(c Caller, ch string, seq int64, old string, text *string) (int, error)
+	// Unqueue takes back input, a command said in channel ch to one of its agents ("@nick
+	// /compact": no message of the channel), while it waits in that agent's queue: false where
+	// none of ch's agents has it waiting.
+	Unqueue(c Caller, ch, input string) (bool, error)
 	// Settled waits, at most for wait, till what the agents said before it is written in the
 	// channels (internal/relay): message.list and message.get read it whole.
 	Settled(wait time.Duration)

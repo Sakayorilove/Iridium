@@ -364,6 +364,9 @@ type Service struct {
 	// Far, if set, is session's last state as the other Iridium that runs it said it (nil: none
 	// yet), ok if one does: its nick and its role's name are that Iridium's (docs/link.md).
 	Far func(session string) (st *api.SessionState, ok bool)
+	// PersonNamed, if set: a person or an app of this Iridium goes by name (its login's or its
+	// app's name), which no agent may then take as its nick.
+	PersonNamed func(name string) bool
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex // a channel's message is changed by one at a time

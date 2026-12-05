@@ -162,7 +162,7 @@ func (s *Server) rolePost(w http.ResponseWriter, r *http.Request) {
 			s.error(w, err)
 			return
 		}
-		role.Name = cmp.Or(role.Name, s.ch.Nick(id))
+		role.Name = cmp.Or(role.Name, s.ch.Shown(id))
 	}
 	if !deliver.ValidNick(role.Name) || role.Agent == "" {
 		refuse(w, http.StatusBadRequest, "bad_request", "name: letters, digits, _ and -, at most 32; agent: which agent it is")

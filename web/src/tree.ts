@@ -1,7 +1,8 @@
 // The sidebar's shape (plan "会话", "网页"): workspace → folder → channel. Only a channel is a row
 // of a group (kumo, 2026-12-06: a session is no channel): a session in a channel is no row, its
-// lamp that channel's; one in none (found in a terminal, taken out of every channel) is in 会话, at
-// the foot, pressed its record. Below, "session" is a row of the list, a channel as well.
+// lamp that channel's; one in none (found in a terminal, taken out of every channel) is no row at
+// all (kumo, 2026-12-06): found by the jump box, its record opened by 上下文, invited into a
+// channel by 邀请's 已有的会话. Below, "session" is a row of the list, a channel as well.
 // A folder is a session's
 // directory under its workspace's root, shown even with one session in it: only those at the root
 // sit right under the workspace (the user, 2026-11-06); one in another folder listed, under that
@@ -60,9 +61,8 @@ export type Run = { id: string; name: string; phase: string; done: number; total
  *  another machine no one opened a session in, their subagents too). */
 /** workspaces: every group listed, in the order dragged to, each drawn at the top; top: those
  *  drawn (a guest's: guestTree). */
-/** sessions: those in no channel, not archived (会话), in the list's order. member: a session in a
- *  channel, by the channel whose row its lamp lights. */
-export type Tree = { workspaces: WsNode[]; top: WsNode[]; archived: Session[]; sessions: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
+/** member: a session in a channel, by the channel whose row its lamp lights. */
+export type Tree = { workspaces: WsNode[]; top: WsNode[]; archived: Session[]; where: Map<string, string>; kids: Map<string, Session[]>; runs: Map<string, Run[]>; hung: Map<string, Session[]>; unlisted: Set<string>; member: Map<string, string> };
 
 /** The channel a session is in whose row its lamp lights: the one it was started for, if it is in
  *  it still, else the first (Session.spawned, Session.in); none: in no channel. */
@@ -249,9 +249,9 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
   // (the user, 2026-11-08).
   const st = standing(all, workspaces);
   // A session is no row of a group: in a channel, that channel's lamp is lit by it (member); in
-  // none, it is in 会话. Rendering only: where it stands is the server's too (standing).
+  // none, no row (listed all the same: the jump box finds it). Rendering only: where it stands is
+  // the server's too (standing).
   const member = new Map(list.flatMap((s) => (!s.channel && !s.archived && channelOf(s) ? [[s.id, channelOf(s)!] as const] : [])));
-  const sessions = list.filter((s) => !s.channel && !s.archived && st.rows.has(s.id) && !member.has(s.id));
   const live = list.filter((s) => st.rows.has(s.id) && s.channel);
   const byWs = new Map<number, Session[]>();
   const where = new Map<string, string>();
@@ -328,9 +328,9 @@ export function buildTree(all: Session[], workspaces: Workspace[], unsorted: str
     where.set(s.id, w ? (r ? `${w.name}/${r}` : w.name) : (p.split("/").filter(Boolean).pop() ?? p));
   }
   const hung = new Map([...st.hung].filter(([at]) => st.rows.has(at)));
-  const listed = new Set([...live, ...sessions, ...[...hung.values()].flat(), ...archived].map((s) => s.id).concat([...member.keys()]));
+  const listed = new Set([...st.rows, ...[...hung.values()].flat().map((s) => s.id), ...archived.map((s) => s.id), ...member.keys()]);
   const unlisted = new Set(all.filter((s) => (s.subagent ? !!s.parent && byId.has(s.parent) && !listed.has(s.parent) : !listed.has(s.id))).map((s) => s.id));
-  return { workspaces: nodes, top: nodes, archived, sessions, where, kids, runs, hung, unlisted, member };
+  return { workspaces: nodes, top: nodes, archived, where, kids, runs, hung, unlisted, member };
 }
 
 /** The group listed that holds path (a group path, "<machine>:…" at another machine), as the server
@@ -407,9 +407,8 @@ export const family = (t: Tree, s: Session): Session[] => [...withUnder(t, s), .
 /** A group's sessions as the sidebar draws them: its rows, a folder's sessions where it is. */
 const drawnIn = (w: WsNode): Session[] => w.rows.flatMap((r) => (r.kind === "session" ? [r.s] : folderSessions(r.f)));
 
-/** The rows as the sidebar shows them from top to bottom, for Alt+↑↓ and the jump box: the
- *  groups', then 会话's. */
-export const flat = (t: Tree) => [...t.top.flatMap(drawnIn), ...t.sessions].flatMap((s) => family(t, s));
+/** The rows as the sidebar shows them from top to bottom, for Alt+↑↓ and the jump box. */
+export const flat = (t: Tree) => t.top.flatMap(drawnIn).flatMap((s) => family(t, s));
 
 /** A guest's list (docs/api.md "身份"): the folder groups given it, each with its folders, as a
  *  non-guest's (kumo, 2026-12-03); the channels given one by one in a group not given (未归类

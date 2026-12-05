@@ -757,7 +757,9 @@ func (s *Service) amend(c Caller, st *api.SessionState, id, text string) (bool, 
 
 // messageDelete takes back a message said in a channel (by its number, or the input it was sent
 // as) for everyone (recall, docs/channels.md "撤回"): what still waits for an agent of it is
-// withdrawn. A session's id is none (422 no_such_channel).
+// withdrawn. A command said there ("@nick /compact", no message of the channel), by the id
+// message.create gave it, is taken out of its agent's queue while it waits there. A session's id
+// is none (422 no_such_channel).
 func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
@@ -774,11 +776,15 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 		return nil, err
 	}
 	acts, ok := s.b.(Acts)
-	if !ok || s.log == nil {
-		return nil, errNoMessage(req.MessageID)
+	m, logged := channel_.Message{}, false
+	if ok && s.log != nil {
+		m, logged = s.logged(st.ID, req.MessageID)
 	}
-	m, logged := s.logged(st.ID, req.MessageID)
 	if !logged {
+		// A command waiting for its agent: taken out of the queue, nothing said.
+		if done, err := s.b.Unqueue(c, st.ID, req.MessageID); done || err != nil {
+			return struct{}{}, err
+		}
 		return nil, errNoMessage(req.MessageID)
 	}
 	if err := s.recall(c, st, m, acts); err != nil {

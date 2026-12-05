@@ -732,7 +732,7 @@ func (c *chat) choices(lv string) []item {
 			if only != nil && !only(st) {
 				continue
 			}
-			its = append(its, then(a.Session, cmpStr(a.Nick, string(a.Agent))))
+			its = append(its, then(a.Session, cmpStr(a.Shown, a.Nick, string(a.Agent))))
 		}
 	}
 	switch cmd {
@@ -962,7 +962,7 @@ func (c *chat) levelName(lv string) string {
 	if sid != "" && (len(c.agents()) > 1 || cmd == "member" || cmd == "remove") {
 		for _, a := range c.agents() {
 			if a.Session == sid {
-				name += " › " + cmpStr(a.Nick, string(a.Agent))
+				name += " › " + cmpStr(a.Shown, a.Nick, string(a.Agent))
 			}
 		}
 	}

@@ -109,6 +109,11 @@ func TestQueueRoutes(t *testing.T) {
 	if !waits("later") || len(queue()) != 2 {
 		t.Fatalf("the queue: %+v", queue())
 	}
+	// Each says what it carries, for a page to draw it as waiting: the channel it was said in, and
+	// the number of its message there (none for the command).
+	if q := queue(); q[0].ID != cmd.Input || q[0].Channel != ch || q[0].Seq != 0 || q[1].Channel != other || q[1].Seq != later.Seq {
+		t.Errorf("what the queue carries: %+v", q)
+	}
 	seq := strconv.FormatInt(later.Seq, 10)
 	if code := satAt(p.t, http.DefaultClient, p.base, "message.update", map[string]any{"channel_id": other, "message_id": seq, "content": "sooner"}, nil); code != 200 {
 		t.Errorf("edit: %d", code)
@@ -136,6 +141,24 @@ func TestQueueRoutes(t *testing.T) {
 	}
 	if q := queue(); len(q) != 1 || q[0].ID != cmd.Input || q[0].Text != "/compact two" {
 		t.Errorf("after the message was taken back: %+v", q)
+	}
+	// A command waiting is taken back by the id message.create gave it, in the channel it was
+	// said in alone; once out of the queue, it is no message.
+	code, cmd2 := sendAt(p.t, http.DefaultClient, p.base, ch, api.Send{Text: "@" + nick + " /compact three"})
+	if code != 200 || !cmd2.Queued || len(queue()) != 2 {
+		t.Fatalf("the second command: %d %+v %+v", code, cmd2, queue())
+	}
+	if code := satAt(p.t, http.DefaultClient, p.base, "message.delete", map[string]any{"channel_id": other, "message_id": cmd2.Input}, &e); code != 422 || e.Code != "no_such_message" {
+		t.Errorf("the command taken back in another channel: %d %+v", code, e)
+	}
+	if code := satAt(p.t, http.DefaultClient, p.base, "message.delete", map[string]any{"channel_id": ch, "message_id": cmd2.Input}, nil); code != 200 {
+		t.Errorf("the command taken back: %d", code)
+	}
+	if q := queue(); len(q) != 1 || q[0].ID != cmd.Input {
+		t.Errorf("after the command was taken back: %+v", q)
+	}
+	if code := satAt(p.t, http.DefaultClient, p.base, "message.delete", map[string]any{"channel_id": ch, "message_id": cmd2.Input}, &e); code != 422 || e.Code != "no_such_message" {
+		t.Errorf("taken back twice: %d %+v", code, e)
 	}
 	if code := p.do("POST", "/v1/internal/sessions/"+id+"/queue/"+cmd.Input+"/steer", nil, nil); code != 200 {
 		t.Errorf("steer: %d", code)

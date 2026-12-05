@@ -391,23 +391,6 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 		cc.Brief = true
 		cc.SameChannel = sameCh
 	}
-	// The terminals still running, its own and the channel's (docs/term.md "给 agent 的话"): told
-	// when they are not the ones it knows of, and those ended since with them. Not with a
-	// reaction, which is kept as no turn's words.
-	var termIDs []string
-	if react == nil {
-		running := r.host.Terms(to, ch, origin)
-		for _, t := range running {
-			termIDs = append(termIDs, t.ID)
-		}
-		var told []string
-		if known {
-			told = last.Terms
-		}
-		if !slices.Equal(told, termIDs) {
-			cc.Terms, cc.TermsEnded = running, r.host.TermsEnded(told, termIDs)
-		}
-	}
 	var in assemble.Injection
 	if react != nil {
 		in, err = assemble.ChannelReaction(cc, *react)
@@ -428,7 +411,7 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 	}
 	id := session.NewInputID()
 	rec := in.Record()
-	rec.Static, rec.Full, rec.Line, rec.Terms = static, !cc.Brief, line, termIDs
+	rec.Static, rec.Full, rec.Line = static, !cc.Brief, line
 	if rec, err := json.Marshal(rec); err == nil {
 		if err := r.st.AddInjection(store.Injection{Session: to, Channel: ch, Input: id, Seq: seq, At: givenAt, Record: string(rec)}); err != nil {
 			r.logf("relay: channel %s: keeping what %s was given: %v", ch, to, err)

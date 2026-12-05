@@ -1789,6 +1789,14 @@ func TestNoNickTillChosen(t *testing.T) {
 		t.Errorf("a nick another has: %d %v", code, refused)
 	}
 	l.want(409, "web", "PATCH", "/v1/internal/channels/"+ch+"/members/agent:"+b.Session, api.MemberPatch{Nick: strp("RIN")}, nil)
+	// Nor one a person goes by: the host's own name.
+	host, _ := l.s.gate().Endpoint(gate.HostID)
+	if host.Name == "" {
+		t.Fatal("the host has no name")
+	}
+	if code := l.do("agent-in:"+b.Session, "PATCH", "/v1/internal/self", map[string]any{"nick": host.Name}, &refused); code != 409 || !strings.Contains(fmt.Sprint(refused), "a person or an app") {
+		t.Errorf("a person's name: %d %v", code, refused)
+	}
 	// Now each is called by what it goes by: its nick; the other its name, no other's now.
 	l.want(200, "web", "GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
 	calls := map[string]string{}

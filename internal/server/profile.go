@@ -266,7 +266,7 @@ func persona(v string) (string, error) {
 func (s *Server) agentProfile(id string) api.Profile {
 	key := store.ChannelProfileKey(id)
 	p := s.st.Profile(key)
-	out := api.Profile{ID: store.AgentMember(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Nick(id), Persona: p.Persona, Role: s.st.RoleOf(id)}
+	out := api.Profile{ID: store.AgentMember(id), Kind: api.CardKindAgent, Session: id, Name: s.ch.Shown(id), Nick: s.ch.Nick(id), Persona: p.Persona, Role: s.st.RoleOf(id)}
 	st, err := s.ss.State(id)
 	if err == nil {
 		out.Agent, out.Status = st.Agent, st.Status

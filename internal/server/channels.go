@@ -1697,6 +1697,13 @@ func (b satoriBackend) EditGiven(c satori.Caller, ch string, seq int64, old stri
 	return b.s.relay.EditGiven(ch, seq, old, text, func(t string) error { return b.s.wakeCheck(callerAs(c), ch, t) })
 }
 
+// Unqueue takes back a command said in channel ch while it waits in its agent's queue
+// (satori.Channels; relay.Unqueue), as c may.
+func (b satoriBackend) Unqueue(c satori.Caller, ch, input string) (bool, error) {
+	to, err := b.s.relay.Unqueue(ch, input, func(t string) error { return b.s.wakeCheck(callerAs(c), ch, t) })
+	return to != "", err
+}
+
 // avatarBody is the image a PUT of a face carries (the image itself, or JSON {"avatar": base64 or
 // a data: URL}), made into a face (gate.MakeAvatar); when it is not one it has answered.
 func avatarBody(w http.ResponseWriter, r *http.Request) ([]byte, string, bool) {

@@ -44,8 +44,11 @@ function keep(img: HTMLImageElement, src: string, size: number) {
  *  state does not have (a session Iridium does not host), under the count of faces changed
  *  ("avatars"), asked again each time. "" for one the state says has none. */
 export function useFaceSrc(id: string, channel?: boolean): string {
-  const own = useCarried<Record<string, string>>("faces")?.[channel ? `c:${id}` : id];
-  const count = useCarried<number>("avatars") ?? 0;
+  return faceSrc(id, useCarried<Record<string, string>>("faces"), useCarried<number>("avatars") ?? 0, channel);
+}
+/** useFaceSrc's address, of the carried faces and avatars' count given: "" for none. */
+export function faceSrc(id: string, faces: Record<string, string> | undefined, count: number, channel?: boolean): string {
+  const own = faces?.[channel ? `c:${id}` : id];
   if (own === "") return "";
   return `/v1/internal/channels/${encodeURIComponent(id)}/avatar?${channel ? "of=channel&" : ""}v=${own ?? `n${count}`}`;
 }

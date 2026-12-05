@@ -61,13 +61,16 @@ func (s *Service) NickTaken(nick string) bool {
 
 // SetNick makes nick what session's agent is called by, in every channel ("": none, it goes by
 // its name). ErrNick: no nick; ErrNickTaken: another agent of this Iridium goes by it (any
-// case), the agent is to choose another; ErrFarNick: another Iridium runs it.
+// case), or a person or an app does (PersonNamed), the agent is to choose another; ErrFarNick: another Iridium runs it.
 func (s *Service) SetNick(session, nick string) error {
 	if nick != "" && !deliver.ValidNick(nick) {
 		return ErrNick
 	}
 	if _, far := s.far(session); far {
 		return ErrFarNick
+	}
+	if nick != "" && s.PersonNamed != nil && s.PersonNamed(nick) {
+		return personTaken(fmt.Sprintf("nick %q is taken: a person or an app of this Iridium goes by it; choose another", nick))
 	}
 	defer s.changed()
 	if err := s.st.SetNick(session, nick); errors.Is(err, store.ErrNickTaken) {
@@ -331,3 +334,9 @@ func (s *Service) SetPeople(channel string, people []string) error {
 
 // ErrPeople: not a way to name people.
 var ErrPeople = errors.New("people: \"*\", \"<app>/*\" or \"<app>/<login>\"")
+
+// personTaken: a nick a person or an app goes by, ErrNickTaken as one an agent goes by is.
+type personTaken string
+
+func (e personTaken) Error() string        { return string(e) }
+func (e personTaken) Is(target error) bool { return target == ErrNickTaken }

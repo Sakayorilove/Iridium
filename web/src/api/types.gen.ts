@@ -2033,6 +2033,13 @@ export interface Queued {
   fromDevice?: Device; // a browser's device (Block.FromDevice)
   paused?: boolean;
   at: number /* int64 */;
+  /**
+   * Channel, Seq: the channel it was said in and the number of its message there, which a page
+   * draws as waiting and may take back (message.delete); Seq 0: a command said there
+   * ("@nick /compact"), no message of the channel, taken back by the id message.create gave it.
+   */
+  channel?: string;
+  seq?: number /* int64 */;
 }
 /**
  * ContextSummary is how full a session's context window was, without the parts.
@@ -2599,8 +2606,9 @@ export const CardKindChannel = "channel";
 export type CardKind = typeof CardKindAgent | typeof CardKindPerson | typeof CardKindApp | typeof CardKindChannel;
 /**
  * Profile is the card of a member or of a channel. ID: an agent's member ("agent:<session>"), a
- * person's or an app's user id, a channel's id. Name: what it is called by (an agent's nick, a
- * login's name, a channel's name). Avatar: where the image is fetched ("/v1/…"), or an emoji,
+ * person's or an app's user id, a channel's id. Name: what it is shown as (an agent's nick, else
+ * the name Iridium gives it; a login's name, a channel's name). Nick: an agent's own nick, ""
+ * till it chooses one (kumo, 2026-12-06). Avatar: where the image is fetched ("/v1/…"), or an emoji,
  * or a colour ("#2f4f6f"); "" none. No background: its card's banner is its face's colours
  * (kumo, 2026-11-25). Persona: an agent's own words on how it works,
  * in its system prompt (otae, 2026-11-21). Model: what an agent runs as. Role:
@@ -2610,6 +2618,7 @@ export interface Profile {
   id: string;
   kind: string;
   name?: string;
+  nick?: string;
   persona?: string;
   avatar?: string;
   session?: string;
@@ -3102,7 +3111,6 @@ export interface Term {
   cwd?: string; // the folder it was opened in; "": the home there
   by?: string; // who opened it
   session?: string; // the agent's session that opened it; "": a person did
-  channel?: string; // the channel it was opened from (a person's, from its menu) or its agent was working for
   cols: number /* int */;
   rows: number /* int */;
   started: number /* int64 */; // ms
@@ -3112,13 +3120,12 @@ export interface Term {
 }
 /**
  * NewTerm is POST /v1/internal/terms: a person's terminal opened at Computer ("" or HostID:
- * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). Channel: the
- * channel it is opened from (one the caller sees), whose agents are told of it while it runs.
+ * Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). A terminal is
+ * of its computer and who opened it, never of a channel.
  */
 export interface NewTerm {
   computer?: string;
   cwd?: string;
-  channel?: string;
   cols?: number /* int */;
   rows?: number /* int */;
 }

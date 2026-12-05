@@ -164,7 +164,7 @@ const INPUT = "no-ring w-full min-w-0 rounded-md bg-fill px-2.5 text-base placeh
 /** A line of the card, typed: saved as it is left (Enter leaves it), Esc puts back what it was.
  *  bad: why what is typed cannot be saved ("": it can; blank: it cannot, and nothing is said);
  *  count: how many of max are used; explain: a refusal in the page's words. */
-export function Field({ label, value, max, multi, count, bad, save, explain = errText }: { label: string; value: string; max: number; multi?: boolean; count?: boolean; bad?: (v: string) => string; save: (v: string) => Promise<unknown>; explain?: (e: unknown) => string }) {
+export function Field({ label, value, placeholder, max, multi, count, bad, save, explain = errText }: { label: string; value: string; placeholder?: string; max: number; multi?: boolean; count?: boolean; bad?: (v: string) => string; save: (v: string) => Promise<unknown>; explain?: (e: unknown) => string }) {
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -197,6 +197,7 @@ export function Field({ label, value, max, multi, count, bad, save, explain = er
   const common = {
     "aria-label": label,
     value: draft,
+    placeholder,
     maxLength: max,
     onFocus: () => void (focused.current = true),
     onBlur: () => void leave(),

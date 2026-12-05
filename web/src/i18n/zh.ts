@@ -396,6 +396,7 @@ export const zh = {
   "channel.members": "成员",
   "channel.ready": "就绪",
   "channel.invite": "邀请",
+  "invite.had": "已有的会话",
   "channel.addAgent": "添加 Agent",
   "channel.clear": "清空",
   "channel.clearConfirm": "确认清空",

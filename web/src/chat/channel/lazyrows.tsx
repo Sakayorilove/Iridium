@@ -117,8 +117,10 @@ export function nextRows<G extends { key: string }>(rows: readonly G[], left: Re
 
 /** The rows of a conversation, each in its own box (className), drawn by children. owner: what
  *  the conversation is kept by (its log): the heights are kept with it and go with it. same:
- *  whether a row is what it was when its height was taken. place: where it was left (stick.tsx). */
-export function LazyRows<G extends { key: string }>({ owner, rows, same, place, className, children }: { owner: object; rows: readonly G[]; same: (a: G, b: G) => boolean; place: { top: number | null; opened?: boolean }; className?: string; children: (g: G) => ReactNode }) {
+ *  whether a row is what it was when its height was taken. place: where it was left (stick.tsx).
+ *  leaving: a row going, its room given up at once and its content faded where it stood (motion.css
+ *  g-depart, the gap over it too). */
+export function LazyRows<G extends { key: string }>({ owner, rows, same, place, className, leaving, children }: { owner: object; rows: readonly G[]; same: (a: G, b: G) => boolean; place: { top: number | null; opened?: boolean }; className?: string; leaving?: (g: G) => boolean; children: (g: G) => ReactNode }) {
   let seen = seenOf.get(owner) as Map<string, Seen<G>> | undefined;
   if (!seen) seenOf.set(owner, (seen = new Map<string, Seen<G>>()) as Map<string, Seen<unknown>>);
   const heights = seen;
@@ -354,7 +356,7 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
     <>
       {rows.map((g) => {
         const h = left?.get(g.key);
-        return h !== undefined ? <div key={g.key} ref={refOf(g.key)} aria-hidden className={className} style={{ height: h }} /> : <div key={g.key} ref={refOf(g.key)} className={className}>{children(g)}</div>;
+        return h !== undefined ? <div key={g.key} ref={refOf(g.key)} aria-hidden className={className} style={{ height: h }} /> : leaving?.(g) ? <div key={g.key} ref={refOf(g.key)} aria-hidden className={`${className ?? ""} g-depart`}>{children(g)}</div> : <div key={g.key} ref={refOf(g.key)} className={className}>{children(g)}</div>;
       })}
     </>
   );

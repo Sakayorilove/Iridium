@@ -45,6 +45,15 @@ func TestShCp(t *testing.T) {
 		if r := ir("sh"); !strings.Contains(r.out, sh+"\thost\trunning\t") || !strings.Contains(r.out, "(a shell)") || !strings.Contains(r.out, "[1 running, ") || !strings.Contains(r.out, "--stop` ends it]") {
 			t.Errorf("ir sh lists the shell: %+v", r)
 		}
+		if r := ir("sh", "--mine"); !strings.Contains(r.out, sh+"\thost\trunning\t") {
+			t.Errorf("ir sh --mine lists the shell: %+v", r)
+		}
+		if r := ir("sh", sh, "--tail", "2"); r.code != 75 || !strings.HasPrefix(r.out, "sh-2\n") {
+			t.Errorf("its last lines: %+v", r)
+		}
+		if r := ir("sh", sh, "--tail", "0"); r.code == 0 || !strings.Contains(r.err, "--tail takes") {
+			t.Errorf("--tail 0: %+v", r)
+		}
 		if r := ir("sh", sh, "--stop"); r.code != 1 || !strings.Contains(r.err, "SIGHUP") {
 			t.Errorf("the shell stopped: %+v", r)
 		}

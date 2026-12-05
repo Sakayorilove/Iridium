@@ -6,11 +6,11 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Check, PencilLine, Plus, Users, UsersRound } from "lucide-react";
+import { Archive, Check, MessagesSquare, PencilLine, Plus, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
-import { agentsQ, isComputer, useApps, useMe, useManages } from "../../data";
+import { agentsQ, isComputer, useApps, useMe, useManages, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
 import { prefetchRoles } from "../../roles";
 import { useCarried, useList } from "../../store";
@@ -25,6 +25,7 @@ import { ContextMark } from "../meters";
 import { mayAct, useMembers } from "./gate";
 import { memberError } from "./key";
 import { AddAgents, farAt, FarRows, farShared, ITEM, POPUP, type Wake } from "./invite";
+import { facesAhead, HadRows } from "./had";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
@@ -119,9 +120,12 @@ export function TopRight({ id }: { id: string }) {
   // nothing of that asked ahead, no + (hidden, not greyed).
   const full = useManages();
   const apps = useApps().data;
+  const ws = useWorkspaces().data ?? undefined;
   const ahead = () => {
     if (!full) return;
     prefetchRoles();
+    // 已有的会话's faces (had.tsx): its rows are the carried list, there already.
+    facesAhead(ws, id);
     prefetchChoices(qc, kinds, { channel: id });
     // What each Iridium linked shares here, its models asked of it (InviteBody's tabs).
     for (const a of apps?.apps ?? [])
@@ -389,13 +393,14 @@ function Invite({ id, done }: { id: string; done: () => void }) {
 
 const check = (on: boolean) => <span className="grid size-3.5 place-items-center text-ink">{on && <Check size={14} />}</span>;
 
-/** The tab of the Bots in the + panel (AddAgents). */
+/** The tab of the Bots in the + panel (AddAgents), and 已有的会话's. */
 const BOTS = "\u0000bots";
+const HAD = "\u0000had";
 
 /** 邀请's rows: in the +'s own panel (Invite), or a page of the members' list on a phone. Iridium's
- *  own agents first; beside them in the row at the top each Iridium linked, by its name, what it
- *  shares here (invite.tsx FarRows; kumo, 2026-12-05); then the Bots (and 网页) as one tab, each
- *  app a submenu of its logins. */
+ *  own agents first; beside them in the row at the top the Bots (and 网页) as one tab, each app a
+ *  submenu of its logins; 已有的会话, the sessions this Iridium has (had.tsx); then each Iridium
+ *  linked, by its name, what it shares here (invite.tsx FarRows; kumo, 2026-12-05). */
 function InviteBody({ id, done }: { id: string; done: () => void }) {
   const qc = useQueryClient();
   const members = useMembers(id);
@@ -478,6 +483,8 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
               },
             ]
           : []),
+        // A session this Iridium has, one in no channel among them (had.tsx; kumo, 2026-12-06).
+        { id: HAD, face: <MessagesSquare size={14} />, name: t("invite.had"), body: <HadRows id={id} wake={wake} done={done} /> },
         ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(a.id)} wake={wake} setWake={setWake} done={done} /> })),
       ]}
     />

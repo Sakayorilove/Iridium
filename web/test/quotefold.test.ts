@@ -63,6 +63,17 @@ describe("members named in the composer's box", () => {
     expect(boxed("hi @pi", []).refs).toEqual([]);
     expect(boxed("hi @pix", names).refs).toEqual([]);
   });
+  test("an agent called by its id is shown by its name, the tag sent underneath", () => {
+    const ids = [...names, { id: "agent:s1", shown: "Opus 5.5" }];
+    const words = '<at id="agent:s1"/> look';
+    const b = boxed(words, ids);
+    expect(b.value).toBe("@Opus 5.5 look");
+    expect(b.refs).toMatchObject([{ from: 0, to: 9, at: 0, end: 19, m: { kind: "nick", nick: "Opus 5.5" } }]);
+    expect(wordsAt(b, 10)).toBe(20);
+    // One Backspace takes it whole; letters typed after it stay after the tag.
+    expect(edited(words, "@Opus 5. look", 8, ids)).toEqual({ words: " look", caret: 0 });
+    expect(edited(words, "@Opus 5.5 lookx", 15, ids)).toEqual({ words: words + "x", caret: 15 });
+  });
   test("an edit touching one takes it whole; a letter typed inside goes after it", () => {
     expect(edited("hi @pi x", "hi @p x", 5, names)).toEqual({ words: "hi  x", caret: 3 });
     expect(edited("hi @pi x", "hi @pzi x", 5, names)).toEqual({ words: "hi @piz x", caret: 7 });

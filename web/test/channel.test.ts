@@ -5,7 +5,8 @@ import type { Session } from "../src/api/types.gen";
 import { askQueue, eventParts, personName, type EventWords, channelLamp, givenTurn, insertNick, isMulti, linkNicks, matchAgents, mayDM, msgOf, nickOfURL, nickParts, nickSpans, userOf, validNick, watchExtra, type Msg } from "../src/chat/channel/lib";
 import { ChannelLog } from "../src/chat/channel/log";
 import { grouped, ordered, readMarks, upsert } from "../src/chat/channel/rows";
-import { buildTree, standing } from "../src/tree";
+import { buildTree, flat, standing } from "../src/tree";
+import { invitable } from "../src/chat/channel/had";
 
 const agent = (n: number, session: string, text = "hi"): ChannelMessage => ({ id: String(n), content: text, user: { id: `agent:${session}`, name: "pi Low", nick: session, is_bot: true }, created_at: n });
 const person = (n: number, text = "hi"): ChannelMessage => ({ id: String(n), content: text, user: { id: "local", name: "主机" }, created_at: n });
@@ -180,7 +181,7 @@ describe("the asks queue", () => {
 describe("the list", () => {
   const s = (id: string, more: Partial<Session> = {}): Session => ({ id, agent: "pi", cwd: "/w", status: "idle", hosted: true, live: false, updatedAt: 1, ...more }) as Session;
   const list = [s("c", { agent: "" as Session["agent"], channel: true, agents: [{ session: "m", nick: "pi" }, { session: "n", nick: "pi2" }], own: true }), s("m", { in: ["c"], spawned: { channel: "c" }, own: true, live: true }), s("o", { own: true, live: true })];
-  test("only a channel is a row of a group; a session in a channel lights its row, one in none is in 会话 (kumo, 2026-12-06)", () => {
+  test("only a channel is a row; a session in a channel lights its row, one in none has no row, found by the jump box (kumo, 2026-12-06)", () => {
     expect(isMulti(list[0])).toBe(true);
     expect(isMulti(list[1])).toBe(false);
     const st = standing(list);
@@ -191,12 +192,20 @@ describe("the list", () => {
     // In c: no row, its lamp c's; still found by the jump box.
     expect(tm.member.get("m")).toBe("c");
     expect(tm.unlisted.has("m")).toBe(false);
-    // In none: in 会话, what it started under it.
-    expect(tm.sessions.map((x) => x.id)).toEqual(["o"]);
-    expect(tm.kids.get("o")?.map((x) => x.id)).toEqual(["sub"]);
-    // Taken out of c: in 会话 too; in it, not spawned for it, c's all the same.
-    expect(buildTree([list[0]!, { ...list[1]!, in: [] }, list[2]!], [], "未归类", 100).sessions.map((x) => x.id)).toEqual(["m", "o"]);
+    // In none: no row, not drawn among the rows (Alt+↑↓), still found by the jump box.
+    expect(flat(tm).map((x) => x.id)).toEqual(["c"]);
+    expect(tm.unlisted.has("o")).toBe(false);
+    expect(tm.unlisted.has("sub")).toBe(false);
+    // Taken out of c: the same; in it, not spawned for it, c's all the same.
+    const out = buildTree([list[0]!, { ...list[1]!, in: [] }, list[2]!], [], "未归类", 100);
+    expect(out.member.has("m")).toBe(false);
+    expect(out.unlisted.has("m")).toBe(false);
     expect(buildTree([list[0]!, { ...list[1]!, spawned: undefined }, list[2]!], [], "未归类", 100).member.get("m")).toBe("c");
+  });
+  test("已有的会话: this Iridium's sessions not in the channel, one in no channel among them, the latest first (kumo, 2026-12-06)", () => {
+    const more = [...list, s("p", { in: ["d"], own: true, updatedAt: 5 }), s("gone", { archived: true, own: true }), s("sub", { subagent: true, parent: "o" }), s("far", { machine: "m1", updatedAt: 9 })];
+    expect(invitable(more, [], "c").map((x) => x.id)).toEqual(["p", "o"]);
+    expect(invitable(more, [], "d").map((x) => x.id)).toEqual(["m", "o"]);
   });
   test("私聊: the host and logins only, not an app or an author that is no login", () => {
     const logins = [{ id: "u1" }];

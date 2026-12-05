@@ -184,7 +184,7 @@ func TestOverlays(t *testing.T) {
 func TestInputsUsageOutbox(t *testing.T) {
 	s, _ := open(t)
 	must(t, s.AddInput(Input{ID: "u1", Session: "a", Terminal: "abcdefghijklmnop", Tag: "mac", Text: "hi", State: "sent"}))
-	must(t, s.AddInput(Input{ID: "u2", Session: "a", Terminal: "local", Text: "later", State: "queued"}))
+	must(t, s.AddInput(Input{ID: "u2", Session: "a", Terminal: "local", Text: "later", State: "queued", Channel: "c1", Seq: 7}))
 	if id, _, tag, ok := s.Source("u1"); !ok || id != "abcdefghijklmnop" || tag != "mac" {
 		t.Fatalf("source %q %q %v", id, tag, ok)
 	}
@@ -195,7 +195,8 @@ func TestInputsUsageOutbox(t *testing.T) {
 		t.Fatal("source of an input never written")
 	}
 	q, _ := s.Queued("a")
-	if len(q) != 1 || q[0].ID != "u2" {
+	// What it carries comes back with it (a page draws message 7 of c1 as waiting).
+	if len(q) != 1 || q[0].ID != "u2" || q[0].Channel != "c1" || q[0].Seq != 7 {
 		t.Fatalf("queued: %+v", q)
 	}
 	must(t, s.SetInputState("u2", "sent"))

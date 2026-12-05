@@ -51,7 +51,7 @@ POST internal/block.list {channel_id, next?, direction?, limit?, order?, _data.b
 POST internal/block.get {channel_id, message_id} -> Message  one block, untruncated
 POST internal/block.outline {channel_id, from?, to?, limit?} -> Outline  a session's record by turn: who asked and their first words, what the agent did (counts, files), its last words; at, end: the turn's blocks, to read whole with block.list (next=<the number before the dot>); from, to: lines of the record  view=turns.at,turns.from,turns.asked,turns.said
 message.update {channel_id, message_id, content?, _data.text?} -> {}  change a message said in a channel (message_id its number): a person's own words, for everyone (marked edited); else its copies still waiting in agents' queues. A session id: 422 no_such_channel
-message.delete {channel_id, message_id} -> {}  take back a message said in a channel (message_id its number) for everyone. A session id: 422 no_such_channel
+message.delete {channel_id, message_id} -> {}  take back a message said in a channel (message_id its number) for everyone; a command said there ("@nick /compact") still waiting for its agent, by the id message.create gave it: out of the queue, nothing said. A session id: 422 no_such_channel
   Whoever may speak in the channel may take back any message said there, a person's or an agent's words (not an ask, not Iridium's own lines), with no time limit: its words and reactions go for everyone, the channel says who took it back, copies still queued for agents are withdrawn, and an agent that was given it is told its number the next time it is called there.
 reaction.create {channel_id, message_id, emoji} -> {}  put an emoji (one Unicode emoji, also emoji_id) on a message of the channel: the agents your words wake get "#n [you reacted 👍 to: …]"
 reaction.delete {channel_id, message_id, emoji, user_id?} -> {}  take an emoji off a message: yours, or user_id's
@@ -72,7 +72,7 @@ POST internal/sessions/{id}/tasks/{task}/stop - -> {ok}  stop one background tas
 POST internal/sessions/{id}/stop - -> {ok}  stop the agent process; the next message restarts it
 POST internal/button {id, option?, choices?, words?, message?} -> {}  answer an ask: id its card (asks[].card.id); or press a button (<card>#<option>; one attached: att:<session>:<from>:<id>, SessionState.attached)
 POST internal/files/copy {from, to} -> ndjson  copy a file: from, to are paths here or app:path at an app's computer; prints path, size, sha256; run again to resume; socket only
-POST internal/terms/run {computer, line, cwd?, wait?} -> TermScreen  ir sh <computer>[:dir] -- <line>: a command line in a terminal of its own at a computer (id or name; host: Iridium's own), told as a person would see it: text, and exit; still running when it goes quiet (it waits to be typed to, or takes long): running, with term, read and typed to from then on (ir api help shell); who manages, and a computer's owner (an agent: of its owner's turn)  [more]
+POST internal/terms/run {computer, line, cwd?, wait?} -> TermScreen  ir sh <computer>[:dir] -- <line>: a command line in a terminal of its own at a computer (id or name; host: Iridium's own), told as a person would see it: text, and exit; still running when it goes quiet (it waits to be typed to, or takes long): running, with term, read and typed to from then on (ir api help shell); who manages, the host at any computer, and a computer's owner (an agent: of its owner's turn)  [more]
   Command lines off there (403 no_shell), or a path outside the folders it serves (403 denied, "not under the folders"): a card in your session asks the user to allow it, and the person at that computer confirms it there. Tell the user so, wait, try again; do not work around it. A computer not connected: someone starts it there with the line in 应用管理 → 电脑 → +: curl -fsSL https://github.com/kumoSleeping/Iridium/releases/latest/download/install.sh | sh -s -- start --no-server --join <iridium url> (with ir there already: ir join <iridium url>); you cannot start it from here.
 PATCH internal/guilds/{id} {name?, position?} -> {ok}  rename a folder group, move it (0 first); host or web
 GET internal/guilds/{id}/voice - -> ws  the folder group's voice: a member's connection (docs/voice.md); a login only
@@ -103,7 +103,7 @@ GET internal/sessions/{id}/commands - -> Command[]  the agent's slash commands  
 # profile
 GET internal/self - -> Self  your own card (nick, persona, face, what you run as), the channels you are a member of with when you last spoke there, your earlier contexts (cleared since), what you chose to remember  view=name,model,channels.name,channels.last,before.session,before.first,memory.id,memory.text
 PATCH internal/self {nick?, persona?, avatar?} -> Profile  change your own card
-  nick: what you are called by (@nick): letters, digits, _ and -, at most 32; none at first (you go by your name: your role's or your model's); one another agent of this Iridium has is refused (409 nick_taken): pick another; "" none. persona: who you are and how you work (manner, tone, rules), in your own system prompt alone; at most 5000 characters, "" none.
+  nick: what you are called by (@nick): letters, digits, _ and -, at most 32; none at first (you go by your name: your role's or your model's); one another agent, a person or an app of this Iridium goes by is refused (409 nick_taken): pick another; "" none. persona: who you are and how you work (manner, tone, rules), in your own system prompt alone; at most 5000 characters, "" none.
   avatar: an image file's path (PNG, JPEG, WebP, at most 2 MB), one emoji (avatar=🧪), or a colour (avatar=#2f4f6f); "" takes it away. A card has no background: its banner is drawn from its face.
   When: a role becomes clear or changes, or someone asks; in the same turn as the work at hand, all fields in one call. Starting an agent, give its card at once: channel.create … _data.nick=tester _data.avatar=🧪.
 GET internal/members/{who} - -> MemberCard  another member: an agent (what calls it, agent:<session>, a session's id) or a person (a login's name): its card, the channels you share, the last things it said  view=name,kind,model,said.name,said.seq,said.head
@@ -142,12 +142,12 @@ POST internal/sessions/{id}/queue/{input}/steer - -> {ok}  send a queued input n
 POST internal/sessions/{id}/continue - -> {ok}  resume a paused queue
 
 # shell
-GET internal/terms - -> [Term]  the terminals at the computers you may run command lines at: people's shells and each ir sh, an ended one for ten minutes  view=id,computer,by,line,ended,exit
+GET internal/terms?mine - -> [Term]  the terminals at the computers you may run command lines at: people's shells and each ir sh, an ended one for ten minutes; of no channel; mine: those you opened (an agent: its session)  view=id,computer,by,line,ended,exit
 GET internal/terms/{id} - -> Term  one terminal
-GET internal/terms/{id}/screen?wait&full&now - -> TermScreen  ir sh <terminal>: its screen as text, once it has ended or gone quiet (now: as it is); full: all it wrote, not the last screen
+GET internal/terms/{id}/screen?wait&full&tail&now - -> TermScreen  ir sh <terminal>: its screen as text, once it has ended or gone quiet (now: as it is); full: all it wrote, not the last screen; tail=N: its last N lines. A person's shell too: read, typed into and ended as an agent's own
 POST internal/terms/{id}/input {text?, raw?, keys?, wait?} -> TermScreen  ir sh <terminal> -- <text>: text typed, then Enter (raw: no Enter), then keys (enter tab esc space backspace delete up down left right home end pageup pagedown ctrl-<letter>); done only if you have read the terminal as it is now: changed since (its program wrote, somebody typed), nothing is typed and the answer is refused, with its screen now: read it, then type again if that is still right
 DELETE internal/terms/{id} - -> TermScreen  ir sh <terminal> --stop: its program ended (a hangup, then for good)
-POST internal/terms {computer?, cwd?, cols?, rows?} -> Term  a shell opened at a computer (none: Iridium's own), for a page to draw; person only
+POST internal/terms {computer?, cwd?, cols?, rows?} -> Term  a shell opened at a computer (none: Iridium's own), in cwd (none: the home there), for a page to draw; person only
 GET internal/terms/{id}/ws?from - -> WebSocket  a terminal's bytes for a page that draws it, and what is typed; person only
 POST internal/computers/{id}/shell {line, cwd?} -> output  the older way to run a command line at a computer, not in a terminal; host or agents
 POST internal/sessions/{id}/shell {line, cwd?} -> {run?, cwd}  run a command line in the session's folder; host or web
@@ -257,7 +257,7 @@ POST internal/update/check - -> UpdateState  check for a release now (downloads 
 POST internal/update {force?} -> UpdateState  install the update and restart; person only
 
 # wake
-PATCH internal/channels/{id}/members/{member} {nick?, on?} -> ChannelMembers  rename a member (agent:<session>; its nick is the same in every channel, no other agent's: 409 nick_taken; "" none), set what wakes an agent (on: the whole list); any member, any agent's, and the channel says so; refused (422 bad_on): a loop of agents waking each other by their last words alone (an agent calls another with @); warn: a ring through a command  [more]
+PATCH internal/channels/{id}/members/{member} {nick?, on?} -> ChannelMembers  rename a member (agent:<session>; its nick is the same in every channel, no other agent's, no person's or app's name: 409 nick_taken; "" none), set what wakes an agent (on: the whole list); any member, any agent's, and the channel says so; refused (422 bad_on): a loop of agents waking each other by their last words alone (an agent calls another with @); warn: a ring through a command  [more]
   Every member is given all that is said in the channel when it is next woken; on says what wakes it beside @nick (always). A list, each one of:
   {"message":{"from":[…],"words":[…]}}: from "*" every person, "<app>/<login>", "<app>/*", "agent:<session>" (its turn's last words); none: anyone. words: any of them (case not minded); none: any words.
   {"command":"name"} a person's /name; {"cron":"m h dom mon dow"} the host's time; {"event":["join","leave","rename","wake","error","ask"]} a member came or went, an agent renamed, someone's wake rules changed, an agent's error, an agent asks.
