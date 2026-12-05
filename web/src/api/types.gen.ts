@@ -834,6 +834,13 @@ export interface App {
    * Written out false too.
    */
   online: boolean;
+  /**
+   * Far: another Iridium that takes seats (its agents added to a channel as agents are, POST
+   * internal/channels/{id}/far): it is connected and said so. Shares: the logins it shares here,
+   * each a role or a kind of agent of its own.
+   */
+  far?: boolean;
+  shares?: string[];
   connections?: number /* int */; // its live connections (a Bot's)
   createdAt?: number /* int64 */;
   lastSeenAt?: number /* int64 */;
@@ -1672,6 +1679,19 @@ export interface StartPublic {
  */
 export interface PublicAnswer {
   host: string;
+}
+/**
+ * NewFar seats an agent of another Iridium in a channel (POST internal/channels/{id}/far): App,
+ * that Iridium as an app here; Login, one of what it shares (App.Shares); Nick, what the agent
+ * is called in the channel (none: the login's name; taken there, numbered); Wake, what wakes it
+ * beside its @: "at" (nothing, the default), "self" (what the one adding it says) or "all"
+ * (what any person there says).
+ */
+export interface NewFar {
+  app: string;
+  login: string;
+  nick?: string;
+  wake?: string;
 }
 
 //////////

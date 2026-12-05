@@ -293,6 +293,9 @@ func (s *Server) apps(w http.ResponseWriter, r *http.Request) {
 		if o, ok := s.gate().Endpoint(e.Owner); ok && e.Owner != "" && o.Kind == gate.KindPanel && app.Type == api.TypeComputer {
 			app.Owner = &api.AppOwner{ID: o.ID, Name: o.Name}
 		}
+		if app.Type == linkAppType {
+			app.Far, app.Shares = s.far.has(e.ID), s.sharesOf(e.ID)
+		}
 		apps = append(apps, app)
 	}
 	if s.web().Public() || web.Logins > 0 {

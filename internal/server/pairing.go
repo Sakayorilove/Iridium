@@ -456,6 +456,14 @@ func (s *Server) pairLogins(app string, nd api.Need) error {
 		}
 		s.sat.LoginEvent(app, "login-added", satori.LoginInfo{ID: l.ID, Name: cmp.Or(l.Name, l.ID)})
 	}
+	// What another Iridium brings is what it shares here (far.go).
+	if info, ok := s.gate().Endpoint(app); ok && info.Type == linkAppType {
+		ids := make([]string, 0, len(nd.Pair.Logins))
+		for _, l := range nd.Pair.Logins {
+			ids = append(ids, l.ID)
+		}
+		s.shared(app, ids)
+	}
 	return nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"maps"
@@ -719,7 +720,17 @@ func (m *Manager) heard(ctx context.Context, id string, ev satori.Event, own map
 			l.Mirrors = append(l.Mirrors, Mirror{Channel: ch, Login: login, Here: here})
 		})
 	}
-	text := FromB(ev.Message.Content, login, m.local.Nick(here))
+	// The channel just made: its agent has its name a moment after (the first call of all was
+	// words to nobody, 2026-12-05).
+	for i := 0; i < 50 && m.local.Nick(here) == "" && ctx.Err() == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	content := ev.Message.Content
+	// A seat woken by more than its @ (seat.go): what wakes it is said to it by name.
+	if _, wake, ok := Seat(login); ok && wakes(wake, ev.User.ID, kindOf(ev)) && !strings.Contains(content, `<at id="`+html.EscapeString(login)+`"`) {
+		content = `<at id="` + html.EscapeString(login) + `"/> ` + content
+	}
+	text := FromB(content, login, m.local.Nick(here))
 	if strings.TrimSpace(text) != "" {
 		m.userFace(ctx, l, login, app, ev.User.ID)
 		name := ev.User.Name
@@ -941,6 +952,11 @@ func (m *Manager) showFaces(ctx context.Context, id string, peer bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
+	// It takes seats (seat.go): said at each connection, B keeps it while it runs. An older B
+	// has no such route.
+	if peer {
+		_ = m.sendB(ctx, l, http.MethodPost, "/v1/internal/me/far", "application/json", []byte("{}"))
+	}
 	if img := m.local.Face(); len(img) > 0 && m.faceNew(id+" own", img) {
 		body, _ := json.Marshal(map[string]string{"avatar": base64.StdEncoding.EncodeToString(img)})
 		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {

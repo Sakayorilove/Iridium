@@ -28,11 +28,16 @@ type App struct {
 	// Online: it can be used now, one meaning for every app: a computer's executor connected, a
 	// Bot's connection (Connections), ir_web's login online in some browser; the host always.
 	// Written out false too.
-	Online      bool  `json:"online"`
-	Connections int   `json:"connections,omitempty"` // its live connections (a Bot's)
-	CreatedAt   int64 `json:"createdAt,omitempty"`
-	LastSeenAt  int64 `json:"lastSeenAt,omitempty"`
-	UsedToday   int64 `json:"usedToday"` // tokens of the turns it started today
+	Online bool `json:"online"`
+	// Far: another Iridium that takes seats (its agents added to a channel as agents are, POST
+	// internal/channels/{id}/far): it is connected and said so. Shares: the logins it shares here,
+	// each a role or a kind of agent of its own.
+	Far         bool     `json:"far,omitempty"`
+	Shares      []string `json:"shares,omitempty"`
+	Connections int      `json:"connections,omitempty"` // its live connections (a Bot's)
+	CreatedAt   int64    `json:"createdAt,omitempty"`
+	LastSeenAt  int64    `json:"lastSeenAt,omitempty"`
+	UsedToday   int64    `json:"usedToday"` // tokens of the turns it started today
 	// Device: what the host runs on, as the badge on its messages' avatar shows; a browser's own
 	// (Login.Device). Not another app's: a computer or a Bot has no device (k_glossary "电脑").
 	Device Device `json:"device,omitempty"`
@@ -712,4 +717,16 @@ type StartPublic struct {
 // PublicAnswer answers the subdomain asked for.
 type PublicAnswer struct {
 	Host string `json:"host"`
+}
+
+// NewFar seats an agent of another Iridium in a channel (POST internal/channels/{id}/far): App,
+// that Iridium as an app here; Login, one of what it shares (App.Shares); Nick, what the agent
+// is called in the channel (none: the login's name; taken there, numbered); Wake, what wakes it
+// beside its @: "at" (nothing, the default), "self" (what the one adding it says) or "all"
+// (what any person there says).
+type NewFar struct {
+	App   string `json:"app"`
+	Login string `json:"login"`
+	Nick  string `json:"nick,omitempty"`
+	Wake  string `json:"wake,omitempty"`
 }
