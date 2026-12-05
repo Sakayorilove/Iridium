@@ -627,8 +627,10 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 		for _, h := range hosted {
 			row[h.id], row[h.discoveredAs()] = true, true
 		}
+		// One found at another computer that nobody opened was no row either (standOf): a
+		// group there is listed only for one a person opened.
 		for _, s := range found {
-			row[s.ID] = row[s.ID] || !s.Subagent
+			row[s.ID] = row[s.ID] || (!s.Subagent && (s.Machine == "" || ownOf(s, over[s.ID])))
 		}
 		for k, ch := range own {
 			if !row[strings.TrimPrefix(k, "own:")] {

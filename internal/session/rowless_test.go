@@ -18,15 +18,15 @@ func (f fixedFound) Sessions(context.Context) ([]api.Session, error) { return f,
 func TestRowlessOwnChannels(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(_ *config.Config, o *Options) {
-		o.Discovery = fixedFound{{ID: "plain", Agent: api.AgentClaude}, {ID: "agent-sub", Agent: api.AgentClaude, Subagent: true, Parent: "plain"}}
+		o.Discovery = fixedFound{{ID: "plain", Agent: api.AgentClaude}, {ID: "agent-sub", Agent: api.AgentClaude, Subagent: true, Parent: "plain"}, {ID: "far", Agent: api.AgentDsh, Machine: "m"}}
 	})
-	for s, ch := range map[string]string{"plain": "ch-plain", "agent-sub": "ch-sub", "gone": "ch-gone"} {
+	for s, ch := range map[string]string{"plain": "ch-plain", "agent-sub": "ch-sub", "gone": "ch-gone", "far": "ch-far"} {
 		if err := r.store.SetOwnChannel(s, ch); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.m.SetBare(func() []api.Session {
-		return []api.Session{{ID: "ch-plain"}, {ID: "ch-sub"}, {ID: "ch-gone"}, {ID: "ch-made"}}
+		return []api.Session{{ID: "ch-plain"}, {ID: "ch-sub"}, {ID: "ch-gone"}, {ID: "ch-far"}, {ID: "ch-made"}}
 	}, func(string) (api.Session, bool) { return api.Session{}, false })
 	list, err := r.m.List(t.Context())
 	if err != nil {
@@ -37,7 +37,7 @@ func TestRowlessOwnChannels(t *testing.T) {
 		ids = append(ids, s.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"agent-sub", "ch-made", "ch-plain", "plain"}; !slices.Equal(ids, want) {
+	if want := []string{"agent-sub", "ch-made", "ch-plain", "far", "plain"}; !slices.Equal(ids, want) {
 		t.Errorf("listed %v, want %v", ids, want)
 	}
 }

@@ -11,7 +11,7 @@
 // till it is made. Changed is saved at once.
 import { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2 } from "lucide-react";
+import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X, Trash2, Share2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink } from "./api/types.gen";
@@ -47,7 +47,7 @@ import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
 import { errText, toast } from "./toast";
-import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
+import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
 import { Row as ListRow } from "./sidebar";
@@ -236,7 +236,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
     ) : app ? (
       <AppDetail key={app.id} a={app} logins={appLogins(app.id)} />
     ) : link ? (
-      <LinkDetail key={link.id} l={link} peer={peerOf(link, data?.apps)} />
+      <LinkDetail key={link.id} l={link} peer={peerOf(link, data?.apps)} theirs={link.app ? appLogins(link.app) : []} />
     ) : computer ? (
       <ComputerDetail key={computer.id} a={computer} want={computer.host ? want : ""} />
     ) : agent ? (
@@ -310,10 +310,10 @@ function AddRow({ id, label, on, onClick }: { id: string; label: string; on: boo
 const FACE = 36;
 
 /** A row being made: a plus in a faint circle. */
-function Draft({ size = 24 }: { size?: number }) {
+function Draft({ size = 24, icon }: { size?: number; icon?: ReactNode }) {
   return (
     <span className="grid place-items-center rounded-full g-disc text-ink-3" style={{ width: size, height: size }}>
-      <Plus size={Math.round(size * 0.55)} />
+      {icon ?? <Plus size={Math.round(size * 0.55)} />}
     </span>
   );
 }
@@ -973,7 +973,7 @@ function LinkState({ l }: { l: ServerLink }) {
 /** A Link out to another Iridium: its address; while it pairs, the code to read to who allows it
  *  there, and once that ended without a TOKEN, 重试; the agents offered there, each as its login
  *  stands there; its removal at the foot (the channels kept here stay). */
-function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
+function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; theirs: Login[] }) {
   const qc = useQueryClient();
   const roles = useRoles();
   const again = () =>
@@ -987,6 +987,11 @@ function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
       (e) => toast(t("apps.delete"), { error: true, description: errText(e) }),
     );
   const ended = !!l.pairing && l.pairing !== "pending" && l.pairing !== "asking";
+  const [shared, setShared] = useState(false);
+  const offered = l.offered ?? [];
+  const ours = [...offered.filter((o) => !o.role), ...offered.filter((o) => !!o.role)];
+  // A kind of agent shared by its name, not its login's letters.
+  const nameOf = (o: (typeof offered)[number]) => (!o.role && o.agent && o.login === o.agent ? agentName(o.agent as Agent) : o.login);
   // The code last shown, drawn still while its line folds away.
   const [code, setCode] = useState(l.code ?? "");
   if (l.code && l.code !== code) setCode(l.code);
@@ -1018,33 +1023,38 @@ function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
             </IconKey>
           </Field>
         </Unfold>
-        <Unfold open={!!l.error && !l.connected}>
-          <p className="m-0 px-2 text-xs break-words text-ink-3">{l.error}</p>
-        </Unfold>
       </Block>
-      {/* What it offers there: a role (a link made before 2026-12-05, or by ir) under 角色, a
-          kind of agent under Agent. */}
-      {[
-        { title: t("manage.roles"), list: (l.offered ?? []).filter((o) => !!o.role) },
-        { title: t("manage.shared"), list: (l.offered ?? []).filter((o) => !o.role) },
-      ]
-        .filter((g) => g.list.length > 0)
-        .map((g) => (
-          <Block key={g.title} title={g.title}>
-            {g.list.map((o) => {
+      {/* Under its name, what it shares here (kumo, 2026-12-05: a page headed by the other Iridium
+          lists what is the other's): its logins as an app here, a kind of agent by its mark. */}
+      {theirs.length > 0 && (
+        <Block title={t("manage.agents")}>
+          {theirs.map((x) => {
+            const kind = !x.avatar && AGENTS.includes(x.name as Agent) ? (x.name as Agent) : undefined;
+            return <ItemRow key={x.id} id={`${l.id}/their/${x.id}`} face={kind ? <AgentFace a={kind} size={FACE} /> : <Avatar src={x.avatar} name={x.name} size={FACE} />} name={<span className="truncate">{kind ? agentName(kind) : x.name}</span>} line={x.approvedAt ? undefined : t("apps.pending")} />;
+          })}
+        </Block>
+      )}
+      {/* What this Iridium shares there, folded away under 共享: the kinds first, then the roles,
+          each as its login stands there. */}
+      {ours.length > 0 && (
+        <Block>
+          <FoldRow id={`${l.id}/shared`} face={<Draft size={FACE} icon={<Share2 size={15} />} />} name={t("manage.shared")} line={ours.map((o) => nameOf(o)).join("  ")} open={shared} onClick={() => setShared(!shared)} />
+          <Unfold open={shared}>
+            {ours.map((o) => {
               const role = o.role ? roles.find((r) => r.id === o.role || r.name === o.role) : undefined;
               return (
                 <ItemRow
                   key={o.login}
                   id={`${l.id}/${o.login}`}
                   face={role ? <RoleFace role={role} size={FACE} /> : <AgentFace a={(o.agent || "claude") as Agent} size={FACE} />}
-                  name={<span className="truncate">{o.login}</span>}
+                  name={<span className="truncate">{nameOf(o)}</span>}
                   line={o.state === "ok" ? t("link.offered") : o.state === "pending" ? t("apps.pending") : (o.state ?? "")}
                 />
               );
             })}
-          </Block>
-        ))}
+          </Unfold>
+        </Block>
+      )}
       <SureFoot label={t("apps.delete")} sure={t("term.revokeSure")} run={remove} />
     </div>
   );
