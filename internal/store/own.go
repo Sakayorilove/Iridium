@@ -802,3 +802,67 @@ func (r OwnReport) Text() string {
 	}
 	return b.String()
 }
+
+// greeted is how the words an agent added to a channel is asked for a greeting with go on, after
+// who added it (server.greet).
+const greeted = "邀请你加入了这个频道。"
+
+// greetedDone is where it is kept that DropGreeted ran (when): once.
+const greetedDone = "dropped:greeted"
+
+// DropGreeted removes the channels the move of the old sessions (MoveOwn) made for the agents that
+// had been added to a channel (kumo, 2026-12-05: they should not be): such a session's first
+// words were the greeting it was asked for, it never was a conversation of its own, and the
+// channel made for it is a copy of its record under the greeting as a name. One is removed if
+// only its agent and the record's own lines (the terminal's) are in it and nothing was said
+// there since the move; its messages go with it. The session, its record and what it said in
+// the channels it is in stay. One a person spoke in stays, without the greeting as its name.
+// Once, after the move; the database is copied beside itself first (<its file>.greeted.bak).
+// n: how many were removed.
+func (s *Store) DropGreeted() (n int, err error) {
+	moved, _ := strconv.ParseInt(s.Kept(ownDone), 10, 64)
+	if moved == 0 || s.Kept(greetedDone) != "" {
+		return 0, nil
+	}
+	like := "%" + greeted + "%"
+	const which = `FROM meta m JOIN channels c ON c.id = m.value WHERE m.key LIKE 'own:%'
+		AND (c.name LIKE ?1 OR (SELECT text FROM channel_messages WHERE channel = c.id ORDER BY seq LIMIT 1) LIKE ?1)
+		AND NOT EXISTS (SELECT 1 FROM channel_messages WHERE channel = c.id
+			AND (at > ?2 OR author NOT IN ('terminal', 'agent:' || substr(m.key, 5))))`
+	if err := s.db.QueryRow(`SELECT COUNT(*) `+which, like, moved).Scan(&n); err != nil {
+		return 0, err
+	}
+	var named int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM channels WHERE name LIKE ?`, like).Scan(&named); err != nil {
+		return 0, err
+	}
+	if n > 0 || named > 0 {
+		if err := copyTo(s.db, s.path+".greeted.bak"); err != nil {
+			return 0, fmt.Errorf("a copy before it: %w", err)
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`CREATE TEMP TABLE greeted_gone AS SELECT m.key AS key, c.id AS channel ` + which,
+		`DELETE FROM channel_fts WHERE rowid IN (SELECT rowid FROM channel_messages WHERE channel IN (SELECT channel FROM greeted_gone))`,
+		`DELETE FROM channel_messages WHERE channel IN (SELECT channel FROM greeted_gone)`,
+		`DELETE FROM channel_members WHERE channel IN (SELECT channel FROM greeted_gone)`,
+		`DELETE FROM shown WHERE session IN (SELECT channel FROM greeted_gone)`,
+		`DELETE FROM channels WHERE id IN (SELECT channel FROM greeted_gone)`,
+		`DELETE FROM meta WHERE key IN (SELECT key FROM greeted_gone)`,
+		`DROP TABLE greeted_gone`,
+		`UPDATE channels SET name = '' WHERE name LIKE ?1`,
+	} {
+		if _, err := tx.Exec(q, like, moved); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, greetedDone, strconv.FormatInt(now(), 10)); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}

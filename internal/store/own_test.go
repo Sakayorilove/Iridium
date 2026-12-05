@@ -150,3 +150,63 @@ func TestMoveOwnNone(t *testing.T) {
 		t.Errorf("copies made: %v", m)
 	}
 }
+
+// DropGreeted removes the channel the move made for an agent that had been added to a channel
+// (the greeting its name, only the record's lines and its own in it), with its messages; one a
+// person spoke in stays, the greeting no longer its name; one named otherwise is left alone.
+func TestDropGreeted(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	exec := func(q string, a ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(q, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.DropGreeted(); n != 0 || err != nil || s.Kept(greetedDone) != "" {
+		t.Fatalf("before the move: %d, %v", n, err)
+	}
+	const hello = "kumo 邀请你加入了这个频道。用一两句话跟大家打个招呼，说说你是谁。"
+	exec(`INSERT INTO meta (key, value) VALUES ('moved:own', '1000')`)
+	say := func(ch, author, text string, at int64) {
+		var seq int64
+		s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) + 1 FROM channel_messages WHERE channel = ?`, ch).Scan(&seq)
+		exec(`INSERT INTO channel_messages (channel, seq, author, name, kind, text, data, ref, origin, hop, at, edited_at, gone, said_in) VALUES (?, ?, ?, '', 'user', ?, '', '', '', 0, ?, 0, 0, '')`, ch, seq, author, text, at)
+	}
+	for ch, name := range map[string]string{"gone": hello, "first": "Join Channel And Greet", "spoken": hello, "since": hello, "other": "notes"} {
+		exec(`INSERT INTO channels (id, name, cwd, machine, creator, created_at) VALUES (?, ?, '', '', '', 1)`, ch, name)
+		exec(`INSERT INTO meta (key, value) VALUES (?, ?)`, "own:s-"+ch, ch)
+		exec(`INSERT INTO channel_members (channel, member, triggers, send, seen, joined_at) VALUES (?, ?, '[]', '', 0, 1)`, ch, "agent:s-"+ch)
+		say(ch, "terminal", "[Iridium] #1: "+hello, 10)
+		say(ch, "agent:s-"+ch, "hi", 11)
+	}
+	say("spoken", "someone", "a question", 12)
+	say("since", "terminal", "later", 2000)
+	exec(`UPDATE channel_messages SET text = 'work' WHERE channel = 'other' AND seq = 1`)
+
+	n, err := s.DropGreeted()
+	if err != nil || n != 2 {
+		t.Fatalf("removed %d, %v", n, err)
+	}
+	for ch, want := range map[string]string{"spoken": "", "since": "", "other": "notes"} {
+		var name string
+		var said int
+		if err := s.db.QueryRow(`SELECT name, (SELECT COUNT(*) FROM channel_messages WHERE channel = c.id) FROM channels c WHERE id = ?`, ch).Scan(&name, &said); err != nil || name != want || said < 2 {
+			t.Fatalf("channel %s: name %q, %d messages, %v", ch, name, said, err)
+		}
+	}
+	for _, ch := range []string{"gone", "first"} {
+		var left int
+		s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM channels WHERE id = ?1) + (SELECT COUNT(*) FROM channel_messages WHERE channel = ?1)
+			+ (SELECT COUNT(*) FROM channel_members WHERE channel = ?1) + (SELECT COUNT(*) FROM meta WHERE value = ?1)`, ch).Scan(&left)
+		if left != 0 {
+			t.Fatalf("channel %s: %d rows left", ch, left)
+		}
+	}
+	if n, err := s.DropGreeted(); n != 0 || err != nil {
+		t.Fatalf("again: %d, %v", n, err)
+	}
+}

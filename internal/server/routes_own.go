@@ -17,6 +17,15 @@ import (
 // A move that failed left the database as it was: the daemon starts all the same, and tries
 // again at its next start.
 func MoveOwn(cfg config.Config, m *session.Manager, logf func(string, ...any)) {
+	// And after it, once: the channels it made for the agents that had been added to a channel
+	// are removed (store.DropGreeted).
+	defer func() {
+		if n, err := m.Store().DropGreeted(); err != nil {
+			logf("server: removing the channels made for agents added to a channel: %v", err)
+		} else if n > 0 {
+			logf("server: %d channels made for agents added to a channel removed (the copy before: iridium.db.greeted.bak)", n)
+		}
+	}()
 	d := store.OwnDefaults{Everyone: channel.Everyone, PersonRow: channel.PersonRow, AgentOn: channel.EncodeTriggers(channel.EveryoneOn)}
 	rep, err := m.Store().MoveOwn(d, session.NewChannelID, func(id string) store.OwnInfo {
 		title, cwd, machine := m.Told(id)

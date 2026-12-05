@@ -634,7 +634,8 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 	// itself (a subagent, one no longer on disk): the move of the old sessions (store.MoveOwn) made
 	// one for each that had a record, and they were rows nobody had before (kumo, 2026-12-05).
 	rowless := map[string]bool{}
-	if own, e := m.o.Store.KeptUnder("own:"); e == nil && err == nil {
+	own, e := m.o.Store.KeptUnder("own:")
+	if e == nil && err == nil {
 		row := map[string]bool{}
 		for _, h := range hosted {
 			row[h.id], row[h.discoveredAs()] = true, true
@@ -650,8 +651,22 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 			}
 		}
 	}
+	// Nor a session started for a channel that is in it no longer, with no channel of its own
+	// and no name given: an agent is a member of its channel, no conversation beside it.
+	left := func(s api.Session) bool {
+		sp, in := m.spawned.Load(), m.chanOf.Load()
+		if s.Bare || sp == nil || in == nil || over[s.ID].Name != "" || own["own:"+s.ID] != "" {
+			return false
+		}
+		at := (*sp)(s.ID)
+		if at == nil || at.Channel == "" {
+			return false
+		}
+		_, chans := (*in)(s.ID)
+		return !slices.Contains(chans, at.Channel)
+	}
 	for _, s := range append(found, m.bares()...) {
-		if !seen[s.ID] && !rowless[s.ID] {
+		if !seen[s.ID] && !rowless[s.ID] && !left(s) {
 			o := over[s.ID]
 			s.Name, s.Pinned, s.Workspace, s.Color, s.Order = o.Name, o.Pinned, o.Workspace, api.Color(o.Color), o.Order
 			s.Archived = !vis.Shown(string(s.Agent), s.ID)
