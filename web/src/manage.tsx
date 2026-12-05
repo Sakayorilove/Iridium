@@ -15,10 +15,10 @@ import { ChevronLeft, FolderOpen, Link2, PencilLine, Plus, RefreshCw, Server, X,
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { api } from "./api/client";
 import type { Agent, App, Computer, ExecAgent, Joined, Login, Need, PendingInvite, Role, ServerLink } from "./api/types.gen";
-import { AddComputer, joinCodeAhead, clock, nameError, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
+import { AddComputer, joinCodeAhead, clock, ofWeb, OpenFolder, PasskeyList, passkeysQ, Rename, usePasskeys, revoke, setOwner, systems, useFacePick, useGrant } from "./apps";
 import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
-import { useOffers } from "./offers";
+import { useLinkName, useOffers } from "./offers";
 import { isPair } from "./confirmname";
 import { SecretsPane, secretsQ } from "./credentials";
 import { isSeat } from "./chat/channel/setup";
@@ -47,7 +47,7 @@ import { quotaRead, useQuota, useRefreshQuota } from "./quota";
 import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
-import { errText, toast } from "./toast";
+import { errText, nameError, toast } from "./toast";
 import { agentName, AGENTS, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
@@ -411,14 +411,18 @@ function PairDetail({ c }: { c: Need }) {
   // "双向"), offering the kinds of agent chosen here; none chosen, linked all the same.
   const back = m?.type === "iridium" && !!m.back;
   const { chosen, rows: offerRows } = useOffers();
+  // Another Iridium: what it is called here, chosen here (docs/link.md "名字"); none, the name it asked by.
+  const peer = m?.type === "iridium";
+  const named = useLinkName(c.name ?? "", FIELD_BOX);
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen } : undefined);
+      const name = allow && peer ? named.name : "";
+      const r = await api.answerConfirm(c.id, allow, allow && (back || name) ? { ...(name ? { name } : {}), ...(back ? { offered: chosen } : {}) } : undefined);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
     } catch (e) {
-      toast(t("err.confirm"), { error: true, description: errText(e) });
+      if (!named.refused(e)) toast(t("err.confirm"), { error: true, description: errText(e) });
     } finally {
       setBusy("");
     }
@@ -439,6 +443,12 @@ function PairDetail({ c }: { c: Need }) {
         <Field label={t("manage.pairCode")}>
           <span className="font-mono text-2xl font-semibold tracking-[0.3em] text-ink tabular-nums">{c.code}</span>
         </Field>
+        {peer && (
+          <>
+            <Field label={t("term.name")}>{named.input}</Field>
+            <div className="px-2">{named.said}</div>
+          </>
+        )}
         {m?.login && <Field label={t("manage.logins")}>{m.login.name || m.login.id}</Field>}
         {/* What another Iridium offers (docs/link.md): its logins, approved with it. */}
         {!!m?.logins?.length && (
@@ -895,6 +905,9 @@ function NewApp({ done }: { done: (row?: string) => void }) {
   );
 }
 
+/** A box typed in on a field's line (新建's address and name). */
+const FIELD_BOX = "no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm placeholder:text-ink-3";
+
 /** 新建 of Link: a Link to another Iridium: its address, and the kinds of agent of this one
  *  offered there (none: linked all the same, kumo, 2026-12-05). It pairs there by a code, no
  *  TOKEN copied; who allows it there picks what that Iridium offers here in turn, and both are
@@ -904,16 +917,18 @@ function NewLink({ done }: { done: (row?: string) => void }) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const { chosen, rows: offerRows } = useOffers();
+  // What that Iridium is called here; none, its own name once paired.
+  const named = useLinkName(t("link.ownName"), FIELD_BOX);
   const ready = !!hostOf(url);
   const make = async () => {
     if (!ready) return;
     setBusy(true);
     try {
-      const l = await api.newLink({ url: address(url), offered: chosen });
+      const l = await api.newLink({ url: address(url), offered: chosen, ...(named.name ? { name: named.name } : {}) });
       await qc.invalidateQueries({ queryKey: ["apps"] });
       done(`k:${l.id}`);
     } catch (e) {
-      toast(t("manage.create"), { error: true, description: errText(e) });
+      if (!named.refused(e)) toast(t("manage.create"), { error: true, description: errText(e) });
       setBusy(false);
     }
   };
@@ -928,8 +943,10 @@ function NewLink({ done }: { done: (row?: string) => void }) {
       <Head face={<PeerFace size={40} />} name={t("manage.new")} />
       <Block>
         <Field label={t("manage.endpoint")}>
-          <input autoFocus={fine()} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
+          <input autoFocus={fine()} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={FIELD_BOX} />
         </Field>
+        <Field label={t("term.name")}>{named.input}</Field>
+        <div className="px-2">{named.said}</div>
       </Block>
       <Block title={t("manage.shared")}>
         <div className="px-2">{offerRows}</div>
@@ -998,9 +1015,11 @@ function LinkDetail({ l, peer, theirs }: { l: ServerLink; peer?: App; theirs: Lo
   if (l.code && l.code !== code) setCode(l.code);
   return (
     <div className="flex flex-1 flex-col">
+      {/* Its name here is its app's, this side's to choose (docs/link.md "名字"): renamed as any
+          app is, once it is one. */}
       <Head
         face={<PeerFace src={peer?.avatar} size={40} />}
-        name={l.name}
+        name={peer ? <Name id={peer.id} name={peer.name} /> : l.name}
         figures={
           <span className="flex items-center gap-1.5">
             <LinkState l={l} />

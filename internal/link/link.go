@@ -498,9 +498,8 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 		}
 		m.change(l.ID, true, func(l *Link) {
 			l.Token, l.Pair, l.Back = st.Token, nil, st.Back
-			// B's own name (who allowed it there), not its address's host. B an app here already
-			// keeps the name it has.
-			if n := strings.TrimSpace(st.Name); n != "" && l.App == "" {
+			// B's own name, not its address's host; one named here as it was made, or B an app here already, keeps the name it has.
+			if n := strings.TrimSpace(st.Name); n != "" && l.App == "" && !l.Named {
 				l.Name = n
 			}
 			l.BackOwed = st.LinkBack
@@ -854,15 +853,7 @@ func (m *Manager) showFaces(ctx context.Context, id string, peer bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	// Its own name, as it is now: B calls it by it (one linked under a person's name before is
-	// renamed as it connects).
-	if n, ok := m.local.(interface{ Name() string }); ok && n.Name() != "" && m.faceNew(id+" name", []byte(n.Name())) {
-		body, _ := json.Marshal(map[string]string{"name": n.Name()})
-		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {
-			m.faceLost(id + " name")
-			m.logf("link %s: this Iridium's name at B: %v", id, err)
-		}
-	}
+	// Never its name: what it is called at B is B's to choose (docs/link.md "名字").
 	if img := m.local.Face(); len(img) > 0 && m.faceNew(id+" own", img) {
 		body, _ := json.Marshal(map[string]string{"avatar": base64.StdEncoding.EncodeToString(img)})
 		if err := m.put(ctx, l, "/v1/internal/me/profile", "application/json", body); err != nil {

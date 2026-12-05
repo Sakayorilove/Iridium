@@ -36,7 +36,7 @@ import { Crop } from "./profile";
 import { ItemRow } from "./itemrow";
 import { SecretHere } from "./secret";
 import { Group, Item } from "./rows";
-import { errText, toast, toasts } from "./toast";
+import { errText, nameError, toast, toasts } from "./toast";
 import { AGENTS as AGENT_MARKS, ago, CopyKey, IconKey, own, Switch, Tip, useLongPress, useMenuAt, usePointAnchor, intoView, SureKey, MenuPortal, MENU_ROW } from "./ui";
 import { MenuItems, type MenuItem } from "./sidebar";
 
@@ -57,17 +57,6 @@ export const clock = (ms: number) =>
     minute: "2-digit",
   });
 
-export const nameError = (e: unknown) => {
-  const code =
-    e instanceof ApiError
-      ? (e.body as { nameError?: string } | undefined)?.nameError
-      : undefined;
-  return code === "taken"
-    ? t("me.nameTaken")
-    : code
-      ? t("me.nameBad")
-      : errText(e);
-};
 
 /** A login of ir_web (its logins come with app "" from before 0.2's other apps, or "ir_web"). */
 export const ofWeb = (l: Login) => !l.app || l.app === "ir_web";

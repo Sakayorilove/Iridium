@@ -1139,6 +1139,7 @@ export const zh = {
   "link.connected": "已连接",
   "link.refused": "未配对",
   "link.offered": "可用",
+  "link.ownName": "对方自己的名字",
   "role.deleteSure": "确认删除",
   "channel.archived": "归档",
   "channel.bringBack": "恢复",

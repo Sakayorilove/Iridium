@@ -3,13 +3,52 @@
 // a kind switched on is offered with the roles kept of it, which the other Iridium lists under
 // this one's name beside the kind (the + panel, chat/channel/top.tsx). The same rows where a Link
 // is made (manage.tsx NewLink) and where another Iridium's asking is allowed, which links back
-// (manage.tsx PairDetail, confirms.tsx PairCard).
+// (manage.tsx PairDetail, confirms.tsx PairCard). The other Iridium's name there too (useLinkName).
 import { useState } from "react";
 import type { Agent, ServerLinkOffer } from "./api/types.gen";
 import { useAgents } from "./data";
+import { t } from "./i18n";
 import { useRoles } from "./roles";
+import { Unfold } from "./rows";
+import { badName } from "./toast";
 import { Check } from "lucide-react";
 import { agentName, cn, Logo } from "./ui";
+
+/** What the other Iridium of a Link is called here, typed as the Link is made or another
+ *  Iridium's asking is allowed (docs/link.md "名字"): none typed, hint (what it is called then).
+ *  input, its box; said, why the gate refused it, under it (refused: e was that, said so). */
+export function useLinkName(hint: string, box: string) {
+  const [name, setName] = useState("");
+  const [why, setWhy] = useState("");
+  const [bad, setBad] = useState(false);
+  const input = (
+    <input
+      value={name}
+      maxLength={12}
+      onChange={(e) => (setName(e.target.value), setBad(false))}
+      placeholder={hint}
+      aria-label={t("term.name")}
+      aria-invalid={bad || undefined}
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
+      className={box}
+    />
+  );
+  const said = (
+    <Unfold open={bad}>
+      <p role="alert" className="m-0 text-xs text-err">
+        {why}
+      </p>
+    </Unfold>
+  );
+  const refused = (e: unknown) => {
+    const w = badName(e);
+    if (w) (setWhy(w), setBad(true));
+    return !!w;
+  };
+  return { name: name.trim(), input, said, refused };
+}
 
 /** The kinds of agent here that may be offered, those chosen as a Link's offers, and the rows. */
 export function useOffers() {

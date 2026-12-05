@@ -1139,6 +1139,7 @@ export const en: Dict = {
   "link.connected": "Connected",
   "link.refused": "Not paired",
   "link.offered": "Available",
+  "link.ownName": "Its own name",
   "role.deleteSure": "Confirm delete",
   "channel.archived": "Archived",
   "channel.bringBack": "Bring back",

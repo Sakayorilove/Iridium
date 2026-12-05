@@ -40,6 +40,15 @@ export const errText = (e: unknown) => {
   return e instanceof Error ? e.message : String(e);
 };
 
+/** Why the gate refused a name (bad_name, its nameError) in this page's words; "" another error. */
+export const badName = (e: unknown) => {
+  const code = e instanceof ApiError ? (e.body as { nameError?: string } | undefined)?.nameError : undefined;
+  return code === "taken" ? t("me.nameTaken") : code ? t("me.nameBad") : "";
+};
+
+/** A name refused: why; another error: its words. */
+export const nameError = (e: unknown) => badName(e) || errText(e);
+
 const toastKey = "g-press ml-1 h-7 shrink-0 rounded-full bg-fill px-3 text-xs font-medium hover:g-picked";
 
 /** Progress ring with the percentage inset (spins while the total size is unknown); a visually

@@ -19,7 +19,7 @@ import (
 func pairLink(t *testing.T, a, b *live) *sessions.Remote {
 	t.Helper()
 	var made serverlink.View
-	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "B", URL: b.base, As: "east",
+	a.want(200, "socket", "POST", "/v1/internal/serverlinks", serverlink.NewLink{Name: "Bee", URL: b.base, As: "east",
 		Offered: []serverlink.OfferState{{Login: "helper", Agent: api.AgentClaude}}}, &made)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
