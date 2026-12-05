@@ -258,6 +258,7 @@ func (m *Manager) newHosted(mt meta) *Hosted {
 	h.drv = m.newDriver(mt.Agent, h.onEvent)
 	if mt.Agent == agents.Link {
 		h.farKind = h.farMeta().Kind
+		h.carryMarker(h.farKind) // one relinked by 0.2.107, which left it under its old kind
 	}
 	h.qimages = map[string][]agent.Image{}
 	h.loadQueue()

@@ -100,10 +100,37 @@ func (m *Manager) Relink(id string) error {
 	h.drv = h.m.newDriver(agents.Link, h.onEvent) // no process: nothing holds the old one
 	h.file, h.end, h.said = nil, 0, cached{}
 	h.mu.Unlock()
+	h.carryMarker(mt0Agent)
 	h.logf("revive: run by the Iridium of the computer it ran at, over a link")
 	h.readTranscript()
 	h.publish()
 	return nil
+}
+
+// carryMarker gives h, relinked, the shown marker it had as a session of kind was: the marker is
+// kept by kind and session, and without it h is archived, and in no channel's turns.
+func (h *Hosted) carryMarker(was api.Agent) {
+	if was == "" || was == agents.Link {
+		return
+	}
+	st := h.m.o.Store
+	for _, k := range h.keys() {
+		if _, ok, err := st.ShownRow(string(agents.Link), k); err != nil || ok {
+			continue
+		}
+		r, ok, err := st.ShownRow(string(was), k)
+		if err != nil || !ok {
+			continue
+		}
+		if r.Shown {
+			_, err = st.Show(string(agents.Link), k)
+		} else {
+			err = st.Hide(string(agents.Link), k, r.Size, r.QuietUntil)
+		}
+		if err != nil {
+			h.logf("revive: its shown marker: %v", err)
+		}
+	}
 }
 
 func copyFile(src, dst string) error {

@@ -154,6 +154,10 @@ func TestRelink(t *testing.T) {
 	if m, ok := r.m.MachineOf(id); !ok || m != "" {
 		t.Fatalf("machine %q", m)
 	}
+	// Shown as it was: its marker is kept by kind, and without one it would be archived.
+	if st, err := r.m.State(id); err != nil || st.Archived {
+		t.Fatalf("archived once relinked: %v", err)
+	}
 	at, head := r.m.FarHave(id)
 	if at != int64(len(lines)) || head == "" {
 		t.Fatalf("has %d %q", at, head)
