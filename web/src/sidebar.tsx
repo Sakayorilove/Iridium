@@ -522,7 +522,7 @@ export function Sidebar(p: Props) {
     // A gap after what is open above; folded groups one under another stay close (the user,
     // 2026-11-08).
     const prev = ws[i - 1];
-    const apart = prev ? shown(prev) : loose.length > 0 || (favs.length > 0 && favOpen);
+    const apart = prev ? shown(prev) : favs.length > 0 ? favOpen : loose.length > 0;
     return (
       <div key={w.key} className={apart ? "mt-4" : "mt-1"} role="group">
         {/* A guest's channels given one by one: rows alone, no group's (tree.ts guestTree). */}
@@ -557,10 +557,34 @@ export function Sidebar(p: Props) {
       {p.searching && <div className="flex min-h-0 flex-1 flex-col">{p.search}</div>}
       <div ref={list} {...listDrop()} hidden={p.searching} onScroll={(e) => void (scrolled.current = e.currentTarget.scrollTop)} className="relative min-h-0 flex-1 no-bar overflow-y-auto px-2 pb-3" role="tree" aria-label={t("nav.sessions")}>
         <DropLine list={list} />
-        {/* My favorites, first (favorites.ts): there while it holds any. A session dragged from
+        {/* 需要你's confirmations, first of all (kumo, 2026-12-05: over the favourites, not under
+            them): lined up with the groups' folders, apart from the list as a group is. */}
+        {loose.length > 0 && (
+          <div className="mt-1" role="group">
+            {loose.map((c) => (
+              <Row
+                key={`c:${c.id}`}
+                depth={0}
+                head
+                flip={`c:${c.id}`}
+                onClick={() => p.onConfirm(c)}
+                icon={<ConfirmIcon c={c} size={15} className="text-need" />}
+                label={
+                  <>
+                    {confirmTitle(c)}
+                    {confirmName(c) && <span className="ml-1.5 text-ink-3">{confirmName(c)}</span>}
+                  </>
+                }
+                end={<Lamp status="waiting" />}
+                aria={`${confirmTitle(c)} ${confirmName(c) ?? ""}, ${t("status.needs")}`}
+              />
+            ))}
+          </div>
+        )}
+        {/* My favorites, over the groups (favorites.ts): there while it holds any. A session dragged from
             anywhere onto its row goes first in it, onto one of its rows beside that one. */}
         {mixed && mixed.length > 0 && (
-          <div className="mt-1" role="group">
+          <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
             <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]?.id ?? ""} />
             {favOpen &&
               mixed.map((f) =>
@@ -586,7 +610,7 @@ export function Sidebar(p: Props) {
           </div>
         )}
         {!mixed && favs.length > 0 && (
-          <div className="mt-1" role="group">
+          <div className={loose.length > 0 ? "mt-4" : "mt-1"} role="group">
             <FavHead open={favOpen} onToggle={() => p.toggle(FAV)} first={favs[0]!.id} />
             {favOpen &&
               favs.map((s) => (
@@ -605,29 +629,6 @@ export function Sidebar(p: Props) {
                   place={placeFav}
                 />
               ))}
-          </div>
-        )}
-        {/* 需要你's confirmations: lined up with the groups' folders, apart from the list as a group is. */}
-        {loose.length > 0 && (
-          <div className={favs.length > 0 && favOpen ? "mt-4" : "mt-1"} role="group">
-            {loose.map((c) => (
-              <Row
-                key={`c:${c.id}`}
-                depth={0}
-                head
-                flip={`c:${c.id}`}
-                onClick={() => p.onConfirm(c)}
-                icon={<ConfirmIcon c={c} size={15} className="text-need" />}
-                label={
-                  <>
-                    {confirmTitle(c)}
-                    {confirmName(c) && <span className="ml-1.5 text-ink-3">{confirmName(c)}</span>}
-                  </>
-                }
-                end={<Lamp status="waiting" />}
-                aria={`${confirmTitle(c)} ${confirmName(c) ?? ""}, ${t("status.needs")}`}
-              />
-            ))}
           </div>
         )}
         {p.tree.top.map(group)}

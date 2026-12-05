@@ -62,10 +62,14 @@ func TestCheck(t *testing.T) {
 	if l.URL != "https://b.example.com" || l.Name != "b.example.com" || l.ID == "" || l.Offered[0].Login != "reviewer" || l.Offered[1].Login != "cx" {
 		t.Errorf("checked: %+v", l)
 	}
+	// Nothing offered: a link all the same (kumo, 2026-12-05: two Iridiums paired are linked
+	// both ways, whatever each offers).
+	if l, err := Check(NewLink{URL: "https://b", Token: "t"}); err != nil || len(l.Offered) != 0 {
+		t.Errorf("nothing offered: %+v %v", l, err)
+	}
 	for _, n := range []NewLink{
 		{URL: "ftp://b", Token: "t", Offered: ok.Offered},
 		{URL: "https://b", Token: "a b", Offered: ok.Offered},
-		{URL: "https://b", Token: "t"},
 		{URL: "https://b", Token: "t", Offered: []OfferState{{Login: "x"}}},
 		{URL: "https://b", Token: "t", Offered: []OfferState{{Login: "a/b", Agent: api.AgentClaude}}},
 		{URL: "https://b", Token: "t", Offered: []OfferState{{Agent: api.AgentClaude}, {Agent: api.AgentClaude}}},

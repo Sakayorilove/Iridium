@@ -81,8 +81,10 @@ type Link struct {
 	Local   int64    `json:"local,omitempty"`
 	App     string   `json:"app,omitempty"`
 	Mirrors []Mirror `json:"mirrors,omitempty"`
-	// Back: the logins B offers here in turn, for which B is still owed its TOKEN here.
-	Back []api.PairLogin `json:"back,omitempty"`
+	// BackOwed: B links back, and is still owed its TOKEN here for it; Back: the logins B offers
+	// here in turn (none: linked all the same).
+	BackOwed bool            `json:"backOwed,omitempty"`
+	Back     []api.PairLogin `json:"back,omitempty"`
 }
 
 // View is a link as a route gives it: never its TOKEN. OfferState, an offer and how its login
@@ -118,9 +120,6 @@ func Check(n NewLink) (Link, error) {
 	tok := strings.TrimSpace(n.Token)
 	if strings.ContainsFunc(tok, unicode.IsSpace) {
 		return Link{}, bad("token: the TOKEN of this Iridium's app at B, or none (it pairs there)")
-	}
-	if len(n.Offered) == 0 {
-		return Link{}, bad("offered: at least one {login, role | agent}")
 	}
 	seen := map[string]bool{}
 	var offered []Offer

@@ -12,7 +12,7 @@ import { Tall } from "../../create";
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { LoaderCircle, Mail, Plus, UsersRound } from "lucide-react";
+import { LoaderCircle, Mail, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, AgentChoices, ChannelMembers, Role, Trigger } from "../../api/types.gen";
@@ -99,23 +99,25 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
   return { busy, add };
 }
 
-/** The agents to add, inside a menu (kumo, 2026-11-25): Iridium and Link in one row at its top
- *  (no bar; paged by keys at its ends, kumo 2026-12-01: PagedRow), then the templates (roles) and
- *  the kinds of agent Iridium's computer has (kumo, 2026-12-04: an agent runs there alone). A
- *  template whose kind it lacks is drawn faint and not pressed. */
-/** The tab of the apps beside Iridium's (AddAgents). */
-const APPS = "\u0000apps";
+/** A tab beside Iridium's own (AddAgents): its key at the top (face, name) and what it shows. */
+export type AddTab = { id: string; face: ReactNode; name: string; body: ReactNode };
 
-export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; apps?: ReactNode }) {
+/** The agents to add, inside a menu (kumo, 2026-11-25): one row of keys at its top (no bar; paged
+ *  by keys at its ends, kumo 2026-12-01: PagedRow), Iridium's own first, then the caller's tabs
+ *  (kumo, 2026-12-05: the Bots as one, then each Iridium linked by its name, what it offers right
+ *  under it: never a key over them all, which made a third level). Under Iridium's: the templates
+ *  (roles) and the kinds of agent Iridium's computer has (kumo, 2026-12-04: an agent runs there
+ *  alone). A template whose kind it lacks is drawn faint and not pressed. */
+export function AddAgents({ id, wake, setWake, done, tabs = [] }: { id: string; wake: Wake; setWake: (w: Wake) => void; done?: () => void; tabs?: AddTab[] }) {
   useLang();
   const row = useList()?.find((x) => x.id === id);
   const own = (useSession(id) ?? row)?.machine ?? "";
   const machines = useMachines(true);
   const qc = useQueryClient();
   const [picked, setPicked] = useState("");
-  const onApps = picked === APPS;
-  const m = machines.find((x) => x.id === picked);
-  // The tabs (kumo, 2026-11-25): Iridium's own first, then the apps (the people: 网页, the Bots).
+  // The tab picked; one gone since (its link taken away), Iridium's own.
+  const tab = tabs.find((x) => x.id === picked);
+  const m = machines.find((x) => x.id === (tab ? "" : picked));
   const host = machines.find((x) => !x.id);
   const waking = { wake, setWake };
   const info = useQuery(agentsQ).data;
@@ -138,32 +140,34 @@ export function AddAgents({ id, wake, setWake, done, apps }: { id: string; wake:
   useEffect(() => roles.forEach((r) => r.avatar && figAhead({ key: r.id, src: r.avatar })), [roles]);
   return (
     <>
-      {apps && (
+      {tabs.length > 0 && (
         // As wide as the menu is without it: the row pages (PagedRow), it does not widen the menu.
         // Room round the keys for a picked one's hairline and shadow, which a scroller clips (kumo,
         // 2026-11-30): padded, and as much taken back outside.
         <PagedRow className="-mx-1 -mt-1 w-0 min-w-[calc(100%+0.5rem)]" row="gap-1 px-1 pt-1 pb-2" picked={picked}>
           {host && (
-            <button type="button" aria-pressed={picked === ""} onClick={() => setPicked("")} className={CHIP} {...ahead(intend)}>
+            <button type="button" aria-pressed={!tab} onClick={() => setPicked("")} className={CHIP} {...ahead(intend)}>
               <MachineFace m={host} size={14} />
               <span className="max-w-32 truncate">{t("term.local")}</span>
             </button>
           )}
-          {apps && (
-            <button type="button" aria-pressed={onApps} onClick={() => setPicked(APPS)} className={CHIP}>
-              <UsersRound size={14} />
-              <span className="max-w-32 truncate">{t("channel.app")}</span>
+          {tabs.map((x) => (
+            <button key={x.id} type="button" aria-pressed={tab?.id === x.id} onClick={() => setPicked(x.id)} className={CHIP}>
+              {x.face}
+              <span className="max-w-32 truncate">{x.name}</span>
             </button>
-          )}
+          ))}
         </PagedRow>
       )}
-      {/* The tab picked: the apps, or Iridium's roles with the kinds right under them. The panel as tall as what it shows,
+      {/* The tab picked: its own rows, or Iridium's roles with the kinds right under them. The panel as tall as what it shows,
           gliding as another tab is picked (kumo, 2026-12-03: it may change; three faces, then a
           gap, then the kinds). Its clip a little wider than its rows: a raised row's shadow at
           its edges kept. */}
       <Tall className="-mx-1.5 px-1.5">
-        {onApps && apps ? (
-          <div className="flex min-w-0 flex-col">{apps}</div>
+        {tab ? (
+          <div key={tab.id} className="g-stagger flex min-w-0 flex-col">
+            {tab.body}
+          </div>
         ) : (
           <div className="flex min-w-0 flex-col">
             {shown.map((r, i) => (

@@ -47,7 +47,7 @@ import { type ManageTab } from "./route";
 import { showSecret, useSecret } from "./secrets";
 import { useConfirms } from "./store";
 import { errText, toast } from "./toast";
-import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, ServerFace, SureKey, Switch, Tip } from "./ui";
+import { agentName, ago, Avatar, AvatarKey, cn, CopyKey, FaceChangeOver, fine, IconKey, Logo, PeerFace, ServerFace, SureKey, Switch, Tip } from "./ui";
 import { useQuery } from "./api/query";
 import { BotWarning, FolderPicker, GuestField, GuestLines, NOTHING, sendable, useGuest, type Given } from "./guest";
 import { Row as ListRow } from "./sidebar";
@@ -75,6 +75,7 @@ function useWide() {
 const NEW_INVITE = "new:invite";
 const NEW_COMPUTER = "new:computer";
 const NEW_APP = "new:app";
+const NEW_LINK = "new:link";
 const IR = "ir";
 
 export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: ThemePref; setTheme: (v: ThemePref) => void }) {
@@ -101,7 +102,12 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   // The Links out to other Iridiums (docs/link.md): each a row of its own; the other Iridium as
   // an app here is that row, not one more.
   const links = manages ? (data?.links ?? []) : [];
-  const apps = manages ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host && !links.some((l) => l.app === a.id)) : [];
+  const others = manages ? (data?.apps ?? []).filter((a) => !isComputer(a) && !a.web && !a.host && !links.some((l) => l.app === a.id)) : [];
+  // Link is the Iridiums alone, Satori the Bots (kumo, 2026-12-05: not one group of both). An
+  // Iridium that is an app here with no Link of this one's (it linked here before there were
+  // Links both ways, or the Link was taken away) is among the Links.
+  const peers = others.filter((a) => a.type === "iridium");
+  const apps = others.filter((a) => a.type !== "iridium");
   const invites = manages ? (data?.invites ?? []) : [];
   const appLogins = (id: string) => (data?.logins ?? []).filter((l) => l.app === id);
   // The row a part of the old routes (#/settings/apps …, a need's) stands for.
@@ -131,7 +137,7 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
   const [k, id] = at.startsWith("new:") || at === IR ? [at, ""] : [at.slice(0, 1), at.slice(2)];
   const login = k === "l" ? logins.find((l) => l.id === id) : undefined;
   const invite = k === "i" ? invites.find((i) => i.id === id) : undefined;
-  const app = k === "p" ? apps.find((a) => a.id === id) : undefined;
+  const app = k === "p" ? others.find((a) => a.id === id) : undefined;
   const link = k === "k" ? links.find((l) => l.id === id) : undefined;
   const computer = k === "c" ? computers.find((a) => a.id === id) : undefined;
   const agent = k === "a" && manages ? infos.find((x) => x.agent === id)?.agent : undefined;
@@ -180,8 +186,16 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       {manages && (
         <Group title={t("manage.apps")}>
           {links.map((l) => (
-            <Row key={l.id} id={`k:${l.id}`} face={<Avatar src={peerOf(l, data?.apps)?.avatar} name={l.name} size={FACE} />} name={l.name} line={<LinkState l={l} />} on={lit === `k:${l.id}`} onClick={() => choose(`k:${l.id}`)} />
+            <Row key={l.id} id={`k:${l.id}`} face={<PeerFace src={peerOf(l, data?.apps)?.avatar} size={FACE} />} name={l.name} line={<LinkState l={l} />} on={lit === `k:${l.id}`} onClick={() => choose(`k:${l.id}`)} />
           ))}
+          {peers.map((a) => (
+            <Row key={a.id} id={`p:${a.id}`} face={<PeerFace src={a.avatar} size={FACE} />} name={a.name} line={<Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />} on={lit === `p:${a.id}`} onClick={() => choose(`p:${a.id}`)} />
+          ))}
+          <AddRow id={NEW_LINK} label={t("manage.new")} on={at === NEW_LINK} onClick={() => choose(NEW_LINK)} />
+        </Group>
+      )}
+      {manages && (
+        <Group title="Satori">
           {apps.map((a) => {
             const n = appLogins(a.id).length;
             return <Row key={a.id} id={`p:${a.id}`} face={<Avatar src={a.avatar} name={a.name} size={FACE} />} name={a.name} line={n > 1 ? t("apps.loginCount", { n }) : <Seen online={a.online} at={a.lastSeenAt || a.createdAt || 0} />} on={lit === `p:${a.id}`} onClick={() => choose(`p:${a.id}`)} />;
@@ -207,6 +221,8 @@ export function ManagePage({ tab, theme, setTheme }: { tab: ManageTab; theme: Th
       <IrDetail theme={theme} setTheme={setTheme} publicOpen={tab === "public"} host={host} unowned={unowned} joined={manages ? (data?.joined ?? []) : []} open={(id) => choose(`c:${id}`)} add={me?.host && !me.login ? addComputer : undefined} />
     ) : at === NEW_APP ? (
       <NewApp done={(made) => choose(made ?? "")} />
+    ) : at === NEW_LINK ? (
+      <NewLink done={(made) => choose(made ?? "")} />
     ) : at === NEW_INVITE ? (
       <NewInvite done={(made) => setSel(made ? `i:${made}` : "")} />
     ) : at === NEW_COMPUTER ? (
@@ -390,10 +406,14 @@ function NeedDetail({ c }: { c: Need }) {
 function PairDetail({ c }: { c: Need }) {
   const m = c.pair;
   const [busy, setBusy] = useState<"" | "allow" | "deny">("");
+  // Another Iridium that said where it is: allowed, this one links back to it (docs/link.md
+  // "双向"), offering the kinds of agent chosen here; none chosen, linked all the same.
+  const back = m?.type === "iridium" && !!m.back;
+  const { chosen, rows: offerRows } = useOffers();
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const r = await api.answerConfirm(c.id, allow);
+      const r = await api.answerConfirm(c.id, allow, allow && back ? { offered: chosen } : undefined);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? c.name ?? "" }) : t("toast.denied"));
     } catch (e) {
@@ -425,8 +445,13 @@ function PairDetail({ c }: { c: Need }) {
             <span className="min-w-0 truncate">{m.logins.map((l) => l.name || l.id).join("  ")}</span>
           </Field>
         )}
-        {!m?.os && <BotWarning here={!!m?.hostHome} className="pb-2" />}
+        {!m?.os && !back && <BotWarning here={!!m?.hostHome} className="pb-2" />}
       </Block>
+      {back && (
+        <Block title={t("manage.shared")}>
+          <div className="px-2">{offerRows}</div>
+        </Block>
+      )}
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey disabled={!!busy} onClick={() => void answer(false)}>
           {t("ask.deny")}
@@ -816,32 +841,21 @@ function PasskeysFold({ login }: { login: Login }) {
 }
 
 
-/** A new app made by hand (kumo, 2026-12-02): its name, 创建; made, its row chosen, its address and
- *  TOKEN shown there once (AppToken). */
-/** What 新建 of the Links makes: a Bot (an app made here by a name, its TOKEN for the Bot's
- *  adapter), or a Link out to another Iridium (its address, and the agents of this one offered
- *  there: it pairs there by a code, no TOKEN copied). done: the row made ("p:…", "k:…"). */
+/** 新建 of Satori: a Satori Bot, an app made here by a name, its TOKEN for the Bot's adapter
+ *  (kumo, 2026-12-02); made, its row chosen, its address and TOKEN shown there once (AppToken).
+ *  done: the row made ("p:…"). */
 function NewApp({ done }: { done: (row?: string) => void }) {
   const qc = useQueryClient();
-  const [kind, setKind] = useState<"bot" | "iridium">("bot");
   const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  // What is offered there: the kinds of agent here (offers.tsx).
-  const { chosen, rows: offerRows } = useOffers();
   // Its face, picked (and cropped) before it is made: given to it as it is made.
   const [face, setFace] = useState<{ blob: Blob; url: string } | null>(null);
   const pick = useFacePick(async (b) => setFace((old) => (old && URL.revokeObjectURL(old.url), { blob: b, url: URL.createObjectURL(b) })));
-  const ready = kind === "bot" ? !!name.trim() : !!url.trim() && chosen.length > 0;
+  const ready = !!name.trim();
   const make = async () => {
     if (!ready) return;
     setBusy(true);
     try {
-      if (kind === "iridium") {
-        const l = await api.newLink({ url: address(url), offered: chosen });
-        await qc.invalidateQueries({ queryKey: ["apps"] });
-        return done(`k:${l.id}`);
-      }
       // A face still being cropped: as it is framed (not lost for want of 完成).
       const avatar = (await pick.finish()) ?? face?.blob;
       const tok = await api.makeApp(name.trim());
@@ -850,7 +864,7 @@ function NewApp({ done }: { done: (row?: string) => void }) {
       await qc.invalidateQueries({ queryKey: ["apps"] });
       done(`p:${tok.app.id}`);
     } catch (e) {
-      toast(t("manage.create"), { error: true, description: kind === "bot" ? nameError(e) : errText(e) });
+      toast(t("manage.create"), { error: true, description: nameError(e) });
       setBusy(false);
     }
   };
@@ -862,36 +876,62 @@ function NewApp({ done }: { done: (row?: string) => void }) {
         void make();
       }}
     >
-      <Head
-        face={kind === "bot" ? <AvatarKey label={t("term.avatar")} onClick={pick.open} src={face?.url} name={name.trim() || "?"} size={40} /> : <Avatar name={hostOf(url) || "?"} size={40} />}
-        name={t("manage.new")}
-        keys={
-          <Pills
-            label={t("manage.kind")}
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: "bot", label: "Bot" },
-              { value: "iridium", label: "Iridium" },
-            ]}
-          />
-        }
-      />
+      <Head face={<AvatarKey label={t("term.avatar")} onClick={pick.open} src={face?.url} name={name.trim() || "?"} size={40} />} name="Satori Bot" />
       {pick.crop}
       {pick.input}
       <Block>
-        <Unfold open={kind === "bot"}>
-          <Field label={t("term.name")}>
-            <input autoFocus={fine()} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
-          </Field>
-        </Unfold>
-        <Unfold open={kind === "iridium"}>
-          <Field label={t("manage.endpoint")}>
-            <input value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
-          </Field>
-          <span className="block px-2 pt-2 text-[11px] leading-4 text-ink-4">{t("manage.agents")}</span>
-          <div className="px-2">{offerRows}</div>
-        </Unfold>
+        <Field label={t("term.name")}>
+          <input autoFocus={fine()} value={name} maxLength={32} onChange={(e) => setName(e.target.value)} aria-label={t("term.name")} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
+        </Field>
+      </Block>
+      <div className="flex justify-end gap-2 pt-3">
+        <SecondKey onClick={() => done()}>{t("me.cancel")}</SecondKey>
+        <MainKey type="submit" busy={busy} disabled={!ready}>
+          {t("manage.create")}
+        </MainKey>
+      </div>
+    </form>
+  );
+}
+
+/** 新建 of Link: a Link to another Iridium: its address, and the kinds of agent of this one
+ *  offered there (none: linked all the same, kumo, 2026-12-05). It pairs there by a code, no
+ *  TOKEN copied; who allows it there picks what that Iridium offers here in turn, and both are
+ *  linked. done: the row made ("k:…"). */
+function NewLink({ done }: { done: (row?: string) => void }) {
+  const qc = useQueryClient();
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { chosen, rows: offerRows } = useOffers();
+  const ready = !!hostOf(url);
+  const make = async () => {
+    if (!ready) return;
+    setBusy(true);
+    try {
+      const l = await api.newLink({ url: address(url), offered: chosen });
+      await qc.invalidateQueries({ queryKey: ["apps"] });
+      done(`k:${l.id}`);
+    } catch (e) {
+      toast(t("manage.create"), { error: true, description: errText(e) });
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="flex flex-col"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void make();
+      }}
+    >
+      <Head face={<PeerFace size={40} />} name={t("manage.new")} />
+      <Block>
+        <Field label={t("manage.endpoint")}>
+          <input autoFocus={fine()} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={t("manage.endpoint")} placeholder="https://" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="no-ring h-9 w-full min-w-0 rounded-md bg-fill px-2.5 text-sm" />
+        </Field>
+      </Block>
+      <Block title={t("manage.shared")}>
+        <div className="px-2">{offerRows}</div>
       </Block>
       <div className="flex justify-end gap-2 pt-3">
         <SecondKey onClick={() => done()}>{t("me.cancel")}</SecondKey>
@@ -953,7 +993,7 @@ function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
   return (
     <div className="flex flex-1 flex-col">
       <Head
-        face={<Avatar src={peer?.avatar} name={l.name} size={40} />}
+        face={<PeerFace src={peer?.avatar} size={40} />}
         name={l.name}
         figures={
           <span className="flex items-center gap-1.5">
@@ -986,7 +1026,7 @@ function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
           kind of agent under Agent. */}
       {[
         { title: t("manage.roles"), list: l.offered.filter((o) => !!o.role) },
-        { title: t("manage.agents"), list: l.offered.filter((o) => !o.role) },
+        { title: t("manage.shared"), list: l.offered.filter((o) => !o.role) },
       ]
         .filter((g) => g.list.length > 0)
         .map((g) => (

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -642,7 +643,7 @@ func (s *Server) answerNeed(w http.ResponseWriter, r *http.Request) {
 		// The TOKEN goes to the asker alone, by its request; the person never sees it.
 		var tok *api.Token
 		if tok, err = s.pairAllowed(cf, a, pairerOf(c)); err == nil {
-			s.pairBacked(cf, a, tok.App.ID)
+			s.pairBacked(cf, a, tok.App.ID, cmp.Or(personName(c.Name), s.ownName()))
 			s.pairToken(id, tok.Token, tok.Login)
 			st.Name = tok.App.Name
 		}

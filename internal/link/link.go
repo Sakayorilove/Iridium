@@ -225,14 +225,32 @@ func (m *Manager) List() []View {
 }
 
 // Add keeps l (Check's) and runs it: its view. What this Iridium says from now on is what it
-// hears of the mirrors.
+// hears of the mirrors. A link there was to the same address is replaced by it: B as an app here
+// and the mirrors stay the new link's (linked again, B is the same Iridium: not a second app of
+// its name, not a second channel for each of its channels).
 func (m *Manager) Add(l Link) (View, error) {
 	l.Local = m.local.Last()
 	m.mu.Lock()
+	was := slices.Clone(m.links)
+	if i := slices.IndexFunc(m.links, func(o Link) bool { return o.URL == l.URL }); i >= 0 {
+		old := m.links[i]
+		if l.App == "" {
+			l.App = old.App
+		}
+		if l.App == old.App {
+			l.Mirrors, l.SN = old.Mirrors, old.SN
+		}
+		if stop := m.run[old.ID]; stop != nil {
+			stop()
+		}
+		delete(m.run, old.ID)
+		delete(m.status, old.ID)
+		m.links = slices.Delete(slices.Clone(m.links), i, i+1)
+	}
 	m.links = append(m.links, l)
 	err := save(m.path, m.links)
 	if err != nil {
-		m.links = m.links[:len(m.links)-1]
+		m.links = was
 		m.mu.Unlock()
 		return View{}, err
 	}
@@ -478,7 +496,16 @@ func (m *Manager) pairAfter(ctx context.Context, l Link) error {
 		if st.Token == "" {
 			return errors.New("B allowed the pairing and gave no TOKEN")
 		}
-		m.change(l.ID, true, func(l *Link) { l.Token, l.Pair, l.Back = st.Token, nil, st.Back })
+		m.change(l.ID, true, func(l *Link) {
+			l.Token, l.Pair, l.Back = st.Token, nil, st.Back
+			// B's own name (who allowed it there), not its address's host; one before v0.2.98
+			// says none. B an app here already keeps the name it has.
+			if n := strings.TrimSpace(st.Name); n != "" && l.App == "" {
+				l.Name = n
+			}
+			// One of v0.2.97 said only the logins.
+			l.BackOwed = st.LinkBack || len(st.Back) > 0
+		})
 		m.changed()
 		if m.OnTokens != nil {
 			m.OnTokens()
@@ -815,13 +842,14 @@ func (m *Manager) askLogins(ctx context.Context, id string) {
 	}
 }
 
-// backOwed hands B the TOKEN it links back with, where link id's pairing was allowed with logins
-// B offers here in turn (docs/link.md "双向"): B is made an app here with a TOKEN, those logins
-// approved, and told it over this link's own TOKEN. B not reached: owed still, tried at the next
+// backOwed hands B the TOKEN it links back with, where link id's pairing was allowed by an
+// Iridium that links back (docs/link.md "双向"): B is made an app here with a TOKEN, the logins
+// it offers here in turn approved (none: linked all the same), and told it over this link's own
+// TOKEN. B not reached: owed still, tried at the next
 // dial; B refusing it (it forgot what it offered: restarted since): not owed any more.
 func (m *Manager) backOwed(ctx context.Context, id string) {
 	l, ok := m.get(id)
-	if !ok || len(l.Back) == 0 || l.Token == "" {
+	if !ok || !l.BackOwed || l.Token == "" {
 		return
 	}
 	app, tok, err := m.local.Back(l.App, l.Name, l.Back)
@@ -846,7 +874,7 @@ func (m *Manager) backOwed(ctx context.Context, id string) {
 	} else {
 		m.logf("link %s: B links back as %d logins", id, len(l.Back))
 	}
-	m.change(id, true, func(l *Link) { l.Back = nil })
+	m.change(id, true, func(l *Link) { l.BackOwed, l.Back = false, nil })
 	m.changed()
 }
 

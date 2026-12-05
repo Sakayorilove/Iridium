@@ -6,7 +6,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "../../api/query";
-import { Archive, Check, PencilLine, Plus, Users } from "lucide-react";
+import { Archive, Check, PencilLine, Plus, Users, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../../api/client";
 import type { Agent, ChannelMember, ChannelMembers, Login, Script, Viewer } from "../../api/types.gen";
@@ -17,7 +17,7 @@ import { useCarried, useList } from "../../store";
 import { HERE } from "../choices";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, ServerFace, Tip, MenuPortal } from "../../ui";
+import { agentName, AGENTS, Avatar, cn, Logo, PeerFace, ServerFace, Tip, MenuPortal } from "../../ui";
 import { openEdit } from "./editing";
 import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
@@ -374,6 +374,9 @@ function Invite({ id, done }: { id: string; done: () => void }) {
   );
 }
 
+/** The tab of the Bots in the + panel (AddAgents). */
+const BOTS = "\u0000bots";
+
 /** 邀请's rows: in the +'s own panel (Invite), or a page of the members' list on a phone. */
 function InviteBody({ id, done }: { id: string; done: () => void }) {
   const qc = useQueryClient();
@@ -410,21 +413,29 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
   // it; one added after, only its @. As the panel opens; a press changes it.
   const [picked, setWake] = useState<Wake | null>(null);
   const wake: Wake = picked ?? ((members?.members ?? []).some((m) => m.session) ? "at" : "self");
-  const loginRows = (app: string) => (
+  // all: 全部 at their head (a Bot's logins; an Iridium's are its agents, each its own row).
+  const loginRows = (app: string, all = true) => (
     <>
-      <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me, apart))} className={ITEM}>
-        {check(hasApp(people, app))}
-        <span className="flex-1 font-medium">{t("channel.everyone")}</span>
-      </Menu.Item>
+      {all && (
+        <Menu.Item closeOnClick={false} disabled={members?.me === appAll(app)} onClick={() => setPeople(pressApp(people, ids, idsOf, app, members?.me, apart))} className={ITEM}>
+          {check(hasApp(people, app))}
+          <span className="flex-1 font-medium">{t("channel.everyone")}</span>
+        </Menu.Item>
+      )}
       {shown(app).map((l) => (
         <Menu.Item key={l.id} closeOnClick={false} disabled={members?.me === loginOf(app, l.id) || (apart(loginOf(app, l.id)) && byGroup(l))} onClick={() => (apart(loginOf(app, l.id)) ? entry(l) : setPeople(pressLogin(people, ids, idsOf, app, l.id, members?.me, apart)))} className={ITEM}>
           {check(isIn(app, l))}
-          <Avatar src={l.avatar} name={l.name} size={16} />
-          <span className="min-w-0 flex-1 truncate">{l.name}</span>
+          {/* An Iridium's login named as a kind of agent is that kind offered: its mark and name. */}
+          {!all && !l.avatar && AGENTS.includes(l.name as Agent) ? <Logo agent={l.name as Agent} size={16} /> : <Avatar src={l.avatar} name={l.name} size={16} />}
+          <span className="min-w-0 flex-1 truncate">{!all && AGENTS.includes(l.name as Agent) ? agentName(l.name as Agent) : l.name}</span>
         </Menu.Item>
       ))}
     </>
   );
+  // The tabs beside Iridium's own (kumo, 2026-12-05): the Bots (and 网页) as one, then each
+  // Iridium linked that offers something, by its name.
+  const bots = apps.filter((a) => a.type !== "iridium");
+  const peers = apps.filter((a) => a.type === "iridium" && shown(a.id).length > 0);
   // In the phone's layout no menu beside a row (kumo, 2026-11-25): pressed, what it would open is
   // the panel's next page, pushed in (Paged), 返回 at its head.
   return (
@@ -433,23 +444,30 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
       wake={wake}
       setWake={setWake}
       done={done}
-      apps={
-        apps.length > 0 ? (
-          <>
-            {apps.map((a) => {
-            // Ir-Web's logins are Iridium's own, through a browser: named and faced as it (kumo, 2026-12-03).
-            const name = a.web ? "Iridium" : a.name;
-            const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
-            const icon = a.web ? <ServerFace size={16} /> : <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
-            return (
-              <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
-                {loginRows(a.id)}
-              </Sub>
-            );
-          })}
-          </>
-        ) : undefined
-      }
+      tabs={[
+        ...(bots.length > 0
+          ? [
+              {
+                id: BOTS,
+                face: <UsersRound size={14} />,
+                name: t("channel.app"),
+                body: bots.map((a) => {
+                  // Ir-Web's logins are Iridium's own, through a browser: named and faced as it (kumo, 2026-12-03).
+                  const name = a.web ? "Iridium" : a.name;
+                  const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
+                  const icon = a.web ? <ServerFace size={16} /> : <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
+                  return (
+                    <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
+                      {loginRows(a.id)}
+                    </Sub>
+                  );
+                }),
+              },
+            ]
+          : []),
+        // An Iridium linked: a tab of its own by its name, what it offers the rows under it.
+        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} />, name: a.name, body: loginRows(a.id, false) })),
+      ]}
     />
   );
 }

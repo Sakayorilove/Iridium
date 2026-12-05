@@ -494,14 +494,14 @@ function PairCard({ c }: { c: Need }) {
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [leaving, setLeaving] = useState(false);
   // Another Iridium that said where it is: allowed, this one links back to it, offering what is
-  // chosen here (docs/link.md "双向"); nothing chosen, nothing offered.
+  // chosen here (docs/link.md "双向"); nothing chosen, linked all the same.
   const back = c.pair?.type === "iridium" && !!c.pair.back;
   const { chosen, rows: offerRows } = useOffers();
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
       const name = update && asNew ? newName.trim() : "";
-      const r = await api.answerConfirm(c.id, allow, allow ? { ...(name ? { name } : {}), ...(back && chosen.length ? { offered: chosen } : {}) } : undefined);
+      const r = await api.answerConfirm(c.id, allow, allow ? { ...(name ? { name } : {}), ...(back ? { offered: chosen } : {}) } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? (name || c.name) ?? "" }) : t("toast.denied"));
@@ -549,7 +549,7 @@ function PairCard({ c }: { c: Need }) {
             {m?.login && <p className="m-0 text-xs text-ink-3">{t("confirm.pairLogin", { login: m.login.name || m.login.id })}</p>}
             {back && (
               <>
-                <span className="text-[11px] leading-4 text-ink-4">{t("confirm.offerBack")}</span>
+                <span className="text-[11px] leading-4 text-ink-4">{t("manage.shared")}</span>
                 {offerRows}
               </>
             )}

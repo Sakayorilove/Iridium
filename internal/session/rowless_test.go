@@ -1,0 +1,43 @@
+package session
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/config"
+)
+
+type fixedFound []api.Session
+
+func (f fixedFound) Sessions(context.Context) ([]api.Session, error) { return f, nil }
+
+// A channel made for a session with no row of its own (a subagent, one gone from disk) is no row
+// either: the move of the old sessions made one for each (v0.2.97), listed as folders nobody had.
+func TestRowlessOwnChannels(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(_ *config.Config, o *Options) {
+		o.Discovery = fixedFound{{ID: "plain", Agent: api.AgentClaude}, {ID: "agent-sub", Agent: api.AgentClaude, Subagent: true, Parent: "plain"}}
+	})
+	for s, ch := range map[string]string{"plain": "ch-plain", "agent-sub": "ch-sub", "gone": "ch-gone"} {
+		if err := r.store.SetOwnChannel(s, ch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.m.SetBare(func() []api.Session {
+		return []api.Session{{ID: "ch-plain"}, {ID: "ch-sub"}, {ID: "ch-gone"}, {ID: "ch-made"}}
+	}, func(string) (api.Session, bool) { return api.Session{}, false })
+	list, err := r.m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, s := range list {
+		ids = append(ids, s.ID)
+	}
+	slices.Sort(ids)
+	if want := []string{"agent-sub", "ch-made", "ch-plain", "plain"}; !slices.Equal(ids, want) {
+		t.Errorf("listed %v, want %v", ids, want)
+	}
+}

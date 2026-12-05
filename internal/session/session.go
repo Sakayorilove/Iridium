@@ -618,9 +618,26 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 			m.o.Logf("session: discovery: %v", err)
 		}
 	}
-	// And the channels that are no session's (SetBare).
+	// And the channels that are no session's (SetBare). Not one made for a session that has no row
+	// itself (a subagent, one no longer on disk): the move of the old sessions (store.MoveOwn) made
+	// one for each that had a record, and they were rows nobody had before (kumo, 2026-12-05).
+	rowless := map[string]bool{}
+	if own, e := m.o.Store.KeptUnder("own:"); e == nil && err == nil {
+		row := map[string]bool{}
+		for _, h := range hosted {
+			row[h.id], row[h.discoveredAs()] = true, true
+		}
+		for _, s := range found {
+			row[s.ID] = row[s.ID] || !s.Subagent
+		}
+		for k, ch := range own {
+			if !row[strings.TrimPrefix(k, "own:")] {
+				rowless[ch] = true
+			}
+		}
+	}
 	for _, s := range append(found, m.bares()...) {
-		if !seen[s.ID] {
+		if !seen[s.ID] && !rowless[s.ID] {
 			o := over[s.ID]
 			s.Name, s.Pinned, s.Workspace, s.Color, s.Order = o.Name, o.Pinned, o.Workspace, api.Color(o.Color), o.Order
 			s.Archived = !vis.Shown(string(s.Agent), s.ID)

@@ -1384,7 +1384,8 @@ export interface NeedAnswer {
   name?: string;
   /**
    * Offered: app_join, app_update of another Iridium that said where it is (PairRequest.Back):
-   * what this Iridium offers there in turn (docs/link.md "双向"); none: nothing, one way.
+   * what this Iridium offers there in turn (docs/link.md "双向"); none: nothing offered, linked
+   * back all the same.
    */
   offered?: ServerLinkOffer[];
   /**
@@ -1531,9 +1532,16 @@ export interface PairState {
    */
   login?: string;
   /**
-   * Back: allowed, the logins the Iridium that allowed it offers in turn: it links back with
-   * the TOKEN it is handed for them (POST /v1/internal/pair/back).
+   * LinkBack: allowed, the Iridium that allowed it links back (docs/link.md "双向"): it is
+   * handed a TOKEN for that (POST /v1/internal/pair/back). Back: the logins it offers in turn
+   * (none: linked all the same).
    */
+  linkBack?: boolean;
+  /**
+   * Name: allowed by an Iridium, what it is called: who allowed it there (kumo, 2026-12-05: an
+   * Iridium is named as a person is, never by its address).
+   */
+  name?: string;
   back?: PairLogin[];
 }
 /**

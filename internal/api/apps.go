@@ -483,7 +483,8 @@ type NeedAnswer struct {
 	// Name: app_join, app_update allowed as a new app by this name in place of the one asked for.
 	Name string `json:"name,omitempty"`
 	// Offered: app_join, app_update of another Iridium that said where it is (PairRequest.Back):
-	// what this Iridium offers there in turn (docs/link.md "双向"); none: nothing, one way.
+	// what this Iridium offers there in turn (docs/link.md "双向"); none: nothing offered, linked
+	// back all the same.
 	Offered []ServerLinkOffer `json:"offered,omitempty"`
 	// Guest, Channels: invite, the login it makes (Guest not said: a guest, with Need.Channels).
 	Guest    *bool    `json:"guest,omitempty"`
@@ -605,8 +606,13 @@ type PairState struct {
 	Token  string `json:"token,omitempty"`
 	// Login: allowed, the ID Iridium gave the login it asked for (its name what it asked).
 	Login string `json:"login,omitempty"`
-	// Back: allowed, the logins the Iridium that allowed it offers in turn: it links back with
-	// the TOKEN it is handed for them (POST /v1/internal/pair/back).
+	// LinkBack: allowed, the Iridium that allowed it links back (docs/link.md "双向"): it is
+	// handed a TOKEN for that (POST /v1/internal/pair/back). Back: the logins it offers in turn
+	// (none: linked all the same).
+	LinkBack bool `json:"linkBack,omitempty"`
+	// Name: allowed by an Iridium, what it is called: who allowed it there (kumo, 2026-12-05: an
+	// Iridium is named as a person is, never by its address).
+	Name string      `json:"name,omitempty"`
 	Back []PairLogin `json:"back,omitempty"`
 }
 

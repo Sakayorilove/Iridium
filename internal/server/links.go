@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,7 +49,9 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		if l.Token == "" {
 			// It pairs at B, by this Iridium's name there: the one given, else its own.
-			l.As = appName(cmp.Or(l.As, s.ownName()))
+			// Its own: who makes the link (kumo, 2026-12-05: an Iridium is named as a person is,
+			// never by its address); nobody named (the host's ir), its address's host.
+			l.As = appName(cmp.Or(l.As, personName(callerOf(r).Name), s.ownName()))
 		}
 		v, err := s.links.Add(l)
 		if err != nil {
@@ -86,14 +87,19 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 	}))
 }
 
-// ownName is what this Iridium is called at another: its public address's host, else this
-// machine's name.
+// ownName is what this Iridium is called at another where no person is named (the host's ir, its
+// own window): this machine's name, never its address (kumo, 2026-12-05).
 func (s *Server) ownName() string {
-	if u, err := url.Parse(s.origin()); err == nil && u.Hostname() != "" {
-		return u.Hostname()
-	}
 	h, _ := os.Hostname()
 	return cmp.Or(h, "Iridium")
+}
+
+// personName is name unless it is the host's, which names no person.
+func personName(name string) string {
+	if name == gate.HostName {
+		return ""
+	}
+	return name
 }
 
 // checkOffers: each offer is a kept role here, or a kind of agent this Iridium runs.
@@ -145,6 +151,12 @@ func (x linkLocal) Peer(app, name string) (string, error) {
 		}
 	}
 	base := appName(name)
+	// Linked before, its link taken away since (the app stays): the same Iridium, not a second
+	// app of its name ("ir.otae.cc2", 2026-12-05).
+	if info, ok := g.Find(base); ok && info.Kind == gate.KindChannel && info.Type == linkAppType &&
+		!slices.ContainsFunc(x.s.links.List(), func(l serverlink.View) bool { return l.App == info.ID }) {
+		return info.ID, nil
+	}
 	var err error
 	for i := 1; i < 10; i++ {
 		n := base

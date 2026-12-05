@@ -62,6 +62,8 @@ type pairReq struct {
 	taken  bool
 	direct bool            // paired by a join code (joincode.go): no need was asked, allowed from the first
 	back   []api.PairLogin // once allowed, the logins this Iridium offers the asker in turn
+	linked bool            // once allowed, this Iridium links back to the asker
+	name   string          // once allowed, who allowed it: what this Iridium is called at the asker
 }
 
 func newPairs() *pairs { return &pairs{reqs: map[string]*pairReq{}, backs: map[string]pairBack{}} }
@@ -202,7 +204,7 @@ func (s *Server) pairState(w http.ResponseWriter, r *http.Request) {
 	case st.State == "denied":
 		out.Status = "denied"
 	case st.State == "allowed" && q.token != "":
-		out.Status, out.Token, out.Login, out.Back = "allowed", q.token, q.login, q.back
+		out.Status, out.Token, out.Login, out.Back, out.LinkBack, out.Name = "allowed", q.token, q.login, q.back, q.linked, q.name
 		q.token, q.taken = "", true
 	case st.State == "allowed":
 		out.Status = "expired"
@@ -224,10 +226,12 @@ func (s *Server) prunePairsLocked(now time.Time) {
 	}
 }
 
-// backOffer is what answer a to pairing need nd has this Iridium offer the asker in turn, as a
-// link's offers are checked: none (nil) where it is no Iridium, said no address, or none is given.
+// backOffer is the link back that answer a to pairing need nd makes: to the asker's address,
+// offering what the answer says (nothing: linked all the same, kumo 2026-12-05: two Iridiums
+// paired are linked both ways, whatever each offers). None (false) where the asker is no
+// Iridium or said no address.
 func (s *Server) backOffer(nd api.Need, a api.NeedAnswer) (serverlink.Link, bool, error) {
-	if nd.Pair == nil || nd.Pair.Type != linkAppType || nd.Pair.Back == "" || len(a.Offered) == 0 {
+	if nd.Pair == nil || nd.Pair.Type != linkAppType || nd.Pair.Back == "" {
 		return serverlink.Link{}, false, nil
 	}
 	l, err := serverlink.Check(serverlink.NewLink{URL: nd.Pair.Back, Token: "-", Offered: a.Offered})
@@ -239,7 +243,7 @@ func (s *Server) backOffer(nd api.Need, a api.NeedAnswer) (serverlink.Link, bool
 
 // pairBacked keeps what an allowed Iridium, app here from now, is owed a link back by, and has
 // its request say the logins: it hands over a TOKEN for them (pairBack).
-func (s *Server) pairBacked(nd api.Need, a api.NeedAnswer, app string) {
+func (s *Server) pairBacked(nd api.Need, a api.NeedAnswer, app, by string) {
 	l, ok, _ := s.backOffer(nd, a)
 	if !ok {
 		return
@@ -256,7 +260,7 @@ func (s *Server) pairBacked(nd api.Need, a api.NeedAnswer, app string) {
 	ps.backs[app] = b
 	for _, q := range ps.reqs {
 		if q.need == nd.ID {
-			q.back = logins
+			q.back, q.linked, q.name = logins, true, by
 		}
 	}
 }
@@ -284,7 +288,7 @@ func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
 	delete(ps.backs, info.ID)
 	ps.mu.Unlock()
 	if !owed || strings.TrimSpace(req.Token) == "" {
-		refuse(w, http.StatusUnprocessableEntity, "no_link_back", "nothing is offered to this Iridium in turn (or not any more)")
+		refuse(w, http.StatusUnprocessableEntity, "no_link_back", "no link back is owed this Iridium (or not any more)")
 		return
 	}
 	l, err := serverlink.Check(serverlink.NewLink{Name: info.Name, URL: b.url, Token: req.Token, Offered: b.offered})
@@ -293,8 +297,10 @@ func (s *Server) pairBack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.App = info.ID
+	// One to the same address is replaced as it is added (its mirrors kept); one to another
+	// address for the same app (that Iridium moved) goes.
 	for _, old := range s.links.List() {
-		if old.App == info.ID {
+		if old.App == info.ID && old.URL != l.URL {
 			_ = s.links.Remove(old.ID)
 		}
 	}
@@ -483,6 +489,8 @@ func cleanPair(m api.PairRequest) api.PairRequest {
 	m.Back = truncRunes(strings.TrimSpace(m.Back), 512)
 	if m.OS != "" || m.Type != linkAppType {
 		m.Back = ""
+	} else if _, err := serverlink.Check(serverlink.NewLink{URL: m.Back, Token: "-"}); err != nil {
+		m.Back = "" // no address to link back to
 	}
 	m.NoShell, m.AgentShell = false, false
 	m.OnHost, m.HostHome = false, false // Iridium's to say (pairAsk)
