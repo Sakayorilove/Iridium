@@ -33,7 +33,7 @@ import { hueColor, useHues } from "./hues";
 import { keptQuery, useApps } from "./data";
 import { useUsageAt, type UsageAt } from "./route";
 import { useList } from "./store";
-import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PopSurface, ServerFace, Tip, tokens } from "./ui";
+import { agentName, AGENTS, Avatar, cn, IconKey, keep, kept, Logo, PeerFace, PopSurface, ServerFace, Tip, tokens } from "./ui";
 import { byVia, grouped, groupOf, IRIDIUM } from "./usagevia";
 import { Pills } from "./pills";
 
@@ -226,10 +226,15 @@ const weekdayName = (wd: number, narrow = false) => {
 };
 
 /** A login in the usage: its avatar and name; "" (who began the turns not known) and removed
- *  ones said so. The avatar takes the login's colour as a tint, not a ring. */
+ *  ones said so. The avatar takes the login's colour as a tint, not a ring. Another Iridium
+ *  linked: its face, Iridium's mark where it gave none. */
 function who(u: Usage | undefined, id: string): { name: string; mark: (size: number, tint?: string) => ReactNode } {
   const x = u?.terminals[id];
-  if (x) return { name: x.host && !x.named ? t("me.local") : x.name, mark: (n, tint) => (x.host && !x.named ? <LocalMark size={n} tint={tint} /> : <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />) };
+  if (x)
+    return {
+      name: x.host && !x.named ? t("me.local") : x.name,
+      mark: (n, tint) => (x.host && !x.named ? <LocalMark size={n} tint={tint} /> : x.type === "iridium" ? <PeerFace src={x.avatar} size={n} /> : <Avatar src={x.avatar} name={x.name} size={n} tint={tint} />),
+    };
   const Icon = id ? UserX : CircleHelp;
   return {
     name: id ? t("usage.removed") : t("usage.unknown"),
@@ -1236,7 +1241,8 @@ const flip = (set: ReadonlySet<string>, id: string) => {
   return n;
 };
 
-/** A group of sources' head (usagevia.ts): Iridium's face, or the app's (a computer's, a Bot's),
+/** A group of sources' head (usagevia.ts): Iridium's face, or the app's (a computer's, a Bot's,
+ *  another Iridium's linked: PeerFace),
  *  its name, how many under it, their sum; pressed, they fold or open under it; right-clicked or
  *  held, they alone are in the chart. */
 function GroupHead({ id, u, xs, metric, on, open, onOpen, onOnly }: { id: string; u: Usage | undefined; xs: LoginSum[]; metric: Metric; on: boolean; open: boolean; onOpen: () => void; onOnly: () => void }) {
@@ -1251,7 +1257,7 @@ function GroupHead({ id, u, xs, metric, on, open, onOpen, onOnly }: { id: string
   return (
     <div data-row={`g:${id}`} className="g-fade -mx-1.5 flex min-w-0 items-center">
       <button type="button" aria-expanded={open} {...hold} className={cn("g-press flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left outline-offset-1 hover:g-picked", PRESS)}>
-        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : <Avatar src={w?.avatar} name={name} size={26} />}</span>
+        <span className={cn("grid transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>{id === IRIDIUM ? <ServerFace size={26} /> : w?.type === "iridium" ? <PeerFace src={w.avatar} size={26} /> : <Avatar src={w?.avatar} name={name} size={26} />}</span>
         <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 transition-[opacity,filter] duration-(--dur-2)", !on && OUT)}>
           <span className="flex min-w-0 flex-1 items-center gap-1">
             <span className="truncate text-sm font-medium">{name}</span>

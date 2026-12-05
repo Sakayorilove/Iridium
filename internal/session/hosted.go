@@ -155,13 +155,16 @@ type Hosted struct {
 	// output replayed then (the user, 2026-11-06: every session read "just now" after a deploy).
 	shownAt  time.Time
 	lastFrom string // who sent the last message: whose turn an agent's own turn is counted to
-	lastVia  string // the session whose agent sent it, if one did
-	compact  bool   // the last message was /compact: the compaction that follows was asked for
+	// lastLogin: the login of lastFrom's it came from, if one said (store.Input.Login).
+	lastLogin string
+	lastVia   string // the session whose agent sent it, if one did
+	compact   bool   // the last message was /compact: the compaction that follows was asked for
 	// titleTurns: messages since the session's title was last put after one (titleNow);
 	// titleAfterCompact: a compaction since, the title is put after the next.
 	titleTurns        int
 	titleAfterCompact bool
 	turnFrom          string // who began the running turn
+	turnLogin         string // the login of turnFrom's that began it, if one said
 	turnFor           string // the channel the running turn is for (Options.For)
 	turnVia           string // the session whose agent began it, if one did
 	draftN            int
@@ -873,10 +876,10 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.m.notify(notes...)
 		return
 	case agent.TurnStart:
-		h.turnFrom, h.turnVia = h.lastFrom, h.lastVia
+		h.turnFrom, h.turnLogin, h.turnVia = h.lastFrom, h.lastLogin, h.lastVia
 		if e.Input != "" {
-			if from, tag, ok := h.m.o.Store.Source(e.Input); ok {
-				h.turnFrom, h.turnVia = from, viaOf(tag)
+			if from, login, tag, ok := h.m.o.Store.Source(e.Input); ok {
+				h.turnFrom, h.turnLogin, h.turnVia = from, login, viaOf(tag)
 			}
 		}
 		h.turnFor = ""
@@ -908,8 +911,8 @@ func (h *Hosted) onEvent(e agent.Event) {
 		h.hadTurn = true
 		// A message that runs on its own in the turn: its use is counted to who sent it.
 		if e.Runs {
-			if from, tag, ok := h.m.o.Store.Source(e.InputID); ok {
-				h.turnFrom, h.turnVia = from, viaOf(tag)
+			if from, login, tag, ok := h.m.o.Store.Source(e.InputID); ok {
+				h.turnFrom, h.turnLogin, h.turnVia = from, login, viaOf(tag)
 			}
 		}
 	case agent.StateChange:
@@ -1047,13 +1050,13 @@ func (h *Hosted) onEvent(e agent.Event) {
 			})
 		}
 	case agent.TurnUsage:
-		base, from, model, ch := h.base, h.turnFrom, h.model, h.turnFor
+		base, from, login, model, ch := h.base, h.turnFrom, h.turnLogin, h.model, h.turnFor
 		if e.Total != nil {
 			h.base = e.Total
 		}
 		h.mu.Unlock()
 		if !replay {
-			h.recordUsage(e, base, from, model, ch)
+			h.recordUsage(e, base, from, login, model, ch)
 			h.publish()
 		}
 		return
@@ -1087,14 +1090,19 @@ func (h *Hosted) onEvent(e agent.Event) {
 // payer is whom a turn begun by from is counted to, and the app it came by (Options.Owner): from,
 // unless Iridium began it (the host's own relays and prompts, or no one known), then the person
 // its turn is for. from the person the turn is for, or the app that person spoke by (an app's
-// login: counted to that login of it), as Owner has them.
-func (m *Manager) payer(id, from string) (who, via string) {
+// login: counted to that login of it), as Owner has them. login: the login of from's the input
+// said it came from (store.Input.Login), where Owner knows none: counted to it, by from (another
+// Iridium's caller there, of the link from: docs/link.md "用量").
+func (m *Manager) payer(id, from, login string) (who, via string) {
 	if m.o.Owner == nil {
 		return from, ""
 	}
 	if from != api.HostID && from != api.SourceIridium && from != "" {
 		if w, v := m.o.Owner(id); v != "" && (w == from || v == from) {
 			return w, v
+		}
+		if login != "" {
+			return api.Sender(from, login), from
 		}
 		return from, ""
 	}
@@ -1107,8 +1115,8 @@ func (m *Manager) payer(id, from string) (who, via string) {
 
 // recordUsage writes the turn's usage rows, one per model: its share of the session's running
 // totals where the totals before it are known, else the result's tokens, without a cost.
-func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, model, channel string) {
-	from, via := h.m.payer(h.id, from)
+func (h *Hosted) recordUsage(e agent.TurnUsage, base *agent.Usage, from, login, model, channel string) {
+	from, via := h.m.payer(h.id, from, login)
 	if base == nil {
 		h.mu.Lock()
 		if h.newSession {

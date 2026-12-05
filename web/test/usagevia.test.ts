@@ -39,4 +39,22 @@ describe("usage by what it came by", () => {
       ["pc", [`pc${VIA}kumo`]],
     ]);
   });
+  test("another Iridium linked is a source of its own, its callers there under it, never Iridium's", () => {
+    const l: Usage = {
+      days: ["2026-12-05"],
+      rows: [row("kumo"), row("link:l1/local", "link:l1"), row("link:l1")],
+      terminals: {
+        kumo: { name: "kumo", app: "ir_web" },
+        "link:l1": { name: "otae", app: "link:l1", type: "iridium" },
+        "link:l1/local": { name: "Otae", app: "link:l1" },
+      },
+    };
+    const v = byVia(l);
+    expect(v.terminals[`link:l1${VIA}link:l1/local`]?.name).toBe("Otae");
+    const g = grouped(v, [{ id: "kumo" }, { id: `link:l1${VIA}link:l1/local` }, { id: "link:l1" }]);
+    expect(g.map((x) => [x.id, x.xs.map((y) => y.id)])).toEqual([
+      [IRIDIUM, ["kumo"]],
+      ["link:l1", [`link:l1${VIA}link:l1/local`, "link:l1"]],
+    ]);
+  });
 });

@@ -428,7 +428,7 @@ func (r *Relay) Deliver(ctx context.Context, d Delivery) (bool, error) {
 	if err != nil {
 		r.logf("relay: channel %s: keeping the call of %s: %v", ch, to, err)
 	}
-	_, queued, err := r.ss.SendAs(ctx, to, id, in.String(), session.Call{Channel: ch, Seq: seq, From: from}, steer, images...)
+	_, queued, err := r.ss.SendAs(ctx, to, id, in.String(), r.host.CallBy(session.Call{Channel: ch, Seq: seq, From: from}, origin), steer, images...)
 	if err != nil {
 		r.route.Drop(call)
 		r.host.UnnoteInput(id)

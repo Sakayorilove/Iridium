@@ -7,6 +7,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/relay"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
@@ -71,7 +72,8 @@ func (h relayHost) Terms(to, ch string, origin *gate.Identity) []assemble.Channe
 	return h.s.termsFor(to, ch, origin)
 }
 
-func (h relayHost) NoteInput(id, input string, o gate.Identity) { h.s.noteInput(id, input, o) }
+func (h relayHost) NoteInput(id, input string, o gate.Identity)          { h.s.noteInput(id, input, o) }
+func (h relayHost) CallBy(c session.Call, o *gate.Identity) session.Call { return h.s.callBy(c, o) }
 
 func (h relayHost) SaidOrigin(id string) (gate.Identity, bool) { return h.s.saidOrigin(id) }
 

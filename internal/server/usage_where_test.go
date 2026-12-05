@@ -23,7 +23,7 @@ func models(u api.Usage) []string {
 // The usage where a session another Iridium runs is (its quota bars held down, kumo
 // 2026-12-06: this Iridium's showed): asked of that Iridium through Sessions, the turns of the
 // sessions it runs for this one there, none of its own; never this Iridium's.
-func TestFarUsage(t *testing.T) {
+func TestFarUsageWhere(t *testing.T) {
 	t.Parallel()
 	b, a := start(t), start(t)
 	rm := pairLink(t, a, b)

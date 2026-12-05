@@ -391,6 +391,11 @@ func (s *Server) Owner(id string) (who, via string) {
 	if s == nil {
 		return "", ""
 	}
+	// A session run for another Iridium: its use is that Iridium's (the caller there, the input
+	// says: session.payer), never this one's own.
+	if whose := s.drivenFor(id); whose != "" {
+		return whose, ""
+	}
 	o, ok := s.originNow(id, true)
 	if !ok {
 		return "", ""

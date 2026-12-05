@@ -54,9 +54,10 @@ type Peer interface {
 	// Choices: what a session of the login shared with it may be started with (its models,
 	// efforts), asked before it is opened.
 	Choices(ctx context.Context, login string) (api.AgentChoices, error)
-	// From is where what it gives its sessions comes from here (session.From): its words are
-	// its own, whoever said them there.
-	From() string
+	// From is where what it gives its sessions in call c comes from here (session.From): its
+	// words are its own, whoever said them there; whose the call is there (c.Who) the login of it
+	// they came by, its use counted to (docs/link.md "用量").
+	From(c session.Call) string
 	// Ir names it as a session.Call's Ir: the link's ID here.
 	Ir() string
 	// Greeted: its hello, what it takes beyond the calls (Hello.Takes); Hello{} as it connects,
@@ -276,7 +277,7 @@ func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessa
 	if (m.M == "SendAs") && len(m.A) > 3 {
 		var call session.Call
 		_ = json.Unmarshal(m.A[3], &call)
-		call.From, call.Ir = p.From(), p.Ir()
+		call.From, call.Ir = p.From(call), p.Ir()
 		m.A[3], _ = json.Marshal(call)
 	}
 	r, err := Call(ctx, local, m.M, m.A)

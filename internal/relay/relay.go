@@ -119,10 +119,12 @@ type Host interface {
 	Terms(to, ch string, origin *gate.Identity) []assemble.ChannelTerm
 	TermsEnded(told, now []string) []string
 	// NoteInput notes whose an input given to session is; UnnoteInput forgets it; SaidOrigin is
-	// whose turn session's agent writes in now.
+	// whose turn session's agent writes in now; CallBy is call c with whose it is (origin o: its
+	// Who and Name), so another Iridium that runs the session counts its use to them.
 	NoteInput(session, input string, o gate.Identity)
 	UnnoteInput(input string)
 	SaidOrigin(session string) (gate.Identity, bool)
+	CallBy(c session.Call, o *gate.Identity) session.Call
 	// Names marks the logins message seq of ch names (author: who wrote it); Unnames takes the
 	// marks back.
 	Names(ch string, seq int64, text, author string) []string

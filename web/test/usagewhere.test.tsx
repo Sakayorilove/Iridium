@@ -72,9 +72,12 @@ test("another Iridium's agent: its bars pressed ask for the usage there; held, t
       <At />
     </>,
   );
-  await flush();
-  const key = host.querySelector<HTMLButtonElement>("button[aria-label]")!;
-  expect(key.getAttribute("aria-label")).toContain("30%");
+  // Its quota fetched first: the bars are drawn once it is in.
+  const key = await vi.waitFor(() => {
+    const k = host.querySelector<HTMLButtonElement>("button[aria-label]");
+    expect(k?.getAttribute("aria-label")).toContain("30%");
+    return k!;
+  });
   act(() => key.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 })));
   // Its module comes first (the usage is a panel loaded apart).
   await vi.waitFor(() => expect(asked.filter((u) => u.includes("/v1/internal/usage?"))).toEqual(["/v1/internal/usage?days=7&session=far1"]), { timeout: 5000 });

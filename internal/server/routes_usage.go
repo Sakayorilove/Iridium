@@ -157,13 +157,25 @@ func (s *Server) usageOf(days int, by string, of store.UsageOf, only ...string) 
 			at = api.HostID
 		}
 		if info, ok := s.gate().Endpoint(at); ok {
-			out.Terminals[id] = api.UsageWho{Name: info.Name, App: info.Identity().App, Avatar: info.Avatar, Host: info.Host(), Named: info.Host() && s.gate().HostNamed()}
+			out.Terminals[id] = api.UsageWho{Name: info.Name, App: info.Identity().App, Avatar: info.Avatar, Host: info.Host(), Named: info.Host() && s.gate().HostNamed(), Type: info.Type}
 			return
 		}
-		// A login of an app other than ir_web (usageLogin): its name as that app has it.
+		// A login of an app other than ir_web (usageLogin): its name as that app has it; one
+		// at another Iridium linked (linkPeer.From), as that Iridium named it.
 		if app, login, ok := strings.Cut(id, "/"); ok {
 			if l, found, _ := s.st.Login(app, login); found {
 				out.Terminals[id] = api.UsageWho{Name: cmpOr(l.Name, login), App: app}
+			} else if n := s.st.Kept(usageNameKey(id)); n != "" {
+				out.Terminals[id] = api.UsageWho{Name: n, App: app}
+			}
+			return
+		}
+		// Another Iridium linked that is no app here (linkPeer.whose): the link's name.
+		if lid, ok := strings.CutPrefix(id, "link:"); ok && s.links != nil {
+			for _, l := range s.links.List() {
+				if l.ID == lid {
+					out.Terminals[id] = api.UsageWho{Name: l.Name, App: id, Type: linkAppType}
+				}
 			}
 		}
 	}
@@ -187,6 +199,20 @@ func (s *Server) usageOf(days int, by string, of store.UsageOf, only ...string) 
 		name(id)
 	}
 	return out, nil
+}
+
+// usageNameKey keeps the name of a caller at another Iridium linked (id: "<whose>/<who>",
+// linkPeer.From), as that Iridium gave it, for the usage page.
+func usageNameKey(id string) string { return "usagename:" + id }
+
+// keepUsageName keeps name as caller id's (usageNameKey), if it is new.
+func (s *Server) keepUsageName(id, name string) {
+	if name == "" || s.st == nil || s.st.Kept(usageNameKey(id)) == name {
+		return
+	}
+	if err := s.st.Keep(usageNameKey(id), name); err != nil {
+		s.logf("server: usage: the name of %s: %v", id, err)
+	}
 }
 
 // usageMove is POST /v1/internal/usage/reassign (api.UsageMove): usage counted to the host, to no

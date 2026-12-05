@@ -11,6 +11,8 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
+	serverlink "github.com/kumoSleeping/iridium/internal/link"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -133,5 +135,43 @@ func TestUpgradeUsageMachine(t *testing.T) {
 	here, err := s.st.UsageBy(0, func(time.Time) string { return "d" }, nil, store.UsageOf{Keep: func(m string) bool { return m == "" }})
 	if err != nil || len(here) != 1 || here[0].Input != 5 {
 		t.Fatalf("here: %+v %v", here, err)
+	}
+}
+
+// The use of a session run for another Iridium, counted to "link" before 0.2.110, is that
+// Iridium's: the one its session is run for, else the one linked here alone.
+func TestUpgradeUsageLink(t *testing.T) {
+	t.Parallel()
+	s, _, _ := setup(t)
+	if _, err := s.links.Add(serverlink.Link{ID: "l1", Name: "Bee", URL: "https://bee.example", App: "appB"}); err != nil {
+		t.Fatal(err)
+	}
+	s.st.Keep(session.DrivenKey+"run", "appX/run")
+	for _, u := range []store.Usage{
+		{Terminal: oldLinkUsage, Session: "run", Agent: "claude", Model: "m", Input: 1},
+		{Terminal: oldLinkUsage, Session: "done", Agent: "claude", Model: "m", Input: 2},
+		{Terminal: "kumo", Session: "own", Agent: "claude", Model: "m", Input: 4},
+	} {
+		if err := s.st.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, u := range upgrades {
+		_ = s.st.Keep(upgradePrefix+u.name, "")
+	}
+	s.upgrade()
+	got, err := s.st.UsageBy(0, func(time.Time) string { return "d" }, nil, store.UsageOf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]int64{}
+	for _, r := range got {
+		if r.Via != "" {
+			t.Fatalf("by an app: %+v", r)
+		}
+		by[r.Terminal] += r.Input
+	}
+	if by["appX"] != 1 || by["appB"] != 2 || by["kumo"] != 4 || by[oldLinkUsage] != 0 {
+		t.Fatalf("counted to: %v", by)
 	}
 }

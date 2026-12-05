@@ -522,7 +522,7 @@ func (x *Index) unprefix(text, id string) (string, string) {
 	if id == "" {
 		return text, ""
 	}
-	_, from, ok := x.o.Store.Source(id) // the terminal, and the tag it was sent with
+	_, _, from, ok := x.o.Store.Source(id) // the tag it was sent with
 	if !ok {
 		return text, ""
 	}
