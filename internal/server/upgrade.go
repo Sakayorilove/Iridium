@@ -23,6 +23,7 @@ type upgradeStep struct {
 
 var upgrades = []upgradeStep{
 	{"0.2.109-file-refs", (*Server).upgradeFileRefs},
+	{"0.2.109-shares", (*Server).upgradeShares},
 }
 
 // upgrade runs each step not yet done, in order.
