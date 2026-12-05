@@ -286,13 +286,16 @@ type Quota struct {
 // AgentQuota is one agent and account's windows. Live: a process of that agent and account runs,
 // so they are kept fresh; else they are the last read, and At says how old.
 type AgentQuota struct {
-	Agent   Agent         `json:"agent"`
-	Account string        `json:"account,omitempty"` // the login the agent reports (Claude: e-mail)
-	Plan    string        `json:"plan,omitempty"`    // Claude: subscriptionType
-	Windows []QuotaWindow `json:"windows"`
-	Balance []Balance     `json:"balance,omitempty"` // dsh: the DeepSeek account's money, by currency
-	At      int64         `json:"at"`                // when they were read
-	Live    bool          `json:"live"`
+	Agent   Agent  `json:"agent"`
+	Account string `json:"account,omitempty"` // the login the agent reports (Claude: e-mail)
+	Plan    string `json:"plan,omitempty"`    // Claude: subscriptionType
+	// PlanType: the plan as the quota read itself says it (Claude: get_usage's subscription_type,
+	// max, pro…), read with each read; what tells that the plan changed (agent.MergeQuota).
+	PlanType string        `json:"planType,omitempty"`
+	Windows  []QuotaWindow `json:"windows"`
+	Balance  []Balance     `json:"balance,omitempty"` // dsh: the DeepSeek account's money, by currency
+	At       int64         `json:"at"`                // when they were read
+	Live     bool          `json:"live"`
 }
 
 // Balance is an account's money in one currency (DeepSeek's /user/balance): Total is Granted (given)
@@ -309,6 +312,12 @@ type QuotaWindow struct {
 	Model    string  `json:"model,omitempty"` // the one model it is for, if any
 	Percent  float64 `json:"percent"`
 	ResetsAt int64   `json:"resetsAt,omitempty"`
+	// At: when this window was read (ms).
+	At int64 `json:"at,omitempty"`
+	// Cached: not as the last read says it, which lacked it (Claude's reads now and then carry
+	// only some of the windows) or had an older value of the same span: it is as read at At, kept
+	// (agent.MergeQuota). Its reset time passed, Percent is 0.
+	Cached bool `json:"cached,omitempty"`
 }
 
 // Block is a piece of a conversation as the page shows it (Rhodium §7.7): the server reads each

@@ -576,6 +576,8 @@ export const en: Dict = {
   "quota.title": "Quota",
   "quota.resets": "Resets {time}",
   "quota.read": "Read {ago}",
+  "quota.readAt": "read {time}",
+  "quota.wasReset": "Reset",
   "quota.idle": "no process running",
   "quota.none": "No quota data",
   "quota.balance": "Balance",

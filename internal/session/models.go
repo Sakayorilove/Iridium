@@ -438,7 +438,7 @@ func (m *Manager) RefreshQuota(ctx context.Context, a api.Agent) error {
 			defer cancel()
 			h, u, err := m.probeAsk(ctx, a, info, "quota", true)
 			if err == nil && u != nil && len(u.Windows) > 0 {
-				m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Plan: h.Plan, Windows: u.Windows})
+				m.setQuota(api.AgentQuota{Agent: a, Account: h.Account, Plan: h.Plan}, u)
 			} else if err != nil && !errors.Is(err, ErrNotInstalled) && !errors.Is(err, ErrOffline) && m.ctx.Err() == nil {
 				m.o.Logf("session: the quota of %s: %v", a, err)
 			}

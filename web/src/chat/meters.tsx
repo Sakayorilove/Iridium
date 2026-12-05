@@ -247,6 +247,21 @@ function resetIn(at: number | undefined, lang: string): string {
 
 const STALE = 15 * 60_000;
 
+/** What a window says under its bar: when it resets; one kept from an earlier read (cached: the
+ *  last read lacked it) when that read was, or 已重置 once its reset time passed. */
+export function windowNote(w: QuotaWindow, lang: string, now = Date.now()): string {
+  if (w.cached && w.resetsAt && w.resetsAt <= now) return t("quota.wasReset");
+  const time = resetIn(w.resetsAt, lang);
+  const parts = time ? [t("quota.resets", { time })] : [];
+  if (w.cached && w.at) parts.push(t("quota.readAt", { time: resetIn(w.at, lang) }));
+  return parts.join(" · ");
+}
+
+/** A window's name and percent, as the bars' label says it: one kept from an earlier read with
+ *  when that was. */
+const windowLabel = (agent: Agent, w: QuotaWindow, lang: string) =>
+  `${windowName(agent, w)} ${Math.round(w.percent)}%${w.cached ? ` (${windowNote(w, lang)})` : ""}`;
+
 /** A window's fill and text tones: red full, amber nearly full. */
 const quotaTone = (pct: number) => (pct >= 95 ? ["bg-err", "text-err"] : pct >= 80 ? ["bg-need", "text-need"] : ["bg-ink-3", "text-ink-3"]) as [string, string];
 
@@ -325,7 +340,7 @@ export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; wind
           const pct = Math.round(w.percent);
           const [fill, text] = quotaTone(pct);
           const name = windowName(q.agent, w);
-          const time = resetIn(w.resetsAt, lang);
+          const note = windowNote(w, lang);
           return (
             <li key={quotaKey(q, w)} className="grid gap-1.5">
               <div className="flex items-baseline justify-between gap-3 text-sm">
@@ -336,7 +351,7 @@ export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; wind
                 {/* Read again, the fill glides to the new percent. */}
                 <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full transition-[transform,background-color] duration-(--dur-3) ease-(--ease-out)", pct >= 80 ? fill : "bg-ink-2")} style={{ transform: `scaleX(${Math.min(100, pct) / 100})` }} />
               </span>
-              {time && <span className="text-xs text-ink-3 tabular-nums">{t("quota.resets", { time })}</span>}
+              {note && <span className="text-xs text-ink-3 tabular-nums">{note}</span>}
             </li>
           );
         })}
@@ -364,7 +379,7 @@ export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; wind
  *  pressed, the popover. Pointed at, pressed or opened, the quota is read again (refreshQuota):
  *  the popover opens with the last read at once, the new one gliding in. */
 export function QuotaBars({ agent, machine, session, live, using, open, onOpenChange, compact }: { agent: Agent; machine?: string; session?: string; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean }) {
-  useLang();
+  const lang = useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
   const quota = useQuota();
@@ -411,7 +426,7 @@ export function QuotaBars({ agent, machine, session, live, using, open, onOpenCh
     );
   const { stale } = quotaAge(q, live);
   const title = windows.length ? t("quota.title") : t("quota.balance");
-  const label = `${title}: ${[...windows.map((w) => `${windowName(agent, w)} ${Math.round(w.percent)}%`), ...balance.map((b) => money(b.currency, b.total))].join(", ")}`;
+  const label = `${title}: ${[...windows.map((w) => windowLabel(agent, w, lang)), ...balance.map((b) => money(b.currency, b.total))].join(", ")}`;
   return (
     <Popover.Root open={open} onOpenChange={opened}>
       <Tip label={title}>

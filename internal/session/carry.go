@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/harness"
@@ -209,7 +210,7 @@ func (h *Hosted) refreshQuota() {
 	ctx, cancel := context.WithTimeout(h.m.ctx, 10*time.Second)
 	defer cancel()
 	if u, err := h.drv.Quota(ctx); err == nil && len(u.Windows) > 0 {
-		h.setQuota(u.Windows, nil)
+		h.setQuota(u, nil)
 	}
 	h.refreshBalance(ctx)
 }
@@ -228,14 +229,15 @@ func (h *Hosted) refreshBalance(ctx context.Context) bool {
 	return true
 }
 
-func (h *Hosted) setQuota(w []api.QuotaWindow, balance []api.Balance) {
+// setQuota keeps a read of the session's account: its windows (u) or its balance.
+func (h *Hosted) setQuota(u *agent.Usage, balance []api.Balance) {
 	h.mu.Lock()
 	account, plan := h.account, h.plan
 	h.mu.Unlock()
 	if h.meta.Machine != "" {
 		return // ran at another computer: that login's, not this computer's
 	}
-	h.m.setQuota(api.AgentQuota{Agent: h.meta.Agent, Account: account, Plan: plan, Windows: w, Balance: balance})
+	h.m.setQuota(api.AgentQuota{Agent: h.meta.Agent, Account: account, Plan: plan, Balance: balance}, u)
 }
 
 // quotaKey tells one login's windows from another's: the agent and the account it reports.
@@ -254,9 +256,22 @@ func (h *Hosted) quotaKeyLocked() string {
 	return quotaKey(h.meta.Agent, h.account)
 }
 
-func (m *Manager) setQuota(q api.AgentQuota) {
-	q.At = time.Now().UnixMilli()
+// setQuota keeps a read of an account's quota: q with the windows of u (nil: a balance alone),
+// merged with what was kept of it (agent.MergeQuota: a read of Claude's may lack some).
+func (m *Manager) setQuota(q api.AgentQuota, u *agent.Usage) {
+	partial := false
+	if u != nil {
+		q.Windows, q.PlanType, partial = u.Windows, u.Plan, u.Partial
+	}
 	m.mu.Lock()
+	var was *api.AgentQuota
+	if w, ok := m.quota[keyOf(q)]; ok {
+		was = &w
+	}
+	q, note := agent.MergeQuota(was, q, partial, time.Now())
+	if note != "" {
+		m.o.Logf("session: quota of %s %s: %s", q.Agent, q.Account, note)
+	}
 	m.quota[keyOf(q)] = q
 	saved := make([]api.AgentQuota, 0, len(m.quota))
 	for _, q := range m.quota {
@@ -306,8 +321,11 @@ func (m *Manager) Quota() api.Quota {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	q := api.Quota{Agents: []api.AgentQuota{}}
+	now := time.Now()
 	for k, a := range m.quota {
 		a.Live = live[k]
+		// A window kept from an earlier read, its reset time passed since, as it stands now.
+		a.Windows = agent.SettleQuota(a.Windows, a.PlanType != "" || a.Plan != "", now)
 		if a.Windows == nil {
 			a.Windows = []api.QuotaWindow{} // a balance alone (dsh): none, not null
 		}
