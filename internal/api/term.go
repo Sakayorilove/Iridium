@@ -10,7 +10,6 @@ type Term struct {
 	Cwd      string `json:"cwd,omitempty"`     // the folder it was opened in; "": the home there
 	By       string `json:"by,omitempty"`      // who opened it
 	Session  string `json:"session,omitempty"` // the agent's session that opened it; "": a person did
-	Channel  string `json:"channel,omitempty"` // the channel it was opened from (a person's, from its menu) or its agent was working for
 	Cols     int    `json:"cols"`
 	Rows     int    `json:"rows"`
 	Started  int64  `json:"started"`         // ms
@@ -20,12 +19,11 @@ type Term struct {
 }
 
 // NewTerm is POST /v1/internal/terms: a person's terminal opened at Computer ("" or HostID:
-// Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). Channel: the
-// channel it is opened from (one the caller sees), whose agents are told of it while it runs.
+// Iridium's own), a shell there, in Cwd ("" the home), of Cols by Rows (0: 80 by 24). A terminal is
+// of its computer and who opened it, never of a channel.
 type NewTerm struct {
 	Computer string `json:"computer,omitempty"`
 	Cwd      string `json:"cwd,omitempty"`
-	Channel  string `json:"channel,omitempty"`
 	Cols     int    `json:"cols,omitempty"`
 	Rows     int    `json:"rows,omitempty"`
 }

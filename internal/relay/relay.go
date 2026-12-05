@@ -114,10 +114,6 @@ type Host interface {
 	ProfileChanges(ch, to string) []assemble.ProfileChange
 	Recalled(session, ch string, seen int64) []int64
 	Edited(session, ch string, seen int64) []assemble.Edited
-	// Terms are the terminals running for session to in channel ch; TermsEnded, those of told
-	// over by now.
-	Terms(to, ch string, origin *gate.Identity) []assemble.ChannelTerm
-	TermsEnded(told, now []string) []string
 	// NoteInput notes whose an input given to session is; UnnoteInput forgets it; SaidOrigin is
 	// whose turn session's agent writes in now; CallBy is call c with whose it is (origin o: its
 	// Who and Name), so another Iridium that runs the session counts its use to them.

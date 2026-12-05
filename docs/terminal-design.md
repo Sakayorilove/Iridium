@@ -8,6 +8,14 @@ kumo 定了（2026-12-06）：
 - agent 的上下文里不告诉它有哪些终端：人叫它去看，它才 `ir sh`（“一”里那条改成不给）。
 - 主机能用别人电脑上的终端：照现在的代码，`term.md` 以后改。
 - 先做“六”（已做，见“六”的“做了什么”）；“一”“二”“三”等别的分支合进去再做。
+- 2026-12-06 又定：“二”的侧栏键不做，入口改在文件浏览器“在此新建”左边（在那个文件夹里开 shell）；“三”的“允许 agent 输入”不做（不隔离）；主机能用别人电脑上的终端，`term.md` 已照此写。
+
+### “一”“三”做了什么（2026-12-06，分支 `noown-termdir`）
+
+- 删了 `term.Info.Channel`、`api.Term.channel`、`api.NewTerm.channel`、`termMeta.Channel`（执行端存的旧 `meta` 里的 `channel` 不读，不需要升级步骤：终端不入库）、`termOpen` 的 `channel` 参数和 `termRun` 里的 `hereOf`。
+- 删了给 agent 的终端列表：`termsFor`、`termsEnded`、`relay.Host.Terms`/`TermsEnded`、`assemble.ChannelTerm`、`Channel.Terms`/`TermsEnded`、`Record.Terms`（库里旧注入单的 `terms` 键不读）、`channel.context.terms*` 两段提示。
+- 网页：删 `tty/menu.tsx`（⋯ 里的“终端”）、`termsAhead`；`openShell(computer, cwd?)` 不再带频道；文件浏览器“在此新建”左边加终端键。
+- `ir sh --mine`（`GET internal/terms?mine`）、`ir sh <id> --tail N`（`GET terms/{id}/screen?tail=N`）。`Kind`、`share`/`not_shared`、`IRIDIUM_AGENT` 没做。
 
 ## 现状
 

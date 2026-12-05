@@ -27,10 +27,14 @@ const shUsage = `usage: ir sh <computer>[:<dir>] [--] <command line>
        ir sh <terminal> --keys <key>...   keys typed: enter tab esc space backspace delete up down
                                           left right home end pageup pagedown ctrl-<letter>
        ir sh <terminal> --full            all it wrote, not its last screen
+       ir sh <terminal> --tail <N>        its last N lines (what scrolled off and the screen)
        ir sh <terminal> --stop            ended
        ir sh                              the terminals there are: running, and ended in the last
-                                          ten minutes
+                                          ten minutes; a person's shell is "(a shell)"
+       ir sh --mine                       only those you opened
   A terminal left running runs till it is ended: end yours once done with them.
+  A terminal is of its computer and who opened it, of no channel. People's shells are read, typed
+  into and ended like your own (their whole history too: it may show what they printed).
   Typing is done only by one who has read the terminal as it is now: if it changed since (its
   program wrote, somebody typed), nothing is typed, its screen is given, and the exit code is 77.
   --wait <seconds>: how long at most a call waits for it to end or go quiet (100).
@@ -55,8 +59,8 @@ func cmdSh(e *env, args []string) int {
 		fmt.Fprint(e.out, shUsage)
 		return exitDone
 	}
-	if len(args) == 0 {
-		return shList(e)
+	if len(args) == 0 || len(args) == 1 && args[0] == "--mine" {
+		return shList(e, len(args) == 1)
 	}
 	wait := 0
 	// --wait may come first too.
@@ -71,6 +75,7 @@ func cmdSh(e *env, args []string) int {
 	// Its own flags come before the --, or where there is none before anything else.
 	var mode string
 	var keys []string
+	tail := 0
 	for len(rest) > 0 && strings.HasPrefix(rest[0], "--") && rest[0] != "--" {
 		switch f := rest[0]; f {
 		case "--wait":
@@ -86,6 +91,17 @@ func cmdSh(e *env, args []string) int {
 			continue
 		case "--full", "--stop":
 			mode, rest = f, rest[1:]
+			continue
+		case "--tail":
+			if len(rest) < 2 {
+				fmt.Fprint(e.err, shUsage)
+				return exitError
+			}
+			n, err := strconv.Atoi(rest[1])
+			if err != nil || n < 1 {
+				return e.failf("--tail takes a number of lines")
+			}
+			mode, tail, rest = f, n, rest[2:]
 			continue
 		case "--keys":
 			mode, keys, rest = f, rest[1:], nil
@@ -114,8 +130,11 @@ func cmdSh(e *env, args []string) int {
 			err = e.do("POST", "/v1/internal/terms/"+id+"/input", api.TermType{Text: strings.Join(rest, " "), Wait: wait}, &out)
 		default:
 			q := "?wait=" + strconv.Itoa(wait)
-			if mode == "--full" {
+			switch mode {
+			case "--full":
 				q += "&full"
+			case "--tail":
+				q += "&tail=" + strconv.Itoa(tail)
 			}
 			err = e.do("GET", "/v1/internal/terms/"+id+"/screen"+q, nil, &out)
 		}
@@ -178,10 +197,14 @@ func shScreen(e *env, s api.TermScreen) int {
 	return exitDone
 }
 
-// shList prints the terminals there are.
-func shList(e *env) int {
+// shList prints the terminals there are; mine: only those the caller opened.
+func shList(e *env, mine bool) int {
 	var ts []api.Term
-	if err := e.do("GET", "/v1/internal/terms", nil, &ts); err != nil {
+	path := "/v1/internal/terms"
+	if mine {
+		path += "?mine"
+	}
+	if err := e.do("GET", path, nil, &ts); err != nil {
 		return e.fail(err)
 	}
 	running := 0
@@ -206,6 +229,8 @@ func shList(e *env) int {
 	}
 	// How many run, and what is done with one: said each time, for an agent that only lists.
 	switch {
+	case len(ts) == 0 && mine:
+		fmt.Fprintln(e.out, "[none you opened. `ir sh` lists them all]")
 	case len(ts) == 0:
 		fmt.Fprintln(e.out, "[no terminals. `ir sh <computer> -- <command line>` runs one; `ir sh <computer>` opens a shell]")
 	case running == 0:

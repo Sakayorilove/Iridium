@@ -120,8 +120,6 @@ const (
 	idChannelReact       = "channel.context.react"    // how to react to a message, what a reaction it gets looks like
 
 	// Terminals (channel.go; docs/term.md "给 agent 的话").
-	idChannelTerms      = "channel.context.terms"       // those still running: its own and the channel's; how one is read and ended
-	idChannelTermsEnded = "channel.context.terms-ended" // those it was told of that run no more
 
 	// Live channel messages overheard by a running agent (channel.go).
 	idChannelOverhear      = "channel.overhear"

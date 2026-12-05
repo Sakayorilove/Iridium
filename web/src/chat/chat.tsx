@@ -15,8 +15,6 @@ import { t, useLang } from "../i18n";
 import { LinkDot } from "../link";
 import { back as goBack, openChat, openUsage } from "../route";
 import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } from "../sidebar";
-import { TermMenu } from "../tty/menu";
-import { termsAhead } from "../tty/open";
 import { useList, useSession } from "../store";
 import { jeb } from "../fun";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
@@ -118,7 +116,7 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   const [renaming, setRenaming] = useState(false);
   const late = useRef(!s).current ? "g-fade" : "";
   const more = useRef<HTMLButtonElement>(null);
-  const moreAhead = useAhead(() => (ChannelMenu.ahead(), termsAhead()), []);
+  const moreAhead = useAhead(() => ChannelMenu.ahead(), []);
   const usageHere = () => openUsage({ machine: s?.machine });
   // A guest makes nothing and changes no channel (docs/api.md "身份"): no 新建, no 添加
   // Agent, no rename.
@@ -192,7 +190,6 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
               <MenuPortal>
                 <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
                   <MenuItems lead={lead} items={acts} tags={sessionTags(s, full)} className="min-w-56" paged>
-                    {!recordOnly && <TermMenu id={s.id} cwd={s.cwd} machine={s.machine} i={lead.length} />}
                     {!recordOnly && (
                       <Suspense fallback={null}>
                         <ChannelMenu id={s.id} from={lead.length} face={!!onSheet} />
