@@ -91,7 +91,7 @@ ir sh <电脑>[:目录] [-- 命令]          开（同今天）
 
 - 归属：终端环境里有 `IRIDIUM_TERM`，`scanProcs` 读到它，就知道这个会话是哪个终端起的，进而是谁（`Opener`）、哪台电脑。
 - token：读这个会话的记录，只读新增部分（按文件记偏移）。Claude：`~/.claude/projects/<目录>/<会话>.jsonl`（Iridium 这台是 `CLAUDE_CONFIG_DIR` 下），`type=assistant` 行的 `message.model`、`message.usage`（`input_tokens`、`cache_creation_input_tokens`、`cache_read_input_tokens`、`output_tokens`）；同一条消息分几行写，按 `message.id` 去重、取最后一行；子代理在 `subagents/` 下，一并算给它。Codex：`~/.codex/sessions/…/rollout-*.jsonl` 的 `event_msg` `token_count`，`info.last_token_usage` 逐条加（`input_tokens` 含缓存，减掉 `cached_input_tokens`，同 `agent/codex` 的 `breakdown.tokens`）；同一行的 `rate_limits` 顺带刷新账号窗口。pi 的记录每条消息带 `usage`，连价钱（`cost.total`）一起。
-- 记账：写进同一张 `usage` 表，付费者是开终端的人，`session` 是那个会话，`machine` 是电脑，新加一列 `term`（终端编号，空=托管）。用量页不用改就按人算进去；要的话来源上标“终端”。托管的会话（`running.ours`）跳过，免得算两次。
+- 记账：写进同一张 `usage` 表，标成 CLI 来的，算给在终端里打字的人；托管的会话跳过。具体见“六”。
 - 时机：发现已经在盯记录文件的变化，跟着它走，晚几秒。悄悄记，不打扰。
 
 不能做的：
@@ -102,11 +102,150 @@ ir sh <电脑>[:目录] [-- 命令]          开（同今天）
 - 别的电脑：发现只在 Iridium 这台跑（12-04 起 agent 只在这台）。要算得让执行端（就是这个二进制）自己扫进程和记录，报回 token（新能力，比如 `usage.scan`）；那里用的是主人自己的账号，算了也只是看看。建议第一版只做 Iridium 这台。
 - 价钱：Claude、Codex 的记录里没有价，按 `internal/pricing` 的公开价折算；订阅账号不按 token 付钱，这只是“值多少”。
 
+## 六、CLI 补发统计（kumo，2026-12-06：要做）
+
+网页终端里人跑的 Claude Code、Codex、pi，事后读它的记录，按人记进 `usage`。一个小包 `internal/cliusage`，只走网页终端这条路；不拦、不限，只记。第一版只做 Iridium 这台（`machine` 为空），别的电脑见末尾。
+
+### 谁：按谁在终端里打字
+
+钩子：
+
+- 人键入：`internal/server/terms.go` `termSocket` 读循环里的 `t.Typed(data)` 改成 `t.Typed(data, c.ID())`（`c := callerOf(r)`，ir_web 的登录或主机）。
+- agent 键入：`termInput` 里的 `t.Type(rd, …)` 同样带上 `c.ID()`（它回合所为的登录）。
+- 记在 `internal/term/term.go` `Terminal` 上：`typed []Typing`（环形，留最近 256 次）。只记带回车（`\r`）的那一下：交出一行的才算发话的人。
+
+```go
+// internal/term
+type Typing struct {
+	Who string    // gate ID: the login (ir_web's, the host), or the login an agent's turn is for
+	At  time.Time // when the Enter went in
+	Agent bool    // typed by an agent (ir sh <id> -- …), not by hand
+}
+func (t *Terminal) Typed(p []byte, who string) error        // a person's (the page)
+func (t *Terminal) Type(reader, who string, p []byte) (bool, error) // an agent's
+func (t *Terminal) WhoTyped(at time.Time) (Typing, bool)     // the last Enter at or before at
+func (t *Terminal) Pid() int                                 // its program's (local only; 0 else)
+```
+
+一回合算给谁：这一回合的用户输入（Claude 记录里 `type=user` 且不是 `tool_result` 的那一行；Codex 的 `event_msg` `user_message`）的时间戳往前，最后一次回车的人（容 2 秒误差：回车先于记录落盘）。找不到（`claude -p "…"` 从命令行带着话起、没人打过字）：算给开终端的人（`Opener`）。
+
+### 哪个会话：终端 → 进程 → 记录
+
+在 `internal/discover/running.go` `scanProcs`（每 3 秒）里，对每个 claude/codex/pi 进程依次试：
+
+1. 环境 `IRIDIUM_TERM=<编号>`（每个终端都设，见“四”）：最准，`setsid`、`nohup`、重挂父进程都还在。
+2. 进程树：沿 `PPid` 往上，碰到某个终端的 `Pid()`（本机终端的 shell）。没有这个环境变量的老终端靠它。
+3. 都不中，不算（不猜 cwd）。
+
+进程到会话 ID 是发现已有的（Claude 的 `sessions/<pid>.json`、`--resume`、开着的文件；Codex 开着的 rollout）；会话到记录文件用 `Index.Found(id)`。`Index` 新开一个出口：
+
+```go
+// internal/discover
+type CLI struct {
+	Session string    // the agent's own session id
+	Agent   api.Agent
+	Path    string    // its transcript
+	Term    string    // t-xxxx
+	PID     int
+	Started time.Time // the process's start: lines before it are not this run's
+}
+func (x *Index) SetOnCLI(f func([]CLI)) // each scan: the agent processes in web terminals now
+```
+
+终端那头由服务端注入：`discover.Options.TermOf func(pid int, env map[string]string) string`（查 `terms.Registry`）。
+
+### 怎么数：增量读记录
+
+- 只读被上面连上的文件，从记下的偏移读到最后一个整行；文件变了（发现已经在看 `touched`）就再读。进程没了，文件读到底再停。
+- 跳过时间早于进程启动（`Started`）的行：`claude --resume` 一个老会话，老的回合不算。
+- Claude：`type=assistant` 行，`message.model`、`message.id`、`message.usage`（`input_tokens`、`output_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens`）。同一个 `message.id` 分几行写：记下上一个 id 和它已记的用量，同 id 再来只补差（`output_tokens` 会长）。子代理的记录（`<会话>/subagents/*.jsonl`）算给同一个终端。
+- Codex：`event_msg` `token_count` 的 `info.total_token_usage`，和上次记下的总数取差（重复行、断点续读都不会多算）；`input_tokens` 含缓存，减 `cached_input_tokens`（同 `agent/codex` `breakdown.tokens`）。模型从 `turn_context` 行取。`rate_limits` 交给额度那边刷新窗口。
+- pi：`message` 的 `usage`（`input`、`output`、`cacheRead`、`cacheWrite`），价钱 `cost.total` 直接用。
+- dsh、agy：第一版不做（记录格式各异，终端里少见）。
+- 定价同托管：Claude、Codex 写 `cost_usd` 为 NULL，查询时 `s.Prices` 按模型公开价折算（`UsageBy` 的 `price`）；pi 写它自己的价。
+- 一行 `usage` 一个回合一个模型（同托管的粒度），回合按用户输入切；回合还没完就先记已到的部分，下一次补差，不等回合结束。
+
+### 存什么
+
+`usage` 表加两列（迁移 66；别的分支先占了就顺延）：
+
+```sql
+ALTER TABLE usage ADD COLUMN source TEXT NOT NULL DEFAULT '';  -- '' through Iridium; 'cli': a CLI in a web terminal
+ALTER TABLE usage ADD COLUMN term TEXT NOT NULL DEFAULT '';    -- its terminal, t-xxxx
+```
+
+一行 CLI 用量：`terminal`=打字的人（上面），`via`=''（人自己的，不经应用），`session`=CLI 自己的会话 ID，`machine`=电脑（第一版 ''），`channel`=''，`agent`、`model`、四种 token、`cost_usd`，`source`='cli'，`term`。
+
+增量的状态（迁移 66 同一步）：
+
+```sql
+CREATE TABLE cli_cursor (
+	path TEXT PRIMARY KEY,         -- the transcript file
+	session TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	term TEXT NOT NULL,
+	machine TEXT NOT NULL DEFAULT '',
+	who TEXT NOT NULL DEFAULT '',  -- the last typist: lines read after the terminal is gone (a restart)
+	since INTEGER NOT NULL,        -- the process's start (ms): older lines are not counted
+	offset INTEGER NOT NULL,       -- bytes read, whole lines only
+	head TEXT NOT NULL,            -- sha256 of its first 4 KB: another file under the path starts over at since
+	last TEXT NOT NULL DEFAULT '', -- Claude: the last message id and its usage counted; Codex: the last total and model (JSON)
+	at INTEGER NOT NULL            -- last read (ms); a cursor not read for 30 days is dropped
+);
+```
+
+`api.UsageRow` 加 `CLI bool \`json:"cli,omitempty"\``；`UsageBy` 的 `SELECT`、分组带上 `source`（同一天、同一人、同一模型，经 Ir 的和 CLI 的是两行）。
+
+### 不和托管的重算
+
+托管的会话也有记录，也在同一个 `~/.claude/projects`。三道：
+
+1. 只读连到网页终端的进程的记录；托管的进程不在终端里（`hold` 起的，父进程是 Iridium 或托管进程）。
+2. 连上的会话若是 Iridium 托管的（进程环境有 `IRIDIUM_SESSION`，即 `running.ours`；或会话 ID 经 `aliasOf` 对上一个托管会话），整份不算，日志记一行：人在终端里 `claude --resume <托管会话>` 时，那些回合不算（宁少不重）。
+3. `recordUsage` 永远写 `source=''`，CLI 补发永远写 `'cli'`；同一个 `session` 不会两种都有。
+
+### 用量页
+
+- “模型”表（`web/src/usage.tsx` `ModelTable`、`ModelLine`，列 命中 / Token / 费用）：经 Ir 的行照旧。某个模型有 CLI 用量时，紧挨着它下面再一行同名的，只是 CLI 那部分；它的模型图标（`Logo`）右下角一个小终端角标（`SquareTerminal`，约 8px，带一圈底色描边，同头像上的小标）。只有 CLI 用量的模型，按它自己的数排进去，照样带角标。
+- 实现：`modelKey` 加第三段（`agent\0model\0cli`）；`isModel` 照旧（含 `\0`）；`ModelSum` 加 `cli`。排序先按经 Ir 的排，CLI 行跟在同模型后面。
+- 图（柱子）：不拆，CLI 的算进同一个模型的颜色里（`modelKey` 去掉第三段再分色），图只看总量。
+- 来源：CLI 行的 `terminal` 就是打字的人，`via` 空，按现有规则落在 Iridium 组下面那个人的一行里；那个人的模型弹层（`Models`）里同样分两行、带角标。来源行本身不另标。
+- 电脑视图：`machine` 同托管，第一版都在 Iridium 这台。
+- 文案：角标的提示“终端”；不加说明文字。
+
+### 边角
+
+- 一个终端两个人用：按回合切，各回合算给那一回合按回车的人。两个人在同一回合里都打过字：算给交出用户输入那一下（时间戳前最后一次回车）。
+- agent 用 `ir sh <id> -- …` 往终端里的 Claude 打字：算给那个 agent 回合所为的登录，仍是 `cli`（钱花在终端里的 CLI 上，不是托管的回合）。
+- 不在网页终端里起的 CLI（ssh 进来、桌面上的终端、cron）：不算，这个包只管网页终端。它们照样在账号额度窗口里，只是分不到人。以后要的话加一个“终端外”来源（`source='cli'`、`terminal=''`），现在不做。
+- 一个 CLI 在终端里起，终端关了它还在跑（`nohup`、`setsid`）：靠 `IRIDIUM_TERM` 还认得；终端没了查不到打字的人，算给 `cli_cursor.who`。
+- tmux/screen：会话里起的进程父进程是 tmux 服务端，不在终端的进程树下；`IRIDIUM_TERM` 跟着第一次起 tmux 的那个终端走，可能算错终端。接受，帮助里不提。
+- 服务端重启：本机终端随之结束（`term.md`），CLI 进程多半也收到挂断；`cli_cursor` 在库里，重启后发现再看到这个文件（进程还在，或文件又变了）就从偏移接着读，算给 `who`。重启期间写下的行不丢。
+- 记录被改写（Claude 的 `/compact` 不改写，迁移、手动删可能）：`head` 对不上，从 `since` 起重读；已经记过的回合靠 `last` 去不了重，会多算一次，记日志。少见，接受。
+- 短命进程（`claude -p` 不到 3 秒就完）：扫不到进程，连不上，不算。可以加一条：终端在跑期间新出现、没人认领的记录，第一行的 `cwd` 等于这个终端 shell 当时的 `cwd`（`/proc/<pid>/cwd`）就算它的。第一版不做。
+- 账号窗口：不受影响，本来就含这些。
+
+### 别的电脑（第二版）
+
+打字的钩子在这边，归属不用变；记录在那边。执行端（就是这个二进制）加能力 `cli`：这边发 `cli.watch {term}`，执行端在那台电脑上做同样的进程树和记录增量，事件 `cli.usage {term, session, agent, model, input, output, cacheRead, cacheWrite, cost?, at, turnAt}` 回来，这边按 `turnAt` 查 `WhoTyped`、写行（`machine`=那台电脑）。偏移存在执行端（它重连时从断点补发）。那里用的是主人自己的账号。
+
+### 会碰的文件
+
+- `internal/term/term.go`（`Typing`、`Typed`/`Type` 带人、`WhoTyped`、`Pid`）、`internal/term/local.go`（`IRIDIUM_TERM`）。
+- `internal/server/terms.go`（`termSocket`、`termInput` 传人）；服务端接线：建 `cliusage.Counter`，`discover.Options.TermOf`、`SetOnCLI`。
+- `internal/discover/running.go`、`discover.go`（`CLI`、`SetOnCLI`、`TermOf`）。
+- 新包 `internal/cliusage`：读 Claude、Codex、pi 的增量，回合切分，补差，写行；测试用 `internal/transcript/testdata`、`internal/agent/codex/testdata` 和 Rhodium 的 fixtures，外加两人一个终端、重启接续、托管排除的用例。
+- `internal/store/store.go`（迁移 66：`usage.source`、`usage.term`、`cli_cursor`；`AddUsage`、`UsageBy` 带 `source`）、`internal/api/usage.go`（`UsageRow.CLI`）、`web/src/api/types.gen.ts`。
+- `web/src/usage.tsx`（`summarize`、`modelKey`、`ModelTable`、`ModelLine`、`Models`）、`web/src/logos.ts` 或 `Logo` 加角标、i18n、`web/test/`（用量页的新用例）。
+- `docs/term.md`、`docs/前端设计规范.md`（用量页一条）。
+
+工作量约 3 天（其中网页半天）。
+
 ## 工作量和会碰的文件
 
 1. 脱离频道 + 侧栏键（约 1 天）：`internal/term/term.go`（`Info` 去 `Channel`，加 `Opener`、`Kind`）、`internal/server/terms.go`、`internal/api`（`Term`、`NewTerm`，再生成 `web/src/api/types.gen.ts`）、`internal/server/channels.go`（`termsFor` 那几行，约 2471）、`internal/ctx/assemble/channel.go`、`internal/prompts/texts/channel.context.terms.md`、`web/src/tty/`（新 `key.tsx`，删 `menu.tsx`，`open.ts` 的 `openShell` 去 `channel`）、`web/src/sidebar.tsx`（`HeadKeys` 加一个键）、`web/src/chat/chat.tsx`（删 `TermMenu`）、i18n、`docs/term.md`、`docs/前端设计规范.md`（177–179 条）、测试（`server/terms_test.go`、`web/test/tty.test.ts`、`popdata`）。
 2. agent 一侧（约 1 天）：`internal/cli/shcp.go`（`--mine`、`--tail`、列表的列）、`client.go`（`runByAgent` 认 `IRIDIUM_AGENT`）、`internal/term/local.go`（`Env`）、`internal/remote/executor/term.go`（同样的环境）、`terms.go`（`share`、`not_shared`、`tail`）、`internal/irhelp/api.txt`、`tty/window.tsx`（“允许 agent 输入”）、`access_table_test.go`；`owncomputer.go` 主机进个人电脑一条要先定。
-3. 终端里的用量（约 2 天）：`internal/discover/running.go`（读 `IRIDIUM_TERM`）、新包读记录增量（Claude、Codex、pi，用 `internal/transcript` 的解析）、`internal/store`（迁移：`usage.term` 列，各文件的偏移表）、服务端接线、`internal/pricing` 定价、测试用 `internal/transcript/testdata` 和 Rhodium 的 fixtures。
+3. CLI 补发统计（约 3 天）：见“六”末尾的文件。
 
 和“会话没有自己的频道”（`drop-own-channel`、`drop-own-channel-ui`）的冲突：
 
