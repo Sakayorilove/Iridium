@@ -517,7 +517,10 @@ func TestChannelArchivedAgentPassedOver(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
 	first := l.memberIDs(ch)[0]
-	l.wantSat(200, "web", "channel.delete", map[string]any{"channel_id": second}, nil)
+	yes := true
+	if code := l.patch("web", second, api.SessionPatch{Archived: &yes}); code != 200 {
+		t.Fatalf("archived: %d", code)
+	}
 	if list, _ := l.s.relay.Agents(ch); len(list) != 1 || list[0].Session != first {
 		t.Fatalf("the agents messages go to: %+v", list)
 	}

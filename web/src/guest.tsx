@@ -54,12 +54,12 @@ export function GuestField({ on, onChange }: { on: boolean; onChange: (on: boole
 /** A channel's face, small, as its row in the list has it (sidebar.tsx RowFace): its own, else
  *  its one agent's, else its logo on a disc. */
 function ChannelMark({ s, size }: { s: Session; size: number }) {
-  const solo = s.bare && s.agents?.length === 1 ? s.agents[0] : undefined;
+  const one = s.agents?.length === 1 ? s.agents[0] : undefined;
   const logo = Math.round(size * 0.55);
-  const none = solo ? <Face id={solo.session} agent={solo.agent ?? s.agent} size={size} logo={logo} low /> : <Logo agent={s.agent} size={logo} />;
+  const none = one ? <Face id={one.session} agent={one.agent ?? s.agent} size={size} logo={logo} low /> : <Logo agent={s.agent} size={logo} />;
   return (
     <span className="g-disc grid shrink-0 place-items-center overflow-hidden rounded-full" style={{ width: size, height: size }}>
-      <Face id={s.id} agent={solo?.agent ?? s.agent} size={size} channel none={none} className="place-items-center" low />
+      <Face id={s.id} agent={one?.agent ?? s.agent} size={size} channel none={none} className="place-items-center" low />
     </span>
   );
 }

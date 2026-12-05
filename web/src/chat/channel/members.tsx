@@ -1,6 +1,5 @@
 // A channel's agents as faces (docs/channels.md): beside what each said, its harness's logo on a
-// disc, its lamp on the corner. A press opens its card (as QQ's: talk to it in its own channel,
-// call it here); the right button, or a finger held down, its menu: call, compact, clear, model (the
+// disc, its lamp on the corner. A press opens its card (as QQ's: call it here, see its record); the right button, or a finger held down, its menu: call, compact, clear, model (the
 // composer's model menu, its effort track in it), approval mode, stop, 编辑资料, its own session, 注入记录 (what the
 // channel gave it), out. The same menu is its row's among the members (top.tsx): one
 // implementation (MemberItems; its list, menu.ts). Its context and usage are not here: they
@@ -29,7 +28,7 @@ import { prefetchEdit } from "./gate";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
 import { memberError } from "./key";
-import { ownAgent, type AgentRow } from "./lib";
+import type { AgentRow } from "./lib";
 import { memberMenu, type MenuKey } from "./menu";
 import { recvWords, useRecvGroups, useRecvName, type RecvApp } from "./recv";
 import { fromOf, hasMore, recvLabel, toggle, withFrom } from "./scripts";
@@ -57,8 +56,7 @@ function At({ anchor, open, onOpenChange, children, className }: { anchor: RefOb
 
 /** An agent's face beside what it said (the user, 2026-11-13): its harness's logo on a disc, its
  *  lamp on the corner. A press opens its card; the right button, or a finger held down, its menu. */
-/** talk: 发消息 for the channel's own agent, here already (its composer). */
-export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; talk?: () => void; size?: number }) {
+export function AgentFace({ channel, a, call, record, may, size = 28 }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; size?: number }) {
   const face = useRef<HTMLButtonElement>(null);
   const [menuAt, setMenuAt] = useMenuAt();
   const [detail, setDetail] = useState(false);
@@ -104,7 +102,7 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
       </button>
       {detailEver && (
         <At anchor={face} open={detail} onOpenChange={setDetail} className={CARD_POP}>
-          <AgentCard channel={channel} a={a} call={call} record={record} may={may} talk={talk} done={() => setDetail(false)} />
+          <AgentCard channel={channel} a={a} call={call} record={record} may={may} done={() => setDetail(false)} />
         </At>
       )}
       {menuEver && <MemberMenu channel={channel} a={a} may={may} at={menuAt} close={() => setMenuAt(null)} call={call} record={record} ask={(kind) => setAsked({ kind, a })} />}
@@ -117,26 +115,25 @@ export function AgentFace({ channel, a, call, record, may, talk, size = 28 }: { 
 /** An agent's card (the user, 2026-11-13, as QQ's; the one card, profilecard.tsx): its
  *  background, its face, nick, what it runs as, its state, its intro; not its context or usage,
  *  which have their own keys after its model's name (docs/前端设计规范.md "一样东西一个地方").
- *  Keys to talk to it in its own channel (its session: one channel bound to it), to call it here
- *  (@nick), 编辑资料 for one of the channel's people, to see its record (its window). */
-export function AgentCard({ channel, a, call, record, may, talk, done }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; talk?: () => void; done: () => void }) {
+ *  Keys to call it here (@nick), 编辑资料 for one of the channel's people, to see its record (its window). */
+export function AgentCard({ channel, a, call, record, may, done }: { channel: string; a: AgentRow; call?: (nick: string) => void; record?: (session: string, name?: string) => void; may: boolean; done: () => void }) {
   // 编辑资料: the card turns into it, in its own popover (kumo, 2026-11-16: never a page).
   const [edit, setEdit] = useState(false);
   if (edit) return <EditBody editing={{ channel, agent: a.session }} back={() => setEdit(false)} done={done} />;
-  return <CardOf channel={channel} a={a} call={call} record={record} may={may} talk={talk} done={done} edit={() => setEdit(true)} />;
+  return <CardOf channel={channel} a={a} call={call} record={record} may={may} done={done} edit={() => setEdit(true)} />;
 }
 
 function CardOf({ channel, a, call, record, may, done, edit }: Parameters<typeof AgentCard>[0] & { edit: () => void }) {
   const qc = useQueryClient();
   // A guest sees no agent's own session or record and changes no agent (docs/api.md "身份"):
-  // its card keeps 提及, and 发消息 where that is this channel's composer.
+  // its card keeps 提及.
   const full = useManages();
   const keys: CardKey[] = [];
   // No 发消息 (kumo, 2026-12-05: no private chat with an agent either).
   if (call && a.nick) keys.push({ icon: <AtSign size={14} />, label: t("channel.call"), run: () => (done(), call(a.nick)) });
   if (may && full) keys.push({ icon: <PencilLine size={14} />, label: t("profile.edit"), run: edit, ahead: () => prefetchEdit(qc, channel, a.session, true) });
   // Its record, what it was given and did, in a window over the page (recordopen.ts): every
-  // agent's, a member's of a channel of several too (docs/relay.md "要改成的样子" 3).
+  // agent's, a member's of a channel of several too (docs/route.md).
   if (record && full) keys.push({ icon: <ScrollText size={14} />, label: t("channel.session"), run: () => (done(), record(a.session, a.nick)), ahead: () => void recordAhead(a.session) });
   return (
     <ProfileCard
@@ -373,7 +370,6 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   // Another Iridium's agent: its approval mode its owner's there (docs/link.md "会话接口").
   const mode = useMode(s);
   const m = useModelMenu(s);
-  const mine = ownAgent(channel, a);
   const act = (f: () => Promise<unknown>, err: string) => () => void f().catch((e) => toast(err, { error: true, description: errText(e) }));
   // Whose words wake it, as each is pressed: shown at once, then as the server has it; a ring
   // it makes told.
@@ -436,9 +432,9 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
     edit: (i) => item(i, <PencilLine size={15} />, t("profile.edit"), later(() => ask("edit"))),
     session: (i) => item(i, <ScrollText size={15} />, t("channel.session"), later(() => view?.())),
     // The session the channel is stays in it: shown, not offered.
-    remove: (i, disabled) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), disabled ? { disabled, note: t("channel.ownAgent") } : { tone: "text-err" }),
+    remove: (i) => item(i, <UserMinus size={15} />, t("channel.remove"), later(() => ask("remove")), { tone: "text-err" }),
   };
-  const list = memberMenu({ may: may && full, own: mine, call: !!call && !!a.nick, models: m.models.length, modes: s.iridium ? 0 : mode.modes.length, busy: BUSY.has(s.status), session: !!view });
+  const list = memberMenu({ may: may && full, call: !!call && !!a.nick, models: m.models.length, modes: s.iridium ? 0 : mode.modes.length, busy: BUSY.has(s.status), session: !!view });
   return <>{list.map((x, i) => draw[x.key](i, x.disabled))}</>;
 }
 

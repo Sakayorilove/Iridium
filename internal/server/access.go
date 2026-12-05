@@ -273,7 +273,7 @@ func forbid(w http.ResponseWriter, err error) bool {
 
 // using is session id if the caller may use it (start, write to, answer, steer): one it sees; an
 // agent's session it sees only as one beside it in a channel (fellow) not, but its own and a
-// channel with no agent of its own (Bare) yes. No agent is kept from anyone (docs/api.md "身份").
+// channel (api.Session.Channel) yes. No agent is kept from anyone (docs/api.md "身份").
 func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	st, err := s.ss.State(id)
 	if err != nil {
@@ -282,7 +282,7 @@ func (s *Server) using(c caller, id string) (*api.SessionState, error) {
 	if !s.seenBy(c, st.Session) {
 		return nil, errNoSession
 	}
-	if !st.Bare && id != c.session && !s.isDM(id) && !s.nonGuest(c) && !s.entersHere(c, id) {
+	if !st.Channel && id != c.session && !s.isDM(id) && !s.nonGuest(c) && !s.entersHere(c, id) {
 		return st, &access.Denied{Reason: "it is seen beside an agent here, not used"}
 	}
 	return st, nil

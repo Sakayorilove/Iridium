@@ -1,7 +1,6 @@
 // The card the title's face opens (docs/前端设计规范.md "点头像弹卡，不换页"; kumo, 2026-11-16):
-// a popover out of the face, never a page: the channel's name, intro, face and background. A
-// session's own channel's are its own, not its agent's (kumo, 2026-11-16: changing the channel's
-// face changed the agent's); its agent's card is at the agent's face (members.tsx AgentCard).
+// a popover out of the face, never a page: the channel's name, intro, face and background, the
+// channel's own; an agent's card is at the agent's face (members.tsx AgentCard).
 // 编辑资料 is a key of the card, the card turning into it in place (edit.tsx), for one of its
 // people.
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,7 +31,7 @@ export function ChannelCard({ id, agent, done }: { id: string; agent: Agent; don
   const qc = useQueryClient();
   if (edit) return <EditBody editing={{ channel: id }} back={() => setEdit(false)} done={done} />;
   const p = q.data;
-  // Of several agents, with no face of its own: theirs; of one agent in a bare channel: its face.
+  // With no face of its own: its agents' (several stacked; one, its face).
   const group = members?.members.filter((m) => m.session && m.agent).map((m) => ({ id: m.session!, agent: m.agent! })) ?? [];
   const several = group.length > 1;
   const sole = !agent && group.length === 1 ? group[0] : undefined;

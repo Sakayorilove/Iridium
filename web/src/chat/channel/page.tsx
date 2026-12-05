@@ -17,7 +17,9 @@ import { firstScreen, fresh, freshState, isWhole, stateAhead, type Sent } from "
 import { LOCAL_ME, useApps, useMe, useManages, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
 import { pushIn, pushing } from "../../motion";
-import { openChat, openUsage } from "../../route";
+import { openUsage } from "../../route";
+import { useAhead } from "../../prefetch";
+import { recordAhead, showRecord } from "../recordopen";
 import { PULL } from "../../sheet";
 import { getCarried, onCarried, setCarried, useCarried, useConfirms, useList, useListRow, useSession } from "../../store";
 import { also, carries, events, opened, type SatoriEvent } from "../../stream";
@@ -120,15 +122,12 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   const workspaces = useWorkspaces().data;
   const confirms = useConfirms();
 
-  // Its agents: from members once loaded, else from the list row (including a legacy 1-agent
-  // session whose row.agents is empty).
+  // Its agents: from members once loaded, else from the list row.
   const members = useMembers(id);
   const seedAgents = useMemo(() => {
     const fromMembers = (members?.members ?? []).flatMap((m) => (m.session ? [{ session: m.session, agent: m.agent, nick: m.nick }] : []));
     if (fromMembers.length) return fromMembers;
-    if (row?.agents?.length) return row.agents;
-    if (row && !row.bare && row.agent) return [{ session: row.id, agent: row.agent, nick: "" }];
-    return [];
+    return row?.agents ?? [];
   }, [members, row]);
   const sessions = seedAgents.map((a) => a.session);
   const states = useStates(sessions);
@@ -138,22 +137,13 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   const may = mayAct(members);
   const agents: AgentRow[] = seedAgents.map((a, i) => {
     const m = members?.members.find((x) => x.session === a.session);
-    const of = states[i] ?? (a.session === id ? s : undefined) ?? list?.find((x) => x.id === a.session);
+    const of = states[i] ?? list?.find((x) => x.id === a.session);
     const agent = of?.agent ?? m?.agent ?? a.agent ?? "claude";
     return { session: a.session, member: `agent:${a.session}`, agent, nick: m?.nick ?? a.nick ?? "", name: m?.name ?? agentName(agent), status: of ? lampOf(of) : (m?.status ?? "idle"), on: onOf(m?.on) };
   });
   // When the channel has exactly one agent, keyboard shortcuts and /commands target it directly.
   const solo = agents.length === 1 ? agents[0] : undefined;
-  const soloState = solo ? (states[0] ?? (solo.session === id ? s : undefined)) : undefined;
-
-  // Its legacy session cleared itself (Claude's own /clear): go on in the replacement session.
-  const seenNext = useRef<{ id: string; next?: string } | null>(null);
-  useEffect(() => {
-    if (!s || s.bare) return;
-    const was = seenNext.current;
-    seenNext.current = { id, next: s.next };
-    if (was?.id === id && s.next && s.next !== was.next) openChat(s.next);
-  }, [id, !!s, s?.bare, s?.next]);
+  const soloState = solo ? states[0] : undefined;
 
   // The stream carries the agents' states too, as far as it has room; the rest are asked for as
   // the list says they changed.
@@ -172,7 +162,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const now = opening.current;
     opening.current = false;
     sessions.forEach((x) => {
-      if (x === id || carries(`session:${x}`) || (now && freshState(x))) return;
+      if (carries(`session:${x}`) || (now && freshState(x))) return;
       void api.session(x, { priority: "low" } as RequestInit).then(
         (st) => setCarried(`session:${x}`, st),
         () => {},
@@ -328,7 +318,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
   // Each agent's usage after its model's name, a strip of its own as small as a phone's.
   const stateAt = (session: string) => {
     const i = sessions.indexOf(session);
-    return (i >= 0 ? states[i] : undefined) ?? (session === id ? s : undefined);
+    return i >= 0 ? states[i] : undefined;
   };
   const bars = (session: string) => {
     const a = agents.find((x) => x.session === session);
@@ -670,7 +660,6 @@ function ChannelComposer({ composer, s, solo: sole, agents, people, quote, unquo
       openMode={() => solo && setModeOpen(true)}
       openUsage={() => openUsage((solo ?? s).machine)}
       openContext={() => false}
-      cleared={openChat}
       tools={
         solo ? (
           <span aria-hidden className="invisible flex w-0 overflow-hidden">
@@ -749,11 +738,13 @@ export function ReadMarks({ readers, agents }: { readers: Reader[]; agents: Agen
 }
 
 /** Something of one agent's above the composer (its queue, its asks), under its logo and nick,
- *  pressed its session. off: shown, not to be answered (the one looking is not of the channel's
- *  people). */
+ *  pressed its record (查看会话, recordopen.ts). off: shown, not to be answered (the one looking is
+ *  not of the channel's people). */
 export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off?: boolean }) {
   // A guest sees no agent's own session (docs/api.md "身份"): its name, not a key to it.
   const full = useManages();
+  // Its record fetched ahead, the window whole as it opens.
+  const ahead = useAhead(full ? () => void recordAhead(a.session) : undefined, [a.session, full]);
   const head = (
     <>
       <ChannelFace id={a.session} agent={a.agent} size={14} logo={12} />
@@ -763,7 +754,7 @@ export function Of({ a, children, off }: { a: AgentRow; children: ReactNode; off
   return (
     <div inert={off} className={cn(off && "opacity-60")}>
       {full ? (
-        <button type="button" onClick={() => openChat(a.session)} className="g-press relative z-10 flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 hover:text-ink">
+        <button type="button" onClick={() => showRecord(a.session, a.nick)} {...ahead} className="g-press relative z-10 flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-ink-2 hover:text-ink">
           {head}
         </button>
       ) : (
@@ -988,7 +979,7 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
                 text={w.words}
                 time={m.time}
                 n={m.n}
-                onJump={openChat}
+                onJump={(sid) => showRecord(sid)}
                 bare={bare}
                 words={wrap(
                   <>

@@ -14,7 +14,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/search"
 )
 
-// The sessions that were their own channel (docs/relay.md "旧会话"): a session started before
+// The sessions that were their own channel (docs/route.md "升级"): a session started before
 // 2026-12-05 was spoken to in the channel of its own id. An agent is a member of a channel that
 // is no session's, and a session's own channel only keeps its record. MoveOwn makes the old ones
 // as the new, once, as the daemon first starts with it: for each a channel of a new id, with what

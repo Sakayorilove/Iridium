@@ -1,4 +1,5 @@
-// Where the page is, after the address's #: "#/" nothing open, "#/s/<id>" a session's chat,
+// Where the page is, after the address's #: "#/" nothing open, "#/s/<id>" a channel, or a
+// session's record (a session is no chat),
 // "#/settings" the settings. One main pane either way, the chat; the settings and the terminals are
 // a dialog over it (the user, 2026-11-06), the chat under it the one open before.
 import { useSyncExternalStore } from "react";

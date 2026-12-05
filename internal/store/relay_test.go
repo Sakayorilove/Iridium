@@ -41,7 +41,7 @@ func putRelayRows(t *testing.T, db *sql.DB, rows []relayRow) {
 	}
 }
 
-// Migration 60 (docs/relay.md steps 1, 2): in a session's own channel, what its agent said in
+// Migration 60: in a session's own channel, what its agent said in
 // another channel too is marked so (the same words, their block in the stretch the other names;
 // a twin's own message by its ref), and nothing else is: not the same words outside the stretch,
 // not other words in it, not a person's. A session started for a channel and in it still, in

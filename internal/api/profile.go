@@ -91,8 +91,8 @@ type Memory struct {
 	At      int64  `json:"at"`
 }
 
-// Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order: a
-// session's own channel is its id. Its own alone; PUT gives the whole list.
+// Favorites are the channels the caller favoured (GET/PUT internal/favorites), in its order. Its
+// own alone; PUT gives the whole list.
 type Favorites struct {
 	Channels []string `json:"channels"`
 	// Color: the colour tag of the favorites' folder, the caller's own (PATCH); none: untagged.

@@ -1,11 +1,10 @@
-// The chat pane: every conversation (0, 1, or several agents) is drawn by ChannelPage, backed by
-// the channel's log alone — no separate single-chat page, no transcript/channel merging.
-// Read-only TranscriptView serves subagents, external (elsewhere) sessions, and viewing an agent's
-// raw session record (?record=1).
+// The chat pane: a channel (0, 1, or several agents) is drawn by ChannelPage, backed by its log
+// alone. A session is no chat: its address (a subagent's, one elsewhere, ?record=1, an old link)
+// is its record, read-only (TranscriptView).
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { ArrowLeft, BarChart3, Ellipsis, Gamepad2, ListTree, Plus, Settings } from "lucide-react";
-import { lazy, memo, Suspense, useEffect, useRef, useState, type ComponentProps } from "react";
+import { lazy, memo, Suspense, useRef, useState, type ComponentProps } from "react";
 import { lazyAhead, useAhead } from "../prefetch";
 import { AppKey, WinKeys } from "../appkey";
 import { AssembledChip } from "../assembled";
@@ -19,7 +18,6 @@ import { allReadItem, MenuItems, Rename, sessionActions, sessionTags, SideKey } 
 import { TermMenu } from "../tty/menu";
 import { termsAhead } from "../tty/open";
 import { useList, useSession } from "../store";
-import { memberOf } from "../tree";
 import { jeb } from "../fun";
 import { agentName, cn, IrMark, lampOf, LogoLamp, PopSurface, sessionStatusText, Tip, titleOf, untitled, MenuPortal } from "../ui";
 import { VoiceDock } from "../voice/dock";
@@ -34,7 +32,6 @@ import { CARD_POP } from "./channel/profilecard";
 import { pressAdd } from "./channel/adding";
 import { RecordBody, useRecord } from "./record";
 import { showRecord } from "./recordopen";
-import { RecordWindow } from "./recordwindow";
 
 // Top bar's channel controls, loaded lazily: ⋯'s 编辑资料 on a phone (ChannelMenu) and the
 // viewers/members keys at the bar's right (TopRight).
@@ -51,21 +48,12 @@ export function ChatPage({ id, record, sheet = 0, onSheet, onMe, onSide }: { id:
   const row = list?.find((x) => x.id === id);
   const real = useSession(id);
   const s = real ?? row;
-  // No session is a channel: one that is the only agent of the channel it was started for (or
-  // moved to) is opened as that channel, whatever names the session (an address kept from
-  // before, ir:session/<id>, a key of its card).
-  const home = !record && row && !row.bare ? memberOf(row) : undefined;
-  const host = home ? list?.find((x) => x.id === home) : undefined;
-  const at = host?.bare && host.agents?.length === 1 && host.agents[0]!.session === id ? host.id : undefined;
-  useEffect(() => {
-    if (at) openChat(at);
-  }, [at]);
-  // A session's record, from a key in it (查看会话, a subagent's row): in a window over it.
-  const win = <RecordWindow key="win" />;
-  if (record || s?.subagent || s?.status === "elsewhere") {
-    return [<TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />, win];
+  // Only a channel is a chat (kumo, 2026-12-06): a session's address (one kept from before,
+  // ir:session/<id>), a subagent's, one running elsewhere is its record, read-only.
+  if (record || (s && !s.channel)) {
+    return <TranscriptView key="record" id={id} sheet={sheet} onSheet={onSheet} onMe={onMe} onSide={onSide} onBack={record ? goBack : undefined} />;
   }
-  return [<ChannelPage key="channel" id={at ?? id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />} />, win];
+  return <ChannelPage key="channel" id={id} sheet={sheet} record={showRecord} bar={(cur) => <Bar s={cur} onSheet={onSheet} onMe={onMe} onSide={onSide} />} />;
 }
 
 /** Minimal read-only transcript viewer for subagents, external (elsewhere) sessions, and inspecting
@@ -124,9 +112,9 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
   const list = useList();
   const of = s && (list?.find((x) => x.id === s.id) ?? s);
   const stack = s && of && isMulti(of) ? of.agents!.map((a) => ({ id: a.session, nick: a.nick, agent: list?.find((x) => x.id === a.session)?.agent ?? a.agent ?? s.agent })) : undefined;
-  const soloRow = s && of && of.bare && of.agents?.length === 1 ? of.agents[0] : undefined;
-  const soloAgent = soloRow ? (list?.find((x) => x.id === soloRow.session)?.agent ?? soloRow.agent ?? s?.agent) : undefined;
-  const solo = soloRow && soloAgent ? { id: soloRow.session, agent: soloAgent } : undefined;
+  const oneRow = s && of?.agents?.length === 1 ? of.agents[0] : undefined;
+  const oneAgent = oneRow ? (list?.find((x) => x.id === oneRow.session)?.agent ?? oneRow.agent ?? s?.agent) : undefined;
+  const one = oneRow && oneAgent ? { id: oneRow.session, agent: oneAgent } : undefined;
   const [renaming, setRenaming] = useState(false);
   const late = useRef(!s).current ? "g-fade" : "";
   const more = useRef<HTMLButtonElement>(null);
@@ -158,8 +146,8 @@ const Bar = memo(function Bar({ s, onSheet, onMe, onSide, onBack, recordOnly }: 
               {/* A computer's with the sidebar shut (kumo, 2026-11-26): [Ir] as on a phone, where the
                   sidebar's head has it (both 16px in, a 48px strip), so it stays put as it is pressed. */}
               {!onSheet && !onBack && onSide && <SideKey label={t("nav.unshut")} onClick={onSide} />}
-              <Tip label={stack ? stack.map((a) => a.nick).join(" · ") : `${agentName(solo?.agent ?? s.agent)} · ${sessionStatusText(s)}`} side="bottom">
-                <FaceKey s={s} stack={stack} solo={solo} className={late} />
+              <Tip label={stack ? stack.map((a) => a.nick).join(" · ") : `${agentName(one?.agent ?? s.agent)} · ${sessionStatusText(s)}`} side="bottom">
+                <FaceKey s={s} stack={stack} one={one} className={late} />
               </Tip>
               {renaming ? (
                 <span className="min-w-0 flex-1">
@@ -238,11 +226,12 @@ function EditAt({ id, anchor }: { id: string; anchor: React.RefObject<HTMLElemen
   );
 }
 
-/** The channel's face before the title, pressed: its card in a popover out of the face. */
-function FaceKey({ s, stack, solo, className, ...rest }: { s: Session; stack?: { id: string; agent: Session["agent"] }[]; solo?: { id: string; agent: Session["agent"] } } & ComponentProps<"button">) {
+/** The channel's face before the title, pressed: its card in a popover out of the face. Without
+ *  a face of its own, its agents' (one's, or several stacked). */
+function FaceKey({ s, stack, one, className, ...rest }: { s: Session; stack?: { id: string; agent: Session["agent"] }[]; one?: { id: string; agent: Session["agent"] } } & ComponentProps<"button">) {
   const [open, setOpen] = useState(false);
-  const fallback = stack ? <FaceStack members={stack} size={18} /> : solo ? <Face id={solo.id} agent={solo.agent} size={18} /> : undefined;
-  const face = <LogoLamp agent={solo?.agent ?? s.agent} status={lampOf(s)} size={18} mark={<Face key={s.id} id={s.id} agent={solo?.agent ?? s.agent} size={18} channel none={fallback} />} />;
+  const fallback = stack ? <FaceStack members={stack} size={18} /> : one ? <Face id={one.id} agent={one.agent} size={18} /> : undefined;
+  const face = <LogoLamp agent={one?.agent ?? s.agent} status={lampOf(s)} size={18} mark={<Face key={s.id} id={s.id} agent={one?.agent ?? s.agent} size={18} channel none={fallback} />} />;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
@@ -253,7 +242,7 @@ function FaceKey({ s, stack, solo, className, ...rest }: { s: Session; stack?: {
         }
       />
       <PopSurface className={CARD_POP}>
-        <ChannelCard id={s.id} agent={solo?.agent ?? s.agent} done={() => setOpen(false)} />
+        <ChannelCard id={s.id} agent={one?.agent ?? s.agent} done={() => setOpen(false)} />
       </PopSurface>
     </Popover.Root>
   );

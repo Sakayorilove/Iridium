@@ -1,7 +1,7 @@
 // A session's record, read only: what its agent was given, what it wrote, the steps it took, in
 // order, live while it runs. Drawn by the record's page (chat.tsx TranscriptView: a subagent's
-// opened by its address, one elsewhere, ?record=1) and by the record's window (recordwindow.tsx,
-// docs/relay.md "要改成的样子" 3), from the same parts.
+// opened by its address) and by the record's window (recordwindow.tsx, docs/route.md), from the
+// same parts.
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "../api/query";

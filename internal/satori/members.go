@@ -38,7 +38,7 @@ func (s *Service) members(ctx context.Context, c Caller, guild, channel string) 
 			return nil, err
 		}
 		for _, ss := range l {
-			if ss.Archived || ss.Subagent || ss.Bare || guildIDOf(ss) != guild || !s.b.SeesListed(c, ss) {
+			if ss.Archived || ss.Subagent || ss.Channel || guildIDOf(ss) != guild || !s.b.SeesListed(c, ss) {
 				continue
 			}
 			u := s.agentOf(ss.ID)
@@ -100,7 +100,7 @@ func (s *Service) guildMemberGet(ctx context.Context, c Caller, body []byte) (an
 	// An agent by its session, whatever the list's length.
 	if id, ok := store.SessionOfMember(req.UserID); ok && req.Data.ChannelID == "" {
 		st, err := s.session(c, id)
-		if err != nil || st.Bare || s.guildOf(st.Session).ID != g {
+		if err != nil || st.Channel || s.guildOf(st.Session).ID != g {
 			return nil, refuse(http.StatusUnprocessableEntity, "no_such_user", "no member "+req.UserID)
 		}
 		u := s.agentOf(st.ID)

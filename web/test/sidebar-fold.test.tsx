@@ -13,7 +13,7 @@ import { LOCAL_ME } from "../src/data";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ses = (id: string, cwd: string, updatedAt: number) =>
-  ({ id, cwd, updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1 }) as Session;
+  ({ id, cwd, updatedAt, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
 
 describe("sidebar fold resets expanded sessions", () => {
   beforeEach(() => {

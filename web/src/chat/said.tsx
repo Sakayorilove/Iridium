@@ -235,7 +235,7 @@ function Face({ who }: { who: You | From }) {
   }
   const badge = who.workflow ? <Badge icon={WorkflowIcon} size={BADGE} label={t("msg.workflow")} /> : <Badge icon={Bot} size={BADGE} label={t("msg.agent")} />;
   if (who.agent) {
-    const faceId = who.face ?? who.session;
+    const faceId = who.session;
     return (
       <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: FACE, height: FACE }} aria-label={t(who.workflow ? "msg.workflow" : "msg.agent")}>
         {faceId ? <ChannelFace id={faceId} agent={who.agent} size={FACE} logo={16} /> : <Logo agent={who.agent} size={16} />}
@@ -250,7 +250,7 @@ function Face({ who }: { who: You | From }) {
         {badge}
       </span>
     );
-    const faceId = who.face ?? who.session;
+    const faceId = who.session;
     return faceId ? <ChannelFace id={faceId} agent={"claude" as Agent} size={FACE} none={fallback} /> : fallback;
   }
   return <Avatar src={who.avatar} name={who.name} size={FACE} type={who.type} badgeSize={BADGE} />;

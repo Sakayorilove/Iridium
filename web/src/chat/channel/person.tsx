@@ -104,13 +104,13 @@ export function usePeople(members?: ChannelMembers): AgentRow[] {
 /** A channel's members as its words name them (nick.tsx Nicks) and as its composer's @ lists
  *  them: named, for the words (the one looking among them: others name it); others, the people
  *  and apps but the one looking, for the @ list. Pressed in the words, a member's card: the one
- *  its face opens. call: "@name" into the composer; record, talk: as an agent's face takes them. */
-export function useNamed({ channel, agents, members, may, call, record, talk }: { channel: string; agents: AgentRow[]; members?: ChannelMembers; may: boolean; call: (name: string) => void; record?: (session: string, name?: string) => void; talk?: () => void }): { named: Named; others: AgentRow[] } {
+ *  its face opens. call: "@name" into the composer; record: as an agent's face takes it. */
+export function useNamed({ channel, agents, members, may, call, record }: { channel: string; agents: AgentRow[]; members?: ChannelMembers; may: boolean; call: (name: string) => void; record?: (session: string, name?: string) => void }): { named: Named; others: AgentRow[] } {
   const people = usePeople(members);
   const me = members?.me;
   // As they are now, for a card opened later.
-  const fns = useRef({ call, record, talk });
-  fns.current = { call, record, talk };
+  const fns = useRef({ call, record });
+  fns.current = { call, record };
   // Lent to the member's menu opened from the bar's list (menu.ts): the same @, the same way
   // to a session's record, as the faces here have.
   useEffect(() => lendActs(channel, { call: may ? (n) => fns.current.call(n) : undefined, record: record && ((x, n) => fns.current.record?.(x, n)) }), [channel, may, !record]);
@@ -125,7 +125,7 @@ export function useNamed({ channel, agents, members, may, call, record, talk }: 
       card: (m, done) => {
         const name = (n: string) => (done(), fns.current.call(n));
         if (m.person) return <PersonCard user={userOf(m.member)} name={m.nick} avatar={m.avatar} app={m.name} dm={m.member !== me} call={may ? name : undefined} />;
-        return <AgentCard channel={channel} a={m} call={may ? name : undefined} record={fns.current.record && ((x, n) => fns.current.record?.(x, n))} may={may} talk={fns.current.talk && (() => fns.current.talk?.())} done={done} />;
+        return <AgentCard channel={channel} a={m} call={may ? name : undefined} record={fns.current.record && ((x, n) => fns.current.record?.(x, n))} may={may} done={done} />;
       },
     }),
     [channel, sig, people, may, me],

@@ -458,7 +458,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 	}
 	// The agent that starts it, if one does: in it, and the one that says its first words.
 	by := ""
-	if st, err := s.ss.State(req.Caller); req.Members == nil && req.Caller != "" && err == nil && !st.Archived && !st.Subagent && !st.Bare {
+	if st, err := s.ss.State(req.Caller); req.Members == nil && req.Caller != "" && err == nil && !st.Archived && !st.Subagent && !st.Channel {
 		by = st.Session.ID
 	}
 	first := api.NewMember{Agent: req.Agent, Model: req.Model, Mode: req.Mode, Effort: req.Effort, Preset: req.Preset, Attach: req.Attach,
@@ -647,7 +647,7 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	// An agent speaks where its session is (kumo, 2026-12-04: as in any chat, one is in a group
 	// before one speaks in it): a channel it has joined. From outside it was told none of the
 	// channel's rules nor who is there, and its words went to whoever its turn's login woke
-	// (docs/relay.md).
+	// (docs/route.md).
 	if c.session != "" && !s.ch.In(id, c.session) {
 		return api.SendReply{}, s.notInChannel(c, id)
 	}

@@ -5,7 +5,7 @@
 
 # common
 channel.create {_data.agent?, _data.cwd, _data.text?, _data.model?, _data.mode?, _data.effort?, _data.preset?, _data.attach?, _data.role?, _data.nick?, _data.persona?, _data.avatar?, data.name?, data.parent_id?, guild_id?} -> Channel  make a channel (a row in the list), with _data.agent that agent started in it as its first member; its id is the channel's, not the agent's session's; you are in it, as whoever makes a group is; _data.cwd=. your folder. Another agent to work with in this chat: invite it instead (POST internal/channels/{id}/members)
-  data.parent_id: the session it hangs under on the page (its launcher). Not given: the session your ir runs in, so one you start is your child: listed under you, archived with you. To start one of its own: channel.update data.parent_id:=null after.
+  data.parent_id: the session it hangs under on the page (its launcher). Not given: the session your ir runs in, so one you start is your child: listed under you, archived with you. To start one of its own: PATCH internal/sessions/<its session> detach:=true after.
   _data.cwd: . is your own folder and a relative path goes from it; ~ and ~/x the home; host:path here; app:path at that app's computer (GET internal/apps), where it then runs; an absolute path as it is.
   guild_id: a folder group's id (guild.list); not given: the deepest group holding its folder, else a new one of its folder.
   _data.agent: not given: a channel with no agent, listed in _data.cwd; agents join it (POST internal/channels/{id}/members) and people speak in it. Given: claude, codex, pi, dsh or agy (GET internal/agents: those that can start here, their modes); _data.mode: one of them; model, effort, preset: the agent's own (SessionState.models, efforts; GET internal/sessions/{id}/presets). _data.attach: a key it starts with pressed, one button's id of choices' attached (claude.ultracode; dsh: OMD's Ultra); until its first message pressing that key (SessionState.attached) changes it.
@@ -13,15 +13,13 @@ channel.create {_data.agent?, _data.cwd, _data.text?, _data.model?, _data.mode?,
   _data.text: its first message, from you. ir prints the id, with text once the agent took it. Started from a session: said by you in its channel, calling it (@its nick), and its answer is said there, not in the channel you work for; what you want of that, you carry back.
   --wait: holds your turn till its first turn ends, then prints its reply: for a session that does a job apart from your channel and reports to you. Not for an agent in your channel (one you invited): its words are said in the channel and its answer to you calls you, so waiting only holds your turn and gets you words everyone has already seen.
 channel.list {guild_id?, next?, _data.all?} -> List<Channel>  the folders (type 2), then the channels; a session is no channel (GET internal/sessions lists them); _data.all adds the archived ones  view=id,name,_data.cwd,_data.title
-  parent_id: what it is under: the session it hangs under (its launcher, a subagent's session), else its folder (folder:<path>); --pick id,name,parent_id shows who is under whom.
-  _data: a session's Session (_data.own: a person opened it or took it out); a folder's path, color, pinned, order. guild_id: a folder group's (guild.list).
+  parent_id: a channel's folder (folder:<path>).
+  _data: a channel's row of the list; a folder's path, color, pinned, order. guild_id: a folder group's (guild.list).
 channel.get {channel_id} -> Channel  one channel, or a folder (folder:<path>); _data is its row of the list; a session's id: 422 no_such_channel  view=id,name,_data.status,_data.cwd,_data.title,_data.last.text
-channel.update {channel_id, data.name?, data.parent_id?, _data.archived?, _data.pinned?, _data.color?, _data.order?, _data.workspace?} -> {}  rename (not over a person's name), archive, restore, pin, tag, move
-  data.name: a short name; an agent's never covers one a person gave. _data.archived: true archives it and the sessions hung under it (their agents stop), false brings them back.
-  data.parent_id:=null (or its folder): out from under its launcher, into its own folder's group, for good. _data.workspace: into that folder group (guild.list) by hand, 0 none.
+channel.update {channel_id, data.name?, _data.archived?, _data.pinned?, _data.color?, _data.order?, _data.workspace?} -> {}  rename (not over a person's name), archive, restore, pin, tag, move a channel; a session's id: 422 no_such_channel (PATCH internal/sessions/{id})
+  data.name: a short name; an agent's never covers one a person gave. _data.archived: true archives it, false brings it back. _data.workspace: into that folder group (guild.list) by hand, 0 none.
   _data.color: red, orange, yellow, green, blue, purple, "" none; pinned; order: the key it was dragged to among those beside it. A folder (folder:<path>) takes color (one here), pinned, order.
-channel.delete {channel_id} -> {}  archive: its agent stops, the transcript stays
-  The sessions hung under it are archived with it; channel.update _data.archived:=false brings them back.
+channel.delete {channel_id} -> {}  archive a channel: out of the list, its messages stay; channel.update _data.archived:=false brings it back
 guild.list {next?} -> List<Guild>  folder groups, then loose  view=id,name,_data.path
 guild.member.list {guild_id?, next?, _data.channel_id?} -> List<GuildMember>  a guild's members: the agents of its sessions (user agent:<session>, nick, joined_at) and your app's logins; _data.channel_id: of that channel alone, its agents with when each joined  view=user.id,user.name,nick,joined_at
 guild.member.get {guild_id?, user_id, _data.channel_id?} -> GuildMember  one of them
@@ -66,6 +64,7 @@ message.create {channel_id, content?, _data.text?, _data.paths?, _data.attachmen
 POST internal/links {path} -> FileLink  a file's ir: link and the Markdown to put it in your reply; socket only  view=markdown
 PUT internal/secrets/{name} {note?, value?, scope?, workspaces?, always?} -> SecretInfo  set; an agent gets 202 {need}: --wait for the user to type it in
 GET internal/sessions - -> Session[]  the sessions and channels you see, as the list has them, archived too  view=id,title,agent,status,cwd
+PATCH internal/sessions/{id} {name?, archived?, pinned?, color?, order?, workspace?, detach?} -> {ok}  a session's row: rename (an agent's name never covers a person's), archive (its agent stops; the sessions hung under it too), restore, pin, tag (color as channel.update's), move (order, workspace), detach:=true out from under its launcher for good; a channel's id: 422 (channel.update)
 GET internal/sessions/{id} - -> SessionState  live state; --wait: wait for the turn to end, print its reply  view=id,status,model,mode,error,asks,queue,end
   --wait: holds your turn until its turn ends, then prints its last reply; exit 2 when it waits for a person (asks: its questions; POST internal/button answers one). For a session doing a job apart from your channel. Not for an agent in your channel (one you invited or started there): its words are said in the channel and its answer to you calls you, so waiting only holds your turn and gets you words everyone has already seen.
 POST internal/sessions/{id}/interrupt - -> {ok}  end the current turn (Esc); what waits in the queue pauses, and goes ahead of the next message; an agent: its own (its id), or another agent's of a channel it is in, by its nick (one going round or off track)

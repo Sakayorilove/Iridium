@@ -11,8 +11,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
-// moveOwn moves the sessions that were their own channel to channels of their own (docs/relay.md
-// "旧会话", store.MoveOwn), then removes the channels made for the agents that had been added to
+// moveOwn moves the sessions that were their own channel to channels of their own (docs/route.md "升级",
+// store.MoveOwn), then removes the channels made for the agents that had been added to
 // a channel (store.DropGreeted): an upgrade step after the sessions are loaded (AfterLoad). The
 // report is kept as text in the state folder (iridium.own.txt) and a line of the log says what
 // was moved. A move that failed left the database as it was: the daemon starts all the same, and

@@ -50,7 +50,7 @@ func (s *Server) facesSoon() {
 func (s *Server) facesOnList(l []api.Session) {
 	var b strings.Builder
 	for _, x := range l {
-		if x.Hosted || x.Bare {
+		if x.Hosted || x.Channel {
 			b.WriteString(x.ID)
 			b.WriteByte(' ')
 		}
@@ -93,7 +93,7 @@ func (s *Server) facesNow() map[string]string {
 	}
 	src := knownFaces{profiles, versions}
 	for _, x := range l {
-		if !x.Hosted && !x.Bare {
+		if !x.Hosted && !x.Channel {
 			continue
 		}
 		st, err := s.ss.State(x.ID)
@@ -102,8 +102,10 @@ func (s *Server) facesNow() map[string]string {
 		}
 		_, v, _ := avatarIn(src, x.ID, st)
 		out[x.ID] = v
-		_, v, _ = s.channelFaceIn(src, x.ID, st)
-		out["c:"+x.ID] = v
+		if x.Channel {
+			_, v, _ = s.channelFaceIn(src, x.ID)
+			out["c:"+x.ID] = v
+		}
 	}
 	return out
 }

@@ -36,7 +36,8 @@ describe("api", () => {
     await api.answer("s1", { card: "ask:s1:q", option: "always" });
     await api.answer("s1", { card: "ask:s1:r", choices: ["0.1"], words: ["", "mine"] });
     await api.unqueue("s1", "in 1");
-    await api.patch("s1", { name: "n", pinned: true, detach: true });
+    await api.patch("s1", { name: "n", pinned: true, detach: true }, false);
+    await api.patch("c1", { name: "n", pinned: true }, true);
     await api.markFolder("/w/a", { color: "red" });
     await api.create({ agent: "claude", cwd: "/w", text: "go", workspace: 7, caller: "s1" });
     await api.putSettings({ idleReap: "2h", modes: { claude: "plan" } });
@@ -47,7 +48,8 @@ describe("api", () => {
       ["POST", "/v1/internal/button", { id: "ask:s1:q", option: "always" }],
       ["POST", "/v1/internal/button", { id: "ask:s1:r", choices: ["0.1"], words: ["", "mine"] }],
       ["POST", "/v1/message.delete", { channel_id: "s1", message_id: "in 1" }],
-      ["POST", "/v1/channel.update", { channel_id: "s1", data: { name: "n", parent_id: null }, _data: { pinned: true } }],
+      ["PATCH", "/v1/internal/sessions/s1", { name: "n", pinned: true, detach: true }],
+      ["POST", "/v1/channel.update", { channel_id: "c1", data: { name: "n" }, _data: { pinned: true } }],
       ["POST", "/v1/channel.update", { channel_id: "folder:/w/a", _data: { color: "red" } }],
       ["POST", "/v1/channel.create", { guild_id: "7", data: { parent_id: "s1" }, _data: { agent: "claude", cwd: "/w", text: "go" } }],
       ["PUT", "/v1/internal/settings", { idleReap: "2h", modes: { claude: "plan" } }],

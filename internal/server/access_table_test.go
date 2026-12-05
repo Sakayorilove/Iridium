@@ -146,6 +146,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/sessions/{id}/presets":              {who: "HT"},
 	"GET internal/sessions/{id}/rules":                {who: "HT"},
 	"DELETE internal/sessions/{id}/rules":             {who: "HT"},
+	"PATCH internal/sessions/{id}":                    {who: "HT", body: `{"archived":false}`},
 	"POST internal/sessions/{id}/interrupt":           {who: "HT"},
 	"POST internal/sessions/{id}/tasks/{task}/stop":   {who: "HT", skip: true}, // the agent's own 500 for a task not there
 	"POST internal/sessions/{id}/stop":                {who: "HT", skip: true}, // stops C's agent: the next one's 500, no process

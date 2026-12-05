@@ -79,15 +79,14 @@ export const subOf = (list: Session[] | undefined, parent: string, task: Pick<Ta
   list?.find((s) => s.subagent && ((!!task.call && s.parent === parent && s.call === task.call) || s.id === task.id || (s.parent === parent && s.id === `agent-${task.id}`)));
 
 /** The subagents at work no task of their agent's stands for (the members' old 在干活的子代理,
- *  folded in: kumo, 2026-11-26), as tasks of the agent they are under: a sub of the channel's own
- *  session goes to its first agent. at: whether one works now (tree.ts working); name: its words. */
-export function looseSubs(list: Session[] | undefined, channel: string, agents: string[], tasks: (session: string) => Pick<Task, "id" | "call">[], at: (s: Session) => boolean, name: (s: Session) => string = (s) => s.title ?? ""): Map<string, Task[]> {
+ *  folded in: kumo, 2026-11-26), as tasks of the agent they are under. at: whether one works now (tree.ts working); name: its words. */
+export function looseSubs(list: Session[] | undefined, agents: string[], tasks: (session: string) => Pick<Task, "id" | "call">[], at: (s: Session) => boolean, name: (s: Session) => string = (s) => s.title ?? ""): Map<string, Task[]> {
   const out = new Map<string, Task[]>();
   if (!agents.length) return out;
   for (const s of list ?? []) {
     if (!s.subagent || !s.parent) continue;
-    const owner = agents.includes(s.parent) ? s.parent : s.parent === channel ? agents[0]! : undefined;
-    if (!owner || !at(s)) continue;
+    const owner = s.parent;
+    if (!agents.includes(owner) || !at(s)) continue;
     if (tasks(owner).some((t) => subOf([s], owner, t))) continue;
     const l = out.get(owner) ?? [];
     l.push({ id: s.id, type: "subagent", description: name(s), since: s.createdAt });

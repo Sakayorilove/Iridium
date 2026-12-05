@@ -368,8 +368,8 @@ func (s *Server) saidOrigin(id string) (gate.Identity, bool) {
 }
 
 // TurnFor is the channel session id's turn begun by input is for (session.Options.For): the one
-// the input was given from (its injection), a turn it began itself its home channel (homeOf),
-// else its own.
+// its call came from (the input's injection); a turn it began itself, its home channel (homeOf,
+// as route.Router.Of); else none ("": the turn answers no call).
 func (s *Server) TurnFor(id, input string) string {
 	if s == nil {
 		return ""
@@ -381,7 +381,7 @@ func (s *Server) TurnFor(id, input string) string {
 	} else if ch := s.homeOf(id); ch != "" {
 		return ch
 	}
-	return id
+	return ""
 }
 
 // Owner is the ID usage of session id's turn is counted to: its origin's, and the app it came by

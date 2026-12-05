@@ -75,8 +75,17 @@ func shownIn(t *testing.T, path, ch string, before, after int64, limit int) ([]s
 		return nil, err
 	}
 	defer db.Close()
+	// said_in is dropped by the upgrade of 0.2.110 (store.NoOwn), and the old own channels with it.
+	var marked int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('channel_messages') WHERE name = 'said_in'`).Scan(&marked); err != nil {
+		return nil, err
+	}
+	shown := ""
+	if marked > 0 {
+		shown = ` AND said_in = ''`
+	}
 	rows, err := db.Query(`SELECT channel, seq, author, name, kind, text, data, ref, origin, at FROM channel_messages
-		WHERE channel = ? AND seq > ? AND gone = 0 AND said_in = '' ORDER BY seq LIMIT ?`, ch, after, limit)
+		WHERE channel = ? AND seq > ? AND gone = 0`+shown+` ORDER BY seq LIMIT ?`, ch, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +145,7 @@ func rowsOf(t *testing.T, path string) string {
 }
 
 // A session that is its own channel, in the state a daemon starts on, is moved as it starts
-// (docs/relay.md "旧会话"): its conversation is a channel's of a new id, every message under the
+// (docs/route.md "升级"): its conversation is a channel's of a new id, every message under the
 // number it had; the session is that channel's member, with a record of its own and no row in the
 // list; what a person says in the channel next wakes it and is answered there. The database as it
 // was is kept beside it, the report in the state folder. A second start moves nothing. A move one
@@ -214,7 +223,15 @@ func TestOwnSessionMoved(t *testing.T) {
 
 	// The daemon started on it.
 	d := runDaemon(t, cfg, st, l)
-	ch := st.Kept("own:" + old)
+	// Where it was moved: "own:<session>" is gone with the upgrade of 0.2.110 (store.NoOwn).
+	var ch string
+	if all, err := st.Channels(); err == nil {
+		for _, x := range all {
+			if x.Name == "an old chat" {
+				ch = x.ID
+			}
+		}
+	}
 	if ch == "" || ch == old {
 		t.Fatalf("the channel it was moved to: %q", ch)
 	}
@@ -255,7 +272,7 @@ func TestOwnSessionMoved(t *testing.T) {
 			agent = &list[i]
 		}
 	}
-	if room == nil || !room.Bare || room.Title != "an old chat" || room.Cwd != work {
+	if room == nil || !room.Channel || room.Title != "an old chat" || room.Cwd != work {
 		t.Errorf("the channel as listed: %+v", room)
 	}
 	if agent == nil || agent.Spawned == nil || agent.Spawned.Channel != ch {
@@ -320,8 +337,8 @@ func TestOwnSessionMoved(t *testing.T) {
 			t.Errorf("a second start wrote %s (%v)", p, err)
 		}
 	}
-	if got := channels(); got != had || st.Kept("own:"+old) != ch {
-		t.Errorf("a second start: channels %q (were %q), the session's %q (was %q)", got, had, st.Kept("own:"+old), ch)
+	if got := channels(); got != had {
+		t.Errorf("a second start: channels %q (were %q)", got, had)
 	}
 	if ms, err := shownIn(t, path, ch, 0, 0, 1000); err != nil || len(ms) != shown {
 		t.Errorf("a second start: %d messages in the channel, %d before (%v)", len(ms), shown, err)
@@ -506,7 +523,8 @@ func TestSpokenToSession(t *testing.T) {
 		t.Errorf("a channel added to a channel as an agent: %d", code)
 	}
 	// In a channel it is a member of, out of the archive, it answers there.
-	if code := satAt(t, c, d.base, "channel.update", map[string]any{"channel_id": found, "_data": map[string]any{"archived": false}}, nil); code != 200 {
+	no := false
+	if code := patchAt(t, c, d.base, found, api.SessionPatch{Archived: &no}); code != 200 {
 		t.Fatalf("out of the archive: %d", code)
 	}
 	if code := post("/v1/internal/channels/"+ch+"/members", `{"session":"`+found+`","nick":"old"}`); code != 200 {

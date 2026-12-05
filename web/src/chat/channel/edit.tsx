@@ -2,9 +2,8 @@
 // what a card turns into in its own popover (g-slide, back to the card at its top left), or what
 // pops out of a menu's item. An agent's: what it is called by, its intro, its persona (a page of
 // the popover: persona.tsx), its face, its background; the role it is kept as; what it chose to
-// remember. A channel's own: its name in
-// place of the nick; a session's own channel's apart from its agent's (kumo, 2026-11-16). Each is saved as it is
-// changed. The face itself changes the face (docs/前端设计规范.md "点头像就是换头像"): a picture
+// remember. A channel's: its name in place of the nick, its face apart from its agents' (kumo,
+// 2026-11-16). Each is saved as it is changed. The face itself changes the face (docs/前端设计规范.md "点头像就是换头像"): a picture
 // chosen, cropped round as this panel's own avatar is (profile.tsx Crop). Yours (a person's):
 // SelfEdit, this panel's own profile (profile.tsx), in the same frame.
 import { useQueryClient } from "@tanstack/react-query";
@@ -59,7 +58,7 @@ export function Frame({ back, title = t("profile.edit"), dir, children }: { back
   );
 }
 
-/** 编辑资料 of a channel's own card, or of agent's (editing.agent). back: to the card it came
+/** 编辑资料 of a channel's card, or of agent's (editing.agent). back: to the card it came
  *  from; done: the popover put away (going to a channel from a memory). */
 export function EditBody({ editing, back, done }: { editing: Editing; back?: () => void; done: () => void }) {
   useLang();
@@ -73,7 +72,7 @@ export function EditBody({ editing, back, done }: { editing: Editing; back?: () 
   const p = q.data;
   const row = useList()?.find((x) => x.id === (agent ?? channel));
   const kind = (p?.agent ?? row?.agent ?? "") as Agent;
-  // The session whose card this is: the agent's; a session's own channel's.
+  // The session whose card this is: the agent's.
   const session = agent ?? p?.session;
   const face = agent ?? channel;
   const save = async (patch: ProfilePatch) => {

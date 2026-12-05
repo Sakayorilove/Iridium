@@ -202,18 +202,16 @@ func (s *Service) LoginEvent(app, typ string, l LoginInfo) {
 
 // ---- channel.update, channel.delete ----
 
-// channelUpdate renames a session (data.name); the rest of a channel is not its to change.
+// channelUpdate renames a channel (data.name), archives, pins, tags or moves it; a folder's mark.
+// A session is no channel (PATCH internal/sessions/{id} is its row's).
 func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
 		Data      struct {
 			Name *string `json:"name"`
-			// ParentID: its folder's, "" or null take it out from under its launcher (detach).
-			ParentID json.RawMessage `json:"parent_id"`
 		} `json:"data"`
-		// Ext: Iridium's own: archived (with the sessions hung under it), pinned, color, order (the
-		// key it was dragged to), workspace (a folder group by hand, 0 none); a folder's color,
-		// pinned, order.
+		// Ext: Iridium's own: archived, pinned, color, order (the key it was dragged to),
+		// workspace (a folder group by hand, 0 none); a folder's color, pinned, order.
 		Ext struct {
 			Archived  *bool      `json:"archived"`
 			Pinned    *bool      `json:"pinned"`
@@ -227,7 +225,7 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 	}
 	x := req.Ext
 	if path, ok := strings.CutPrefix(req.ChannelID, FolderPrefix); ok {
-		if req.Data.Name != nil || req.Data.ParentID != nil || x.Archived != nil || x.Workspace != nil {
+		if req.Data.Name != nil || x.Archived != nil || x.Workspace != nil {
 			return nil, bad("a folder takes _data.color, pinned, order")
 		}
 		if _, err := s.folder(ctx, c, req.ChannelID); err != nil {
@@ -235,7 +233,7 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 		}
 		return struct{}{}, s.b.MarkFolder(c, path, api.FolderPatch{Color: x.Color, Pinned: x.Pinned, Order: x.Order})
 	}
-	st, err := s.session(c, req.ChannelID)
+	st, err := s.channel(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -243,28 +241,13 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 		return nil, bad("_data.workspace")
 	}
 	p := api.SessionPatch{Name: req.Data.Name, Archived: x.Archived, Pinned: x.Pinned, Color: x.Color, Order: x.Order, Workspace: x.Workspace}
-	if raw := req.Data.ParentID; raw != nil {
-		var to *string
-		if err := json.Unmarshal(raw, &to); err != nil {
-			return nil, bad("data.parent_id")
-		}
-		now := channelOf(st.Session).ParentID
-		switch {
-		case to != nil && *to == now:
-		case st.Launcher != "" && !st.Own && (to == nil || *to == "" || *to == FolderPrefix+groupPath(st.Session)):
-			yes := true
-			p.Detach = &yes
-		default:
-			return nil, refuse(http.StatusUnprocessableEntity, "parent_fixed", "data.parent_id: a session only comes out from under its launcher (its folder's, or null)")
-		}
-	}
 	if p == (api.SessionPatch{}) {
 		return struct{}{}, nil
 	}
 	return struct{}{}, s.b.Patch(ctx, c, st.ID, p)
 }
 
-// channelDelete archives a session: it leaves the list (and its agent stops); nothing is erased.
+// channelDelete archives a channel: it leaves the list; nothing is erased.
 func (s *Service) channelDelete(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
@@ -272,7 +255,7 @@ func (s *Service) channelDelete(ctx context.Context, c Caller, body []byte) (any
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	st, err := s.session(c, req.ChannelID)
+	st, err := s.channel(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}

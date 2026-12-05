@@ -777,7 +777,7 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 	if err != nil {
 		return nil, err
 	}
-	if !st.Bare {
+	if !st.Channel {
 		return s.queued(c, req.ChannelID, req.MessageID, nil) // a session's queue
 	}
 	m, logged := s.logged(st.ID, req.MessageID)

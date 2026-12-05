@@ -1,5 +1,5 @@
--- A session that is its own channel, as the daemon before 2026-12-05 left one (docs/relay.md
--- "旧会话"): started by a person with "first", then told "again FASTSTREAM"; named "an old chat".
+-- A session that is its own channel, as the daemon before 2026-12-05 left one (docs/route.md
+-- "升级"): started by a person with "first", then told "again FASTSTREAM"; named "an old chat".
 -- Written by that daemon's own code (v0.2.96); record.jsonl is its agent's record. Only the rows
 -- of the session; own_test.go loads them into a new database. The last row: a session Iridium
 -- only found on disk (an agent run outside it), its record's words read into the channel of its

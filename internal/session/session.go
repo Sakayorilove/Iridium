@@ -80,7 +80,7 @@ type Options struct {
 	// speaking as its owner, an app's login; kumo, 2026-12-03), "" else. nil: none.
 	Owner func(session string) (who, via string)
 	// For is the channel a session's turn is for, by the input that began it ("" none): where its
-	// agent was called, else its own (the session's ID); the turn's usage says it (kumo,
+	// agent was called, "" for a turn that answers no call; the turn's usage says it (kumo,
 	// 2026-12-04: what a channel cost). nil: none said.
 	For func(session, input string) string
 	// QuotaEvery: how often running agents' quota windows are read, on their own, not with a turn
@@ -629,43 +629,9 @@ func (m *Manager) List(ctx context.Context) ([]api.Session, error) {
 			m.o.Logf("session: discovery: %v", err)
 		}
 	}
-	// And the channels (SetChannels). Not one the move of 0.2.109 (store.MoveOwn) made for a
-	// session that has no row itself (a subagent, one no longer on disk): it made one for each
-	// that had a record, and they were rows nobody had before (kumo, 2026-12-05).
-	rowless := map[string]bool{}
-	own, e := m.o.Store.KeptUnder("own:")
-	if e == nil && err == nil {
-		row := map[string]bool{}
-		for _, h := range hosted {
-			row[h.id], row[h.discoveredAs()] = true, true
-		}
-		// One found at another computer that nobody opened was no row either (standOf): a
-		// group there is listed only for one a person opened.
-		for _, s := range found {
-			row[s.ID] = row[s.ID] || (!s.Subagent && (s.Machine == "" || ownOf(s, over[s.ID])))
-		}
-		for k, ch := range own {
-			if !row[strings.TrimPrefix(k, "own:")] {
-				rowless[ch] = true
-			}
-		}
-	}
-	// Nor a session started for a channel that is in it no longer, with no channel that move made
-	// for it and no name given: an agent is a member of its channel, no conversation beside it.
-	left := func(s api.Session) bool {
-		sp, in := m.spawned.Load(), m.chanOf.Load()
-		if s.Bare || sp == nil || in == nil || over[s.ID].Name != "" || own["own:"+s.ID] != "" {
-			return false
-		}
-		at := (*sp)(s.ID)
-		if at == nil || at.Channel == "" {
-			return false
-		}
-		_, chans := (*in)(s.ID)
-		return !slices.Contains(chans, at.Channel)
-	}
+	// And the channels (SetChannels).
 	for _, s := range append(found, m.channels()...) {
-		if !seen[s.ID] && !rowless[s.ID] && !left(s) {
+		if !seen[s.ID] {
 			o := over[s.ID]
 			s.Name, s.Pinned, s.Workspace, s.Color, s.Order = o.Name, o.Pinned, o.Workspace, api.Color(o.Color), o.Order
 			s.Archived = !vis.Shown(string(s.Agent), s.ID)
@@ -969,7 +935,7 @@ func writeJSON(path string, v any) error {
 // NewInputID is an input id for a sender that chose none (SendAs).
 func NewInputID() string { return newUUID() }
 
-// NewChannelID is a new id for a channel that is no session's: as a session's.
+// NewChannelID is a new id for a channel: as a session's.
 func NewChannelID() string { return newUUID() }
 
 // SourceTag is the name the agent sees a message from `from` under (Send's "[name] ").

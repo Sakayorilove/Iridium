@@ -22,9 +22,9 @@ describe("reactions", () => {
     expect(l.map((r) => r.emoji)).toEqual(["👍"]);
     expect(reacted(l, "👍", { id: "bob" }, false)[0]).toEqual({ emoji: "👍", count: 1, users: [{ id: "kumo" }] });
   });
-  test("a message's blocks in its session's record: its agent's words by place, a person's by input", () => {
-    expect(keysOf("s1", { session: "s1", block: "40.0", input: "in-1" })).toEqual(["b:40.0", "i:in-1"]);
-    expect(keysOf("s1", { session: "s2", block: "40.0" })).toEqual([]);
+  test("a message's blocks in a record: a person's by input; an agent's words are no block of a channel (a session is no channel)", () => {
+    expect(keysOf({ session: "s1", block: "40.0", input: "in-1" })).toEqual(["i:in-1"]);
+    expect(keysOf({ session: "s2", block: "40.0" })).toEqual([]);
     expect(blockKey({ at: "40.0" })).toBe("b:40.0");
     expect(refOf("s1", { at: "40.0" })).toBe("b:s1:40.0");
     expect(refOf("s1", { at: "10.0", input: "in-1" })).toBe("in-1");
@@ -33,8 +33,8 @@ describe("reactions", () => {
     hear({ type: "reaction-added", channel: { id: "c9" }, message: { id: "4", content: "", _data: { session: "c9", block: "70.0" } }, user: { id: "kumo", name: "kumo" }, emoji: { id: "👍" } });
     hear({ type: "reaction-added", channel: { id: "c9" }, message: { id: "4", content: "" }, user: { id: "agent:s2", name: "cc" }, emoji: { id: "👍" } });
     expect(reactionsOf("c9", 4)).toEqual([{ emoji: "👍", count: 2, users: [{ id: "kumo", name: "kumo" }, { id: "agent:s2", name: "cc" }] }]);
-    expect(seqOf("c9", "b:70.0")).toBe(4);
-    expect(blockSeq("c9", { at: "70.0" })).toBe(4);
+    // An agent's words are no block of the channel's (a session is no channel).
+    expect(seqOf("c9", "b:70.0")).toBeUndefined();
     hear({ type: "message-created", channel: { id: "c9" }, message: { id: "5", content: "hi", _data: { kind: "user", input: "in-5" } } });
     expect(blockSeq("c9", { at: "80.0", input: "in-5" })).toBe(5);
     hear({ type: "reaction-removed", channel: { id: "c9" }, message: { id: "4", content: "" }, user: { id: "kumo" }, emoji: { id: "👍" } });

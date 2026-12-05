@@ -28,10 +28,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/testagent"
 )
 
-// said are channel id's messages as as sees them: "<n> <who> <words>" each. All of them
-// (_data.all): of an agent's own channel, what it said in another channel too (docs/relay.md),
-// as these tests look there for what an agent was given and wrote; what a reader of the channel
-// is given is aside_test.go's.
+// said are channel id's messages as as sees them: "<n> <who> <words>" each; for a session's id,
+// its record's blocks (below).
 func (l *live) said(as, id string) []string {
 	l.t.Helper()
 	// A session is no channel (docs/route.md): what was said to it and what it said are its
@@ -586,13 +584,13 @@ func TestChannelBare(t *testing.T) {
 	var made satori.Channel
 	l.wantSat(200, "web", "channel.create", map[string]any{"data": map[string]any{"name": "room"}, "_data": map[string]any{"cwd": l.work}}, &made)
 	ch := made.ID
-	if ch == "" || made.Name != "room" || made.Type != satori.ChannelText || made.Data == nil || !made.Data.Bare || made.Data.Agent != "" {
+	if ch == "" || made.Name != "room" || made.Type != satori.ChannelText || made.Data == nil || !made.Data.Channel || made.Data.Agent != "" {
 		t.Fatalf("made: %+v %+v", made, made.Data)
 	}
 	listed := false
 	for _, ss := range l.sessions("web") {
 		if ss.ID == ch {
-			listed = ss.Bare && ss.Cwd == l.work && !ss.Archived && ss.Title == "room"
+			listed = ss.Channel && ss.Cwd == l.work && !ss.Archived && ss.Title == "room"
 		}
 	}
 	if !listed {

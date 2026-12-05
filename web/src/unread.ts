@@ -248,8 +248,8 @@ export function watchUnread(here: () => Here = page, read: (id: string, seq: num
     const byHand = hand();
     let moved = false;
     inOf = new Map(list.flatMap((s) => (s.in?.length ? [[s.id, s.in] as [string, string[]]] : [])));
-    // Those with a row: not archived, not one opened for a channel it is still in (tree.ts memberOf).
-    const shown = list.filter((s) => !s.archived && !(s.spawned?.channel && s.in?.includes(s.spawned.channel))).map((s) => s.id);
+    // Those with a row: not archived, not a session in a channel (tree.ts channelOf).
+    const shown = list.filter((s) => !s.archived && (s.channel || !s.in?.length)).map((s) => s.id);
     if (shown.length !== listed.size || shown.some((id) => !listed.has(id))) {
       listed.clear();
       for (const id of shown) listed.add(id);

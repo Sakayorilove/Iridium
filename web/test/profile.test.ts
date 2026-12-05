@@ -44,7 +44,7 @@ describe("a face's value", () => {
 });
 
 describe("an agent's menu", () => {
-  const all = { may: true, own: false, call: true, models: 3, modes: 2, busy: true, session: true };
+  const all = { may: true, call: true, models: 3, modes: 2, busy: true, session: true };
   const keys = (x: Parameters<typeof memberMenu>[0]) => memberMenu(x).map((i) => i.key);
   test("all of it, in order", () => {
     expect(keys(all)).toEqual(["call", "compact", "model", "stop", "recv", "edit", "remove"]);
@@ -52,11 +52,9 @@ describe("an agent's menu", () => {
   test("what it has none of is left out: no model, one mode, at rest", () => {
     expect(keys({ ...all, models: 0, modes: 1, busy: false })).toEqual(["call", "compact", "recv", "edit", "remove"]);
   });
-  test("the channel's own agent: 移出 shown, not offered", () => {
-    const m = memberMenu({ ...all, own: true, session: false });
-    expect(m.at(-1)).toEqual({ key: "remove", disabled: true });
-    expect(m.map((i) => i.key)).not.toContain("session");
+  test("every agent may be taken out: no agent is a channel's own (kumo, 2026-12-06)", () => {
     expect(memberMenu(all).at(-1)).toEqual({ key: "remove" });
+    expect(memberMenu({ ...all, session: false }).map((i) => i.key)).not.toContain("session");
   });
   test("one who only reads: nothing", () => {
     expect(keys({ ...all, may: false, call: false })).toEqual([]);

@@ -44,8 +44,8 @@ function over(list: Session[]): Session[] {
 }
 
 /** Whether s is the row c stands in for, listed (the list may come before the answer that names
- *  it): new since c began, bare, in its folder. */
-const isIt = (c: Change, s: Session) => !!c.before && c.add!.id.startsWith(MAKING) && !c.before.has(s.id) && !!s.bare && s.cwd === c.add!.cwd && (s.machine ?? "") === (c.add!.machine ?? "");
+ *  it): new since c began, a channel, in its folder. */
+const isIt = (c: Change, s: Session) => !!c.before && c.add!.id.startsWith(MAKING) && !c.before.has(s.id) && !!s.channel && s.cwd === c.add!.cwd && (s.machine ?? "") === (c.add!.machine ?? "");
 
 /** Whether list has what c did: each row changed as c says (or gone), the one made there. */
 function has(list: Session[], c: Change): boolean {
@@ -95,10 +95,14 @@ export async function change<T>(ids: string | string[], patch: Partial<Session>,
   }
 }
 
-/** Sessions ids patched (archived, restored, pinned, renamed, tagged, moved): drawn so at once,
- *  each told the server (SessionPatch), as change. */
+/** Rows ids patched (archived, restored, pinned, renamed, tagged, moved): drawn so at once, each
+ *  told the server (SessionPatch; a channel's by channel.update, a session's by its own route),
+ *  as change. */
 export const patchSessions = (ids: string | string[], patch: SessionPatch & Partial<Session>) =>
-  change(ids, patch as Partial<Session>, () => Promise.all([ids].flat().map((id) => api.patch(id, patch))));
+  change(ids, patch as Partial<Session>, () => {
+    const rows = server ?? getCarried<Session[]>("list") ?? [];
+    return Promise.all([ids].flat().map((id) => api.patch(id, patch, !!rows.find((s) => s.id === id)?.channel)));
+  });
 
 let made = 0;
 

@@ -48,7 +48,7 @@ func TestCreateWithAgentIsAChannel(t *testing.T) {
 	for _, ss := range l.sessions("web") {
 		switch ss.ID {
 		case ch:
-			if !ss.Bare || ss.Agent != "" {
+			if !ss.Channel || ss.Agent != "" {
 				t.Errorf("the channel as listed: %+v", ss)
 			}
 		case agent:

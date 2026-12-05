@@ -90,7 +90,7 @@ export function NewHere({ w, trigger, open, setOpen, opened, sub }: { w: Workspa
       // Its row at the top of the folder at once (pending.ts making; kumo, 2026-11-26: the "+"
       // pressed, nothing till the server had made it, a second or more), opened once made.
       const now = Date.now();
-      const row = { agent: "" as Agent, cwd: at.cwd, machine: at.machine, workspace: w.id || undefined, bare: true, status: "idle", hosted: false, live: false, updatedAt: now, createdAt: now } as Omit<Session, "id">;
+      const row = { agent: "" as Agent, cwd: at.cwd, machine: at.machine, workspace: w.id || undefined, channel: true, status: "idle", hosted: false, live: false, updatedAt: now, createdAt: now } as Omit<Session, "id">;
       const id = await making(row, () => newChannelAt(at.cwd, at.machine, w.id));
       if (id) opened(id);
     } finally {
