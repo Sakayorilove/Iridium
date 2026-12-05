@@ -78,6 +78,8 @@ type Channel struct {
 	// called works, when that is not the channel's folder (the user, 2026-11-18). Both are said
 	// only when some agent works elsewhere.
 	Place, At string
+	// Linked: the agent called is run by another Iridium (its name), in no folder known here.
+	Linked string
 	// Recalled: the numbers of messages it was given that were taken back since it was last
 	// given something here (docs/channels.md "撤回").
 	Recalled []int64
@@ -216,7 +218,9 @@ func staticPieces(c Channel) []piece {
 	// Where the channel is and who works elsewhere, the agent called among them or not.
 	if c.Place != "" && (c.At != "" || slices.ContainsFunc(c.Agents, func(a ChannelAgent) bool { return a.At != "" })) {
 		ps = append(ps, text(idChannelPlace, "place", c.Place))
-		if c.At != "" {
+		if c.Linked != "" {
+			ps = append(ps, text(idChannelLinked, "at", c.Linked))
+		} else if c.At != "" {
 			ps = append(ps, text(idChannelAway, "at", c.At, "example", awayExample(c.At)))
 		}
 	}

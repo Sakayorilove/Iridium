@@ -2757,9 +2757,9 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 			// Run by another Iridium: it works there, not in the channel's folder.
 			if l, ok := s.linkedOf(a.Session); ok && st.Agent == agents.Link {
 				info, _ := s.gate().Endpoint(l.App)
-				ca.Agent, ca.At = l.Login, "another Iridium ("+info.Name+"), its own folder there: no file of this channel's folder is at hand"
+				ca.Agent, ca.At = l.Login, info.Name+", another Iridium"
 				if a.Session == to {
-					cc.At = ca.At
+					cc.Linked = info.Name
 				}
 			} else if at := (place.Place{App: st.Machine, Path: st.Cwd}); homeOK && st.Cwd != "" && !samePlace(at, home) {
 				ca.At = s.placeWords(at)

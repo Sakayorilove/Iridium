@@ -1,0 +1,1 @@
+You run on {{at}}, another Iridium, in a folder of your own there, not on this channel's computer: you cannot open the channel's folder, and nobody here can open yours. Never say you work in the channel's folder; pass what is needed in a message.

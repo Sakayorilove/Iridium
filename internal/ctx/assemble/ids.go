@@ -98,6 +98,7 @@ const (
 	idChannelScripts        = "channel.context.scripts"           // the scripts IR runs there
 	idChannelPlace          = "channel.context.place"             // the channel's folder, when an agent works elsewhere
 	idChannelAway           = "channel.context.away"              // the agent called is one that does
+	idChannelLinked         = "channel.context.linked"            // the agent called is run by another Iridium
 	idChannelRecv           = "channel.context.recv"              // receive sets: any member may change one
 	idChannelRules          = "channel.context.rules"             // heads the rules
 	idChannelRuleOwn        = "channel.context.rule-own"          // its own channel: only what it says reaches it
