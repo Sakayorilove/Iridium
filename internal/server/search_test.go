@@ -21,7 +21,9 @@ func (l *live) toldList(ids ...string) {
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var list []api.Session
 		json.Unmarshal(l.s.hub.Get("list"), &list)
-		if !slices.ContainsFunc(ids, func(id string) bool { return !slices.ContainsFunc(list, func(s api.Session) bool { return s.ID == id }) }) {
+		if !slices.ContainsFunc(ids, func(id string) bool {
+			return !slices.ContainsFunc(list, func(s api.Session) bool { return s.ID == id })
+		}) {
 			return
 		}
 		if time.Now().After(deadline) {

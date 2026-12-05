@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/config"
@@ -89,10 +90,16 @@ func TestSatoriOnSocket(t *testing.T) {
 		t.Fatalf("message.create: %d %s", code, raw)
 	}
 	l.waitReply("web", made, "ok: two &lt; three")
+	// Its state's last words follow the channel's a moment later (the list is built apart).
 	var ast api.SessionState
-	l.want(200, "web", "GET", "/v1/internal/sessions/"+agent, nil, &ast)
-	if ast.Last == nil || !regexp.MustCompile(`^ok: #\d+: two < three\s`).MatchString(ast.Last.Text) {
-		t.Fatalf("what its agent was given: %+v", ast.Last)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		l.want(200, "web", "GET", "/v1/internal/sessions/"+agent, nil, &ast)
+		if ast.Last != nil && regexp.MustCompile(`^ok: #\d+: two < three\s`).MatchString(ast.Last.Text) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("what its agent was given: %+v", ast.Last)
+		}
 	}
 
 	// Archived: out of the list, but for _data.all; and back.
