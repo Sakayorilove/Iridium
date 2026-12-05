@@ -103,4 +103,14 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 - 不兼容旧版：对方没有 `/v1/internal/link/agents` 时显示“对方版本过旧”。
 - 现有的镜像频道归档。v0.2.101 里临时给登录另造身份的做法（`internal/link/seat.go`、`internal/server/far.go`、`…/channels/{id}/far`、`me/far`）随这一版删除，不要再用。
 
-进度：`wire` 和 `far` 驱动已写；A 的对接、B 的守护进程对接和 WebSocket、`link-agent` 子命令、成员路由、网页添加页改走成员路由、Link 页的“会话”、连上之后改共享，未做。
+进度（分支 `direct`）：
+
+- 已写：`internal/agent/wire`（行的编解码，有测试）、`internal/agent/far`（B 的驱动）、`internal/link/agents.go`（帧 `Frame`，A 这头的 `Serve`，要 server 实现的接口 `Driven`）。
+- 未做，按这个顺序：
+  1. A：`Driven` 的实现放 `internal/server/links.go`。`Drive` 建一个不在任何频道里的会话（现在的 `linkLocal.Mirror` 是建频道＋成员，不能照抄；记下 B 的会话 ID 到 A 的会话 ID 的对应，重连后找回同一个）；`Watch` 用 `session.Options.OnEvent` 那个位置（`hosted.go` `onEvent`，现在只给测试用，改成可多个订阅）；`Tell` 调会话的 `Send`（文字用 `assemble.Input`）、`Interrupt`、`Answer`。
+  2. A：Link 连上后拨 `wss://B/v1/internal/link/agents`（带 TOKEN），跑 `Serve`，断了随 Link 重连。
+  3. B：那条 WebSocket 的服务端；`agents.go` 里登记 `link` 这一种（`far.New`）；子命令 `iridium link-agent <会话>` 连本机 socket，把标准输入输出和守护进程接起来；守护进程按会话找到应用，发 `open`，之后转帧。A 没连着时进程等着，不退出。
+  4. B：成员路由收 `{agent:"link", app, login}`，会话记下 `app`、`login`；模型名、头像取共享登录的。
+  5. 网页：添加页远端那一栏改调成员路由；成员列表里它已经是普通 agent，不用另画。
+  6. 删 `seat.go`、`server/far.go`、镜像频道（`heard`、`follow`、`Mirror`…）和 `applive.go` 里只为它服务的部分；旧镜像频道归档。
+  7. Link 页的“会话”、连上之后改共享。
