@@ -138,8 +138,6 @@ type Props = {
   openUsage: () => void;
   /** /context: the context ring's popover; false if there is none yet. */
   openContext: () => boolean;
-  /** /clear went on in session id. */
-  cleared: (id: string) => void;
   /** Unseen: the mode and model keys whose menus /mode and /model open (chat.tsx Under). */
   tools?: ReactNode;
   /** When the channel has exactly one agent, its session: enables agent slash commands, /model,
@@ -164,7 +162,7 @@ const everyoneRows = (): AgentRow[] => [
   { session: "", member: "agent:*", agent: "" as Agent, nick: ALL_AGENTS, name: t("channel.atAgents"), status: "idle", on: [] },
 ];
 
-export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, cleared, tools, nicks, quote, unquote, onEdit, people }, ref) {
+export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s, solo, turn, onSent, onSentDone, cycleMode, openModel, openMode, openUsage, openContext, tools, nicks, quote, unquote, onEdit, people }, ref) {
   const hasSolo = !!solo;
   const multi = (nicks?.length ?? 0) > 1;
   // The quote as last shown: its row keeps its words while it shuts.
@@ -460,8 +458,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
   const clear = async () => {
     setBusy(true);
     try {
-      const r = await api.send(s.id, "/clear");
-      if (r.session && r.session !== s.id) cleared(r.session);
+      await api.send(s.id, "/clear");
     } catch (e) {
       toast(t("err.clear"), { error: true, description: errText(e) });
     } finally {
@@ -532,8 +529,6 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ s,
       // turn's lamp says it.
       sent.gone = r.command && !r.queued;
       sent.seq = r.seq;
-      // Said to a session, which is no channel: said in the channel made for it, gone to.
-      if (r.session && r.session !== s.id) cleared(r.session);
     } catch (e) {
       sent.failed = errText(e);
     }

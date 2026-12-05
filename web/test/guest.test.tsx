@@ -27,11 +27,11 @@ import { ChannelPicker, grantable, offered, sendable } from "../src/guest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const row = (id: string, title: string, more: Partial<Session> = {}) => ({ id, title, agent: "", cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 1, bare: true, ...more }) as Session;
-// Channels of their own (bare), one archived; an agent's own session; a subagent's.
+const row = (id: string, title: string, more: Partial<Session> = {}) => ({ id, title, agent: "", cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 1, channel: true, ...more }) as Session;
+// Channels, one archived; an agent's session; a subagent's.
 // The list as the server marks it: channels a guest may be given (grantable), one given
 // before and no longer so, two people's, an agent's own session, a subagent's.
-const LIST = [row("c2", "Beta", { grantable: true }), row("c1", "Alpha", { grantable: true }), row("old", "Old", { archived: true }), row("dm", "kumo · mika", { dm: true }), row("a1", "agent", { agent: "claude", bare: false }), row("sub", "sub", { subagent: true })];
+const LIST = [row("c2", "Beta", { grantable: true }), row("c1", "Alpha", { grantable: true }), row("old", "Old", { archived: true }), row("dm", "kumo · mika", { dm: true }), row("a1", "agent", { agent: "claude", channel: false }), row("sub", "sub", { subagent: true })];
 
 const GUEST: Me = { id: "m1", name: "mika", app: "ir_web", login: "m1", web: true, guest: true, public: true, usedToday: 0 };
 const FULL: Me = { id: "k1", name: "kumo", app: "ir_web", login: "k1", web: true, public: true, usedToday: 0 };
@@ -236,7 +236,7 @@ const ENTRIES = (full: boolean): Entry[] => [
   { name: "a row's and ⋯'s 置顶", draw: () => listOf(sessionActions(LIST[1]!, () => {}, full)), present: has(t("menu.pin")) },
   { name: "a row's and ⋯'s 重命名", draw: () => listOf(sessionActions(LIST[1]!, () => {}, full)), present: has(t("menu.rename")) },
   { name: "a row's colour tags", draw: () => listOf(sessionTags(LIST[1]!, full) ? [{ label: "tags" }] : []), present: has("tags") },
-  { name: "an agent's menu beyond 提及", draw: () => listOf(memberMenu({ may: full, own: false, call: true, models: 2, modes: 2, busy: true, session: true }).map((x) => ({ label: x.key }))), present: has("model") },
+  { name: "an agent's menu beyond 提及", draw: () => listOf(memberMenu({ may: full, call: true, models: 2, modes: 2, busy: true, session: true }).map((x) => ({ label: x.key }))), present: has("model") },
   { name: "the sidebar's groups and their +", draw: () => sidebar(full), present: label(t("nav.newHere", { ws: "proj" })) },
   { name: "the channel's 邀请 key", draw: () => draw(<TopRight id="c1" />), present: label(t("channel.invite")) },
   { name: "an agent card's 编辑资料", draw: () => draw(<AgentCard channel="c1" a={agent} may done={() => {}} />), present: has(t("profile.edit")) },

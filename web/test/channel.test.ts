@@ -2,7 +2,7 @@
 import { describe, expect, test } from "vitest";
 import type { ChannelMessage, ChannelPage } from "../src/api/client";
 import type { Session } from "../src/api/types.gen";
-import { askQueue, eventParts, personName, type EventWords, channelLamp, givenTurn, insertNick, isMulti, linkNicks, matchAgents, mayDM, msgOf, ownAgent, nickOfURL, nickParts, nickSpans, userOf, validNick, watchExtra, type Msg } from "../src/chat/channel/lib";
+import { askQueue, eventParts, personName, type EventWords, channelLamp, givenTurn, insertNick, isMulti, linkNicks, matchAgents, mayDM, msgOf, nickOfURL, nickParts, nickSpans, userOf, validNick, watchExtra, type Msg } from "../src/chat/channel/lib";
 import { ChannelLog } from "../src/chat/channel/log";
 import { grouped, ordered, readMarks, upsert } from "../src/chat/channel/rows";
 import { buildTree, standing } from "../src/tree";
@@ -179,37 +179,24 @@ describe("the asks queue", () => {
 
 describe("the list", () => {
   const s = (id: string, more: Partial<Session> = {}): Session => ({ id, agent: "pi", cwd: "/w", status: "idle", hosted: true, live: false, updatedAt: 1, ...more }) as Session;
-  const list = [s("c", { agents: [{ session: "c", nick: "pi" }, { session: "m", nick: "pi2" }], own: true }), s("m", { in: ["c"], spawned: { channel: "c" }, own: true, live: true }), s("o", { own: true })];
-  test("an agent in another's channel is a session as any: a row of its own in the tree, hung under none, nor drawn under its channel's row (kumo, 2026-11-15: in the members key)", () => {
+  const list = [s("c", { agent: "" as Session["agent"], channel: true, agents: [{ session: "m", nick: "pi" }, { session: "n", nick: "pi2" }], own: true }), s("m", { in: ["c"], spawned: { channel: "c" }, own: true, live: true }), s("o", { own: true, live: true })];
+  test("only a channel is a row of a group; a session in a channel lights its row, one in none is in 会话 (kumo, 2026-12-06)", () => {
     expect(isMulti(list[0])).toBe(true);
     expect(isMulti(list[1])).toBe(false);
     const st = standing(list);
     expect([...st.rows].sort()).toEqual(["c", "m", "o"]);
     expect(st.hung.size).toBe(0);
-    // Spawned for c and still in it: no row (kumo, 2026-11-15), still found by the jump box.
-    const tm = buildTree(list, [], "未归类", 100);
-    expect(tm.workspaces.flatMap((w) => w.rows).map((r) => (r.kind === "session" ? r.s.id : ""))).toEqual(expect.not.arrayContaining(["m"]));
+    const tm = buildTree([...list, s("sub", { subagent: true, parent: "o", updatedAt: 100 })], [], "未归类", 100);
+    expect(tm.workspaces.flatMap((w) => w.rows).flatMap((r) => (r.kind === "session" ? [r.s.id] : r.f.sessions.map((x) => x.id)))).toEqual(["c"]);
+    // In c: no row, its lamp c's; still found by the jump box.
     expect(tm.member.get("m")).toBe("c");
     expect(tm.unlisted.has("m")).toBe(false);
-    // Out of it: a row as any.
-    const out = buildTree([list[0]!, { ...list[1]!, in: [] }, list[2]!], [], "未归类", 100);
-    expect(out.member.size).toBe(0);
-    // Invited, not spawned for it: a row of its own.
-    const tree = buildTree([list[0]!, { ...list[1]!, spawned: undefined }, list[2]!, s("sub", { subagent: true, parent: "m", updatedAt: 100 })], [], "未归类", 100);
-    expect(
-      tree.workspaces
-        .flatMap((w) => w.rows)
-        .flatMap((r) => (r.kind === "session" ? [r.s.id] : r.f.sessions.map((x) => x.id)))
-        .sort()
-        .join(),
-    ).toBe("c,m,o");
-    // What it started shows under its own row.
-    expect(tree.kids.get("m")?.map((x) => x.id)).toEqual(["sub"]);
-  });
-  test("the channel's own agent: the session the channel is", () => {
-    expect(ownAgent("c", { session: "c" })).toBe(true);
-    expect(ownAgent("c", { session: "m" })).toBe(false);
-    expect(ownAgent("c", {})).toBe(false); // a person
+    // In none: in 会话, what it started under it.
+    expect(tm.sessions.map((x) => x.id)).toEqual(["o"]);
+    expect(tm.kids.get("o")?.map((x) => x.id)).toEqual(["sub"]);
+    // Taken out of c: in 会话 too; in it, not spawned for it, c's all the same.
+    expect(buildTree([list[0]!, { ...list[1]!, in: [] }, list[2]!], [], "未归类", 100).sessions.map((x) => x.id)).toEqual(["m", "o"]);
+    expect(buildTree([list[0]!, { ...list[1]!, spawned: undefined }, list[2]!], [], "未归类", 100).member.get("m")).toBe("c");
   });
   test("私聊: the host and logins only, not an app or an author that is no login", () => {
     const logins = [{ id: "u1" }];

@@ -76,7 +76,7 @@ describe("folders", () => {
   });
 
   test("groups in their own order, whichever machine; one 未归类, last", () => {
-    const ses = (id: string, cwd: string, more: Partial<Session>) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: true, live: false, ...more }) as Session;
+    const ses = (id: string, cwd: string, more: Partial<Session>) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: true, live: false, channel: true, ...more }) as Session;
     const wss = [{ id: 2, name: "dsh", path: "m:C:/w" }, { id: 1, name: "here", path: "/w" }];
     const tree = buildTree([ses("a", "/w", { workspace: 1 }), ses("b", "C:\\w", { workspace: 2, machine: "m", own: true }), ses("c", "/x", {}), ses("d", "C:\\x", { machine: "m", own: true })], wss, "-", 0);
     expect(tree.workspaces.map((w) => w.key)).toEqual(["w2", "w1", "w0"]);
@@ -87,7 +87,7 @@ describe("folders", () => {
   });
 
   test("pinned folders above the sessions at the root", () => {
-    const ses = (id: string, cwd: string) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1 }) as Session;
+    const ses = (id: string, cwd: string) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
     const tree = buildTree([ses("r", "/w"), ses("a", "/w/a"), ses("b", "/w/b")], [{ id: 1, name: "w", path: "/w" }], "-", 0, undefined, { groups: [], order: {}, pinned: ["/w/b"] });
     expect(tree.workspaces[0]!.rows.map((r) => (r.kind === "session" ? r.s.id : r.f.name))).toEqual(["b", "r", "a"]);
   });

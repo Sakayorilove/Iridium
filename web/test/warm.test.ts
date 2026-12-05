@@ -8,7 +8,7 @@ import { buildTree } from "../src/tree";
 import { MADE_MAX, PER_WORKSPACE, pick, WARM_MAX, workspaceOf } from "../src/warm";
 
 const NOW = 10_000_000;
-const ses = (id: string, over: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd: "/a", status: "idle", hosted: true, live: false, workspace: 1, updatedAt: NOW, ...over });
+const ses = (id: string, over: Partial<Session> = {}): Session => ({ id, agent: "claude", cwd: "/a", status: "idle", hosted: true, live: false, workspace: 1, updatedAt: NOW, channel: !over.subagent, ...over });
 const wss = [
   { id: 1, name: "A", path: "/a" },
   { id: 2, name: "B", path: "/b" },

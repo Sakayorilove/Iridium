@@ -91,29 +91,26 @@ describe("workers", () => {
 describe("looseSubs: the subagents at work no task stands for", () => {
   const sub = (id: string, parent: string, x: Partial<Session> = {}) => ({ id, parent, subagent: true, title: `t-${id}`, createdAt: 5, ...x }) as Session;
   const all = () => true;
-  test("under the agent they are of; a sub of the channel's own session under its first agent", () => {
+  test("under the agent they are of; one of no agent of the channel, none", () => {
     const list = [sub("s1", "b"), sub("s2", "ch"), sub("s3", "elsewhere"), { id: "b", subagent: false } as Session];
-    const m = looseSubs(list, "ch", ["a", "b"], () => [], all);
-    expect([...m.entries()].map(([k, v]) => [k, v.map((x) => [x.id, x.type, x.description, x.since])])).toEqual([
-      ["b", [["s1", "subagent", "t-s1", 5]]],
-      ["a", [["s2", "subagent", "t-s2", 5]]],
-    ]);
+    const m = looseSubs(list, ["a", "b"], () => [], all);
+    expect([...m.entries()].map(([k, v]) => [k, v.map((x) => [x.id, x.type, x.description, x.since])])).toEqual([["b", [["s1", "subagent", "t-s1", 5]]]]);
   });
   test("one a task stands for (by its call, or its id), or not at work, is left out", () => {
     const list = [sub("s1", "a", { call: "c1" }), sub("s2", "a"), sub("s3", "a")];
-    const m = looseSubs(list, "ch", ["a"], () => [{ id: "t", call: "c1" }, { id: "s2" }], (s) => s.id !== "s3");
+    const m = looseSubs(list, ["a"], () => [{ id: "t", call: "c1" }, { id: "s2" }], (s) => s.id !== "s3");
     expect(m.size).toBe(0);
   });
   test("one gone on with after it stopped: its task is of another call, the same by its id", () => {
     const list = [sub("agent-t9", "a", { call: "c-started" })];
-    expect(looseSubs(list, "ch", ["a"], () => [{ id: "t9", call: "c-went-on" }], all).size).toBe(0);
-    expect(looseSubs(list, "ch", ["a"], () => [{ id: "t8", call: "c-went-on" }], all).size).toBe(1);
+    expect(looseSubs(list, ["a"], () => [{ id: "t9", call: "c-went-on" }], all).size).toBe(0);
+    expect(looseSubs(list, ["a"], () => [{ id: "t8", call: "c-went-on" }], all).size).toBe(1);
   });
   test("no agents, none", () => {
-    expect(looseSubs([sub("s1", "ch")], "ch", [], () => [], all).size).toBe(0);
+    expect(looseSubs([sub("s1", "ch")], [], () => [], all).size).toBe(0);
   });
   test("with workers: an agent idle but a sub at work counts as background", () => {
-    const loose = looseSubs([sub("s1", "y")], "ch", ["x", "y"], () => [], all);
+    const loose = looseSubs([sub("s1", "y")], ["x", "y"], () => [], all);
     const ws = workers([{ session: "x" }, { session: "y" }], () => "idle", (a) => loose.get(a.session) ?? [], false);
     expect(ws.map((w) => [w.a.session, w.phase, w.running])).toEqual([["y", "back", 1]]);
   });

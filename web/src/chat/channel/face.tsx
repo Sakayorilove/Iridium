@@ -1,6 +1,5 @@
 // Faces (docs/channels.md "头像"; the user, 2026-11-13): a session's agent's, under the session's
-// id; a channel's as a channel (channel), a session's own channel's its own, else its agent's
-// (kumo, 2026-11-16). One with none of its own has the one last given to a session of its model; with
+// id; a channel's as a channel (channel), under the channel's id. One with none of its own has the one last given to a session of its model; with
 // neither, the harness's logo.
 import { useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import type { Agent } from "../../api/types.gen";

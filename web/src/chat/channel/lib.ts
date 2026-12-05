@@ -446,11 +446,6 @@ export function userOf(member: string): string {
   return app === "ir_web" || app === "local" ? login : member;
 }
 
-
-/** Whether a member is the channel's own agent: the session the channel is. It speaks there
- *  straight out, and is not taken out of it. */
-export const ownAgent = (channel: string, m: { session?: string | null }) => !!m.session && m.session === channel;
-
 /** The agents an @q may call: nicks that start with it first, then nicks and names that have it. */
 export function matchAgents<T extends { nick: string; name: string }>(rows: T[], q: string): T[] {
   const w = q.toLowerCase();

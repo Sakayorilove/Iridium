@@ -1,16 +1,15 @@
-// A session's record in a window over the page (docs/relay.md "要改成的样子" 3; kumo,
-// 2026-12-04: as a forward opens, forwardpage.tsx): the file browser's window (file-window.tsx),
+// A session's record in a window over the page (docs/route.md; kumo, 2026-12-04: as a forward opens, forwardpage.tsx): the file browser's window (file-window.tsx),
 // as tall, on a phone too; its head the session's face and name, under it a line on what the
 // record cannot have; then its record as its page draws it (record.tsx): what it was given, every
 // block as given where that is kept, what it wrote, its steps, from its newest. Opened by
 // showRecord (recordopen.ts) once what it draws is here; one window for the page, drawn by the
-// chat (chat.tsx ChatPage).
+// app (app.tsx), over whatever page is under it.
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { FileWindow } from "../file-window";
 import { t, useLang } from "../i18n";
-import { openChat } from "../route";
+import { onMove, openChat } from "../route";
 import { IconKey, PHONE, titleOf, useMedia } from "../ui";
 import { Face } from "./channel/face";
 import { RecordBody, useRecord } from "./record";
@@ -25,8 +24,8 @@ export function RecordWindow() {
   const last = useRef(cur);
   if (cur) last.current = cur;
   const phone = useMedia(PHONE);
-  // Gone with the chat: not opened again over the next one.
-  useEffect(() => hideRecord, []);
+  // Gone as the page goes to another place: not opened again over the next one.
+  useEffect(() => onMove(hideRecord), []);
   const at = last.current;
   return (
     <Dialog.Root open={!!cur} onOpenChange={(o) => !o && hideRecord()}>

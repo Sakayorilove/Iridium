@@ -9,10 +9,12 @@
 // (colors.ts); a group's: rename, its path. The mouse resting
 // on a row fetches its chat ahead.
 import { Menu } from "@base-ui/react/menu";
-import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, ChevronRight, Copy, Ellipsis, Folder, FolderOpen, ListCollapse, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
+import { Archive, ArchiveRestore, Bookmark, BookmarkMinus, BookmarkX, Bot, Check, CheckCheck, ChevronRight, Copy, Ellipsis, Folder, FolderOpen, ListCollapse, MessageSquarePlus, Moon, Pencil, Pin, PinOff, Plus, Search, Square, FolderPlus } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle } from "./confirmname";
 import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from "react";
 import { api } from "./api/client";
+import { openChat } from "./route";
+import { recordAhead, showRecord } from "./chat/recordopen";
 import type { Agent, Color, Guilds, Need, Session } from "./api/types.gen";
 import { NO_GUILDS, placesOf, withGroupOrder, withMark, type Places } from "./guilds";
 import { colorVar, COLORS, useFolderColors } from "./colors";
@@ -149,6 +151,8 @@ function Divider({ width, setWidth }: { width: number; setWidth: (w: number) => 
 
 /** The favorites' key in the open-or-folded record, and the lane of their row's drop (none of its kind). */
 const FAV = "fav";
+/** The key of 会话: the sessions in no channel (tree.ts Tree.sessions). */
+export const SESSIONS = "sessions";
 const FAV_HEAD = "fav-head";
 
 export function Sidebar(p: Props) {
@@ -165,16 +169,16 @@ export function Sidebar(p: Props) {
   // here is a row of its own at the top (no 需要你 group: the user, 2026-11-08). The sessions a
   // session launched are not rows (kumo, 2026-11-15): theirs, and one of them waiting on you,
   // light the launcher's.
-  // A member spawned for a channel (tree.ts memberOf) is not a row either: theirs light the channel's.
+  // A session in a channel (tree.ts member) is not a row either: theirs light the channel's.
   const hungAt = new Map([...[...p.tree.hung].flatMap(([at, ss]) => ss.map((s) => [s.id, at] as const)), ...p.tree.member]);
-  const listed = new Set([...p.tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s.id] : folderSessions(r.f).map((s) => s.id)))), ...hungAt.keys()]);
+  const listed = new Set([...p.tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s.id] : folderSessions(r.f).map((s) => s.id)))), ...p.tree.sessions.map((s) => s.id), ...hungAt.keys()]);
   const asked = new Set(p.confirms.flatMap((c) => (c.session && listed.has(c.session) ? [hungAt.get(c.session) ?? c.session] : [])));
   for (const [at, ss] of p.tree.hung) if (ss.some((s) => lampOf(s) === "waiting")) asked.add(at);
   const loose = p.confirms.filter((c) => !c.session || !listed.has(c.session));
   const last = p.tree.top.at(-1);
   // Open, or a guest's rows given one by one (always shown).
   const shown = (w: WsNode) => (p.expanded(w.key) || (!full && w.id === 0)) && w.rows.length > 0;
-  const lastOpen = last ? shown(last) : loose.length > 0;
+  const lastOpen = p.tree.sessions.length ? p.expanded(SESSIONS) : last ? shown(last) : loose.length > 0;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
   const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting";
@@ -249,7 +253,8 @@ export function Sidebar(p: Props) {
     [cross, mixed],
   );
   const favOpen = p.expanded(FAV);
-  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
+  const sessOpen = p.expanded(SESSIONS);
+  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), `${sessOpen}:${sessOpen ? foldShape(p.tree.sessions, SESSIONS) : p.tree.sessions.length}`, archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -632,6 +637,14 @@ export function Sidebar(p: Props) {
           </div>
         )}
         {p.tree.top.map(group)}
+        {/* 会话: the sessions in no channel (found in a terminal, taken out of every channel; kumo,
+            2026-12-06), at the foot, folded; one pressed, its record in a window over the page. */}
+        {p.tree.sessions.length > 0 && (
+          <div className={last && shown(last) ? "mt-4" : "mt-1"} role="group">
+            <Row depth={0} flip={`w:${SESSIONS}`} head expanded={sessOpen} onClick={() => (sessOpen && p.foldBack([SESSIONS]), p.toggle(SESSIONS))} icon={<FolderMark open={sessOpen} />} label={<span className="text-ink-2">{t("nav.sessions")}</span>} end={<Count n={p.tree.sessions.length} faint />} />
+            {sessOpen && folded(p.tree.sessions, SESSIONS, 0, (s) => row(s, 0))}
+          </div>
+        )}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
             <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
@@ -1141,11 +1154,11 @@ let saidNow: ReturnType<typeof useSaidLine> = () => undefined;
  *  agent's; what is unread of it a badge on its top right corner, red, or grey
  *  while it is quiet (unread.ts) and nothing unread names me, or archived (StarFreedomX,
  *  2026-11-27), 99+ past 99; wine: its agent compacting, the face dancing (g-wine). */
-function RowFace({ s, group, solo, unread, quiet, wine }: { s: Session; group?: { id: string; agent: Agent }[]; solo?: { id: string; agent: Agent }; unread: number; quiet: boolean; wine?: boolean }) {
-  const logo = group ? <FaceStack members={group} size={36} /> : solo ? <Face id={solo.id} agent={solo.agent} size={36} logo={20} low /> : <Logo agent={s.agent} size={20} />;
+function RowFace({ s, group, one, unread, quiet, wine }: { s: Session; group?: { id: string; agent: Agent }[]; one?: { id: string; agent: Agent }; unread: number; quiet: boolean; wine?: boolean }) {
+  const logo = group ? <FaceStack members={group} size={36} /> : one ? <Face id={one.id} agent={one.agent} size={36} logo={20} low /> : <Logo agent={s.agent} size={20} />;
   return (
     <span className={cn("relative grid size-9 place-items-center rounded-full", !group && "g-disc", wine && "g-wine")}>
-      <Face id={s.id} agent={solo?.agent ?? s.agent} size={36} none={logo} className="place-items-center" low channel />
+      <Face id={s.id} agent={one?.agent ?? s.agent} size={36} none={logo} className="place-items-center" low channel={!!s.channel} />
       {unread > 0 && (
         <span
           className={cn("g-pop absolute -top-1 -right-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums", quiet ? "bg-ink-4" : "bg-err")}
@@ -1193,14 +1206,14 @@ function readFavFace(src: string, done: () => void): string {
   return "";
 }
 
-/** The versioned face URL of session s (channel's own, else solo agent's, else session's), or ""
- *  when the server says it has none. */
+/** The versioned face URL of row s (a channel's own, else its one agent's; a session's agent's), or
+ *  "" when the server says it has none. */
 function favFaceUrl(s: Session, faces: Record<string, string> | undefined, count: number): string {
   const ch = faces?.[`c:${s.id}`];
   if (ch) return `/v1/internal/channels/${encodeURIComponent(s.id)}/avatar?of=channel&v=${ch}`;
-  const soloId = s.bare && s.agents?.length === 1 ? s.agents[0]!.session : s.id;
-  const own = faces?.[soloId];
-  if (own) return `/v1/internal/channels/${encodeURIComponent(soloId)}/avatar?v=${own}`;
+  const agentId = s.channel && s.agents?.length === 1 ? s.agents[0]!.session : s.id;
+  const own = faces?.[agentId];
+  if (own) return `/v1/internal/channels/${encodeURIComponent(agentId)}/avatar?v=${own}`;
   if (ch === "" && own === "") return "";
   if (ch !== "") return `/v1/internal/channels/${encodeURIComponent(s.id)}/avatar?of=channel&v=n${count}`;
   return "";
@@ -1219,7 +1232,7 @@ function useTellFavs(favs: Session[]) {
     const bump = () => setTick((n) => n + 1);
     tellFavs(
       favs.map((s) => {
-        const speaker = s.last?.nick || s.agents?.find((a) => a.session === s.id)?.nick || agentName(s.agent);
+        const speaker = s.last?.nick || agentName(s.agent);
         const at = atOf(s.id);
         const src = favFaceUrl(s, faces, avatars);
         const face = src ? readFavFace(src, bump) : "";
@@ -1232,7 +1245,7 @@ function useTellFavs(favs: Session[]) {
           unread: unreadOf(s.id),
           quiet: isQuiet(s.id) || undefined,
           at: at ? (at.everyone ? "all" : "me") : undefined,
-          line: s.last ? (s.last.role === "user" ? (saidNow(s.last, s) ?? "") : `${speaker}: ${s.last.text}`) : s.bare ? "" : agentName(s.agent),
+          line: s.last ? (s.last.role === "user" ? (saidNow(s.last, s) ?? "") : `${speaker}: ${s.last.text}`) : s.channel ? "" : agentName(s.agent),
           updatedAt: s.updatedAt,
           color: s.color || undefined,
           face: face || undefined,
@@ -1355,12 +1368,12 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   const agIds = useMemo(() => ags?.map((a) => a.session), [ags]);
   const allMembers = useListed(agIds);
   const members = multi ? allMembers : undefined;
-  const soloRow = s.bare && ags?.length === 1 ? ags[0] : undefined;
-  const soloAgent = soloRow ? (allMembers?.[0]?.agent ?? soloRow.agent ?? s.agent) : undefined;
-  const solo = soloRow && soloAgent ? { id: soloRow.session, agent: soloAgent } : undefined;
-  // Its channel's other agents at work, or its subagents (no rows of their own, kumo 2026-11-15):
+  const oneRow = s.channel && ags?.length === 1 ? ags[0] : undefined;
+  const oneAgent = oneRow ? (allMembers?.[0]?.agent ?? oneRow.agent ?? s.agent) : undefined;
+  const one = oneRow && oneAgent ? { id: oneRow.session, agent: oneAgent } : undefined;
+  // A channel's agents at work, or a session's subagents (no rows of their own, kumo 2026-11-15):
   // its lamp says so.
-  const base = channelLamp(lampOf(s), [...(allMembers ?? []).flatMap((m) => (m && m.id !== s.id ? [lampOf(m)] : [])), ...(kidsAt ? (["running"] as const) : [])]);
+  const base = channelLamp(lampOf(s), [...(allMembers ?? []).flatMap((m) => (m ? [lampOf(m)] : [])), ...(kidsAt ? (["running"] as const) : [])]);
   const status = asked && !BUSY.has(base) ? "waiting" : base;
   const told = status !== base ? statusText("waiting") : base !== lampOf(s) ? statusText(base) : sessionStatusText(s);
   // How long ago it was last active (its turn ended, it was last written to), but in a turn. Unread,
@@ -1379,9 +1392,9 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   // Under its name, who last spoke and what (the user, 2026-11-13): you, a person by name, its
   // agent by its nick, else its kind; nothing said yet, its agents.
   const nicks = multi?.map((a) => a.nick).filter(Boolean).join(" · ");
-  // A channel of no agent of its own: the agent that spoke there, by its nick (s.last.nick).
-  const speaker = s.last?.nick || s.agents?.find((a) => a.session === s.id)?.nick || agentName(solo?.agent ?? s.agent);
-  const line = s.last ? (s.last.role === "user" ? saidNow(s.last, s) : `${speaker}: ${s.last.text}`) : nicks || (solo ? agentName(solo.agent) : s.bare ? "" : agentName(s.agent));
+  // A channel's: the agent that spoke there, by its nick (s.last.nick).
+  const speaker = s.last?.nick || agentName(one?.agent ?? s.agent);
+  const line = s.last ? (s.last.role === "user" ? saidNow(s.last, s) : `${speaker}: ${s.last.text}`) : nicks || (one ? agentName(one.agent) : s.channel ? "" : agentName(s.agent));
   const [menuAt, setMenuAt] = useMenuAt();
   // Its menu made as it is first opened (ui.tsx useEver), not shut with every row of the list.
   const menuEver = useEver(menuAt !== null);
@@ -1389,16 +1402,20 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
   const rest = useRef<number | undefined>(undefined);
   // Held and moved: dragged among those beside it, as with a mouse (reorder.ts touchDrag).
   const lp = useLongPress((p) => setMenuAt({ x: p.x, y: p.y }), { onHeldMove: lane && place && !renaming ? (row, from, pid) => (setMenuAt(null), touchDrag({ kind: "s", id: s.id, lane }, row, from, pid)) : undefined });
+  // A session is no chat (kumo, 2026-12-06): pressed, its record in the window over the page
+  // (查看会话, recordopen.ts), fetched ahead as a channel's chat is.
+  const record = !s.channel && !s.subagent;
   const hover = {
     onPointerMove: (e: React.PointerEvent) => {
       lp.onPointerMove(e);
       if (e.pointerType !== "mouse") return;
       clearTimeout(rest.current);
-      rest.current = window.setTimeout(() => (chatCode(), ahead(s.id)), 100);
+      rest.current = window.setTimeout(() => (record ? void recordAhead(s.id) : (chatCode(), ahead(s.id))), 100);
     },
     onPointerLeave: () => (clearTimeout(rest.current), behind()),
     onPointerDown: (e: React.PointerEvent) => {
       lp.onPointerDown(e);
+      if (record) return void recordAhead(s.id);
       chatCode();
       // A finger may be scrolling the list: only the chat's code, not this row's messages.
       if (e.pointerType === "mouse") ahead(s.id, true);
@@ -1472,13 +1489,13 @@ export const SessionRow = memo(function SessionRow({ s, where, depth, flip, sele
         flip={flip}
         selected={selected}
         // One being made (pending.ts making): nothing to open yet.
-        onClick={() => !renaming && !s.id.startsWith(MAKING) && onSelect(s.id)}
+        onClick={() => !renaming && !s.id.startsWith(MAKING) && (record ? showRecord(s.id, title) : onSelect(s.id))}
         faded={s.archived}
         aria={`${title}, ${told}${s.color ? `, ${t("color.tagged", { color: t(`color.${s.color}`) })}` : ""}${unread ? `, ${t("status.unreadCount", { n: badge(unread) })}` : ""}${at ? `, ${t(at.everyone ? "row.atAll" : "row.atMe")}` : ""}${quiet ? `, ${t("menu.quiet")}` : ""}`}
         icon={
-          <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(solo?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
+          <Tip label={[multi ? multi.map((a, i) => `${agentName(members?.[i]?.agent ?? a.agent ?? s.agent)} ${a.nick ?? ""}`.trim()).join(", ") : agentName(one?.agent ?? s.agent), machine?.name, s.subagent && t("row.subagent"), away ? t("status.offline") : status !== "idle" && told].filter(Boolean).join(" · ")} side="bottom">
             <span className="relative grid">
-              <RowFace s={s} group={multi?.map((a, i) => ({ id: a.session, agent: members?.[i]?.agent ?? a.agent ?? s.agent }))} solo={solo} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
+              <RowFace s={s} group={multi?.map((a, i) => ({ id: a.session, agent: members?.[i]?.agent ?? a.agent ?? s.agent }))} one={one} unread={unread} quiet={(quiet && !at) || !!s.archived} wine={status === "compacting"} />
               {remote && <CloudBadge label={machine?.name ?? t("nav.remoteFolder")} />}
               {/* A subagent: no word for it, a small agent badge on the logo's corner (the user, 2026-11-06). */}
               {s.subagent && (
@@ -1576,9 +1593,17 @@ export function sessionActions(s: Session, rename: () => void, full = true): { i
     ...(unreadOf(s.id) > 0 || atOf(s.id) ? [{ icon: <CheckCheck size={15} />, label: t("menu.markRead"), run: run(() => markRead(s.id)) }] : []),
     { icon: <Moon size={15} />, label: t(isQuiet(s.id) ? "menu.unquiet" : "menu.quiet"), run: () => setQuiet(s.id, !isQuiet(s.id)) },
     { icon: <Pencil size={15} />, label: t("menu.rename"), run: rename },
+    // A session is no chat (kumo, 2026-12-06): to talk to it, a channel made with it in it.
+    ...(!s.channel && !s.subagent && !s.archived ? [{ icon: <MessageSquarePlus size={15} />, label: t("menu.continueInChannel"), run: run(() => continueInChannel(s)) }] : []),
     { icon: <Copy size={15} />, label: t("menu.copyId"), run: run(() => navigator.clipboard.writeText(s.id), t("toast.copied")) },
     ...(s.live && WORKING.has(s.status) ? [{ icon: <Square size={14} />, label: t("menu.stop"), run: run(() => api.stop(s.id), t("toast.stopped")) }] : []),
   ];
+}
+
+/** A channel made with session s in it, in its folder, under its name, opened (在新频道里继续). */
+async function continueInChannel(s: Session) {
+  const { id } = await api.create({ agent: "" as Agent, cwd: s.cwd, ...(s.machine ? { machine: s.machine } : {}), name: titleOf(s), members: { agents: [{ session: s.id }] } });
+  openChat(id);
 }
 
 /** 全部已读 (otae, 2026-11-30): every channel I see read to its end, on every device; pressed twice

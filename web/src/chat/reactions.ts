@@ -30,13 +30,9 @@ export function reacted(list: ReactionSum[], emoji: string, user: Reactor, add: 
  *  their place ("b:<at>"), a person's by their input ("i:<id>"). */
 export const blockKey = (b: { at?: string; input?: string }) => (b.at ? `b:${b.at}` : b.input ? `i:${b.input}` : "");
 
-/** The keys a message of channel's log is known by among its record's blocks: its agent's words
- *  said straight out (their block, the channel being that agent's session), a person's input. */
-export function keysOf(channel: string, d: ChannelMessage["_data"]): string[] {
-  const out: string[] = [];
-  if (d?.block && d.session === channel) out.push(blockKey({ at: d.block }));
-  if (d?.input) out.push(blockKey({ input: d.input }));
-  return out;
+/** The keys a message of a channel's log is known by among a record's blocks: a person's input. */
+export function keysOf(d: ChannelMessage["_data"]): string[] {
+  return d?.input ? [blockKey({ input: d.input })] : [];
 }
 
 /** A reaction an agent was given, alone in its channel (no channel's context): the message's
@@ -112,7 +108,7 @@ export function putReactions(channel: string, list: [number, ReactionSum[]][]) {
 function take(channel: string, m: ChannelMessage, whole: boolean) {
   const n = Number(m.id);
   if (!Number.isInteger(n) || n <= 0) return;
-  for (const k of keysOf(channel, m._data)) seqs.set(`${channel} ${k}`, n);
+  for (const k of keysOf(m._data)) seqs.set(`${channel} ${k}`, n);
   const rs = m._data?.reactions;
   if (rs?.length) sums.set(at(channel, n), rs);
   else if (whole) sums.delete(at(channel, n));
@@ -125,7 +121,7 @@ function take(channel: string, m: ChannelMessage, whole: boolean) {
 function recall(channel: string, seq: number, from: { block?: string; input?: string; session?: string } | undefined) {
   gone.add(at(channel, seq));
   sums.delete(at(channel, seq));
-  const k = { ...(from?.block && from.session === channel ? { at: from.block } : {}), ...(from?.input ? { input: from.input } : {}) };
+  const k: BlockOf = from?.input ? { input: from.input } : {};
   if (!k.at && !k.input) {
     // Not told what it was from: as its blocks are known here.
     for (const [key, n] of seqs) if (n === seq && key.startsWith(`${channel} `)) Object.assign(k, key.slice(channel.length + 1).startsWith("b:") ? { at: key.slice(channel.length + 3) } : { input: key.slice(channel.length + 3) });
@@ -153,7 +149,7 @@ export function hear(e: SatoriEvent) {
     case "reaction-removed": {
       const emoji = e.emoji?.id;
       if (!emoji || !e.user) return;
-      for (const k of keysOf(ch, e.message?._data)) seqs.set(`${ch} ${k}`, n);
+      for (const k of keysOf(e.message?._data)) seqs.set(`${ch} ${k}`, n);
       const was = sums.get(at(ch, n)) ?? NONE;
       const now = reacted(was, emoji, { id: e.user.id, ...(e.user.name ? { name: e.user.name } : {}) }, e.type === "reaction-added");
       if (now === was) return;

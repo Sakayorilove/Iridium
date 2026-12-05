@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { Session, Workspace } from "../src/api/types.gen";
 import { buildTree, scratchKeys, scratchNamed } from "../src/tree";
 
-const ses = (id: string, cwd: string, more: Partial<Session>) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: true, live: false, ...more }) as Session;
+const ses = (id: string, cwd: string, more: Partial<Session>) => ({ id, cwd, updatedAt: 1, agent: "claude", status: "idle", hosted: true, live: false, channel: true, ...more }) as Session;
 
 describe("scratch groups", () => {
   const ws: Workspace[] = [

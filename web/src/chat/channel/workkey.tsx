@@ -60,7 +60,7 @@ function useNow(on: boolean): number {
 }
 
 /** Those at work in the channel and their tasks, those just ended kept DONE_FOR. */
-function useWorkers(id: string, l: WorkLent | undefined, list: Session[] | undefined) {
+function useWorkers(l: WorkLent | undefined, list: Session[] | undefined) {
   const [, redraw] = useState(0);
   // The tasks listed, by session, those just ended with them; when each was first seen, for one
   // that does not say when it began, and when each turn was.
@@ -72,7 +72,7 @@ function useWorkers(id: string, l: WorkLent | undefined, list: Session[] | undef
   const stateAt = l?.stateAt ?? (() => undefined);
   const own = (s: string) => stateAt(s)?.tasks ?? [];
   // Its subagents at work no task stands for (not in a chat of one: only its background shows).
-  const loose = l && !l.solo ? looseSubs(list, id, agents.map((a) => a.session), own, (s) => working(s, list?.find((x) => x.id === s.parent), at), subName) : new Map();
+  const loose = l && !l.solo ? looseSubs(list, agents.map((a) => a.session), own, (s) => working(s, list?.find((x) => x.id === s.parent), at), subName) : new Map();
   const tasksOf = (a: AgentRow) => {
     const now = [...own(a.session), ...(loose.get(a.session) ?? [])];
     const ls = settle(kept.current.get(a.session) ?? [], now, at);
@@ -99,7 +99,7 @@ export function WorkKey({ id }: { id: string }) {
   const l = useLent(id);
   const list = useList();
   const phone = useMedia(PHONE);
-  const { ws, since } = useWorkers(id, l, list);
+  const { ws, since } = useWorkers(l, list);
   const [open, setOpen] = useState(false);
   const on = ws.length > 0;
   if (open && !on) setOpen(false);

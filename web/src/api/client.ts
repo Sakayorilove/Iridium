@@ -236,12 +236,17 @@ export async function sat<T>(method: string, body: unknown = {}, again = false):
 /** A folder's channel (docs/satori.md): folder:<its path as grouped>. */
 export const folderChannel = (path: string) => `folder:${path}`;
 
-/** p as channel.update takes it for session id: the name and the place out from under its launcher
- *  in data, the rest Iridium's own in _data. */
+/** p as channel.update takes it for channel id: the name in data, the rest Iridium's own in
+ *  _data. */
 function channelPatch(id: string, p: SessionPatch) {
-  const { name, detach, byAgent: _, ...rest } = p;
-  const data = { ...(name !== undefined ? { name } : {}), ...(detach ? { parent_id: null } : {}) };
-  return { channel_id: id, ...(Object.keys(data).length ? { data } : {}), ...(Object.keys(rest).length ? { _data: rest } : {}) };
+  const { name, detach: _d, byAgent: _b, ...rest } = p;
+  return { channel_id: id, ...(name !== undefined ? { data: { name } } : {}), ...(Object.keys(rest).length ? { _data: rest } : {}) };
+}
+
+/** p as PATCH internal/sessions/{id} takes it: its fields alone. */
+function sessionPatch(p: SessionPatch): SessionPatch {
+  const { name, pinned, archived, workspace, color, order, detach } = p;
+  return Object.fromEntries(Object.entries({ name, pinned, archived, workspace, color, order, detach }).filter(([, v]) => v !== undefined)) as SessionPatch;
 }
 
 /** A session's first screen (GET …/first, docs/api.md): its state, its record's newest page and
@@ -373,10 +378,12 @@ export const api = {
     get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
   /** A block's whole text: internal/block.get, untruncated. */
   block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),
-  /** A session started: Satori's channel.create, its group guild_id, its launcher data.parent_id. */
-  create: async (s: NewSession): Promise<{ id: string }> => {
-    const { workspace, caller, ...start } = s;
-    const ch = await sat<{ id: string }>("channel.create", { ...(workspace ? { guild_id: String(workspace) } : {}), ...(caller ? { data: { parent_id: caller } } : {}), _data: start });
+  /** A channel made (with an agent started in it, or members): Satori's channel.create, its group
+   *  guild_id, its name data.name, its agent's launcher data.parent_id. */
+  create: async (s: NewSession & { name?: string }): Promise<{ id: string }> => {
+    const { workspace, caller, name, ...start } = s;
+    const data = { ...(caller ? { parent_id: caller } : {}), ...(name ? { name } : {}) };
+    const ch = await sat<{ id: string }>("channel.create", { ...(workspace ? { guild_id: String(workspace) } : {}), ...(Object.keys(data).length ? { data } : {}), _data: start });
     return { id: ch.id };
   },
   /** A message: it joins a running turn (queued in the reply: a command).
@@ -457,8 +464,10 @@ export const api = {
   searchExternal: (q: string, limit = 30, signal?: AbortSignal) => get<ExternalSession[]>(`/v1/internal/external/sessions?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
   /** Adopt an unsynced external session into Iridium's list. */
   adoptExternal: (s: ExternalSession) => write<{ id: string; ok: boolean }>("POST", "/v1/internal/external/adopt", s),
-  /** A session renamed, archived, pinned, tagged, put, moved or taken out from under its launcher: Satori's channel.update. */
-  patch: (id: string, p: SessionPatch) => sat<object>("channel.update", channelPatch(id, p), true),
+  /** A channel renamed, archived, pinned, tagged, put or moved: Satori's channel.update. A
+   *  session (channel false), its row: PATCH internal/sessions/{id}, out from under its launcher
+   *  too. */
+  patch: (id: string, p: SessionPatch, channel: boolean) => (channel ? sat<object>("channel.update", channelPatch(id, p), true) : writeAgain<object>("PATCH", S(id), sessionPatch(p))),
 
   // --- file browser ---
   /** One level of a folder at a computer; an empty path asks for the login's starting folder. */

@@ -32,7 +32,7 @@ import { quotaQ } from "./quota";
 import { back as stepBack, close, go, onTurn, needTab, openChat, openManage, openUsage, over, quietDialog, route, useRoute, type ManageTab, type Route } from "./route";
 import { atLeft, GRIP, PULL, Sheet } from "./sheet";
 import { LinkDot } from "./link";
-import { allReadItem, HeadKeys, MenuItems, SideKey, Sidebar } from "./sidebar";
+import { allReadItem, HeadKeys, MenuItems, SESSIONS, SideKey, Sidebar } from "./sidebar";
 import { keepShut, shutKept } from "./sideshut";
 import { useConfirms, useList } from "./store";
 import { follow, opened } from "./stream";
@@ -80,6 +80,9 @@ function part<P extends object>(get: () => Promise<ComponentType<P>>) {
   return Object.assign(Part, { load });
 }
 const ChatPage = part(() => import("./chat/chat").then((m) => m.ChatPage));
+// A session's record in a window over the page (查看会话; a row of 会话 pressed), whatever page
+// is under it: its code comes with the chat's (chat/recordopen.ts).
+const RecordWindow = part(() => import("./chat/recordwindow").then((m) => m.RecordWindow));
 const SettingsPage = part(() => import("./settings").then((m) => m.SettingsPage));
 const ManagePage = part(() => import("./manage").then((m) => m.ManagePage));
 const CachePage = part(() => import("./device/page").then((m) => m.CachePage));
@@ -123,6 +126,7 @@ export const loadChat = ChatPage.load;
 {
   const at = route();
   void loadChat().catch(() => {});
+  void RecordWindow.load().catch(() => {});
   if (at.name === "chat") void firstScreen(at.id);
 }
 /** The settings and the jump box, their code run, the settings' answers asked: once idle, or a
@@ -179,10 +183,10 @@ function useExpanded(ws: Workspace[] | null | undefined) {
   // "more:<key>" was once here too, all of a folder's rest opened at once: no longer read.
   const [over, setOver] = useState(() => Object.fromEntries(Object.entries(keptRecord<boolean>("expanded")).filter(([k]) => !k.startsWith("more:"))));
   const [opened, setOpened] = useState(() => keptRecord<number>("more"));
-  // Open unless folded, but the archive and the scratch folders' groups (临时; kumo, 2026-12-03):
-  // they wait to be opened.
+  // Open unless folded, but the archive, the sessions in no channel (会话) and the scratch folders'
+  // groups (临时; kumo, 2026-12-03): they wait to be opened.
   const scratch = scratchKeys(ws);
-  const shut = (k: string) => k === "archive" || scratch.has(k);
+  const shut = (k: string) => k === "archive" || k === SESSIONS || scratch.has(k);
   const expanded = (k: string) => over[k] ?? !shut(k);
   const toggle = (k: string) =>
     setOver((o) => {
@@ -482,6 +486,9 @@ export function App() {
       </FileBrowserHandle.Provider>
       <GameMount />
       <TermMount />
+      <Suspense fallback={null}>
+        <RecordWindow />
+      </Suspense>
     </main>
   );
 

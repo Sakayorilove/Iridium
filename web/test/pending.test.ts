@@ -87,9 +87,9 @@ describe("pending", () => {
     bring([row("a", { updatedAt: 1 })]);
     let made!: (id: string) => void;
     const seen = await drawn(async () => {
-      const p = making({ agent: "" as Session["agent"], cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 5, bare: true } as Omit<Session, "id">, () => new Promise((r) => (made = r)));
+      const p = making({ agent: "" as Session["agent"], cwd: "/w", status: "idle", hosted: false, live: false, updatedAt: 5, channel: true } as Omit<Session, "id">, () => new Promise((r) => (made = r)));
       await later();
-      bring([row("n2", { updatedAt: 5, bare: true }), row("a", { updatedAt: 1 })]);
+      bring([row("n2", { updatedAt: 5, channel: true }), row("a", { updatedAt: 1 })]);
       made("n2");
       await p;
     });

@@ -503,7 +503,7 @@ export const AGENTS: Agent[] = ["claude", "codex", "pi", "dsh", "agy"];
 /** An agent's mark, the only coloured thing in a row. */
 export function Logo({ agent, size = 16, className }: { agent: Agent; size?: number; className?: string }) {
   const style: CSSProperties = { width: size, height: size };
-  // No agent: a channel that is no session's (Session.bare), people talking (kumo, 2026-11-16: not #).
+  // No agent: a channel (Session.channel), people talking (kumo, 2026-11-16: not #).
   if (!agent) return <UsersRound aria-hidden className={cn("shrink-0 text-ink-2", className)} style={style} strokeWidth={2} />;
   // Another Iridium's agent (docs/link.md): that it is an Iridium's, the square mark.
   if ((agent as string) === "link") return <IrMark size={size} className={cn("text-ink", className)} />;

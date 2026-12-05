@@ -14,7 +14,7 @@ import { t } from "../src/i18n";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ses = (id: string, title: string, cwd = "/work") =>
-  ({ id, title, cwd, updatedAt: 100, agent: "dsh", status: "idle", hosted: false, live: false, workspace: 1 }) as Session;
+  ({ id, title, cwd, updatedAt: 100, agent: "dsh", status: "idle", hosted: false, live: false, workspace: 1, channel: true }) as Session;
 
 describe("Jump external Desktop session search", () => {
   beforeEach(() => {
