@@ -104,7 +104,7 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 
 ### 旧会话迁移（v0.2.108 之前的 `link` 种类会话）
 
-- B 启动时不再加载种类 `link` 的托管会话：改记 `far:<ID>`（标 `Pending`），目录挪到 `<状态>/released/<ID>`。A 下次连上时 B 调 `Open{resume: ID, only: true}`，A 接着用它原来那个会话。
+- 升级步骤（`internal/upgrade`，加载会话之前，`server.BeforeLoad`）一次做完：种类 `link` 的托管会话记成 `far:<ID>`（标 `Pending`，最后的状态只有种类）；不知道是哪个 Iridium 的（没有 `link:<ID>`）什么都不记。都停掉 holder，目录挪到 `<状态>/released/<ID>`。A 下次连上时 B 调 `Open{resume: ID, only: true}`，A 接着用它原来那个会话。
 - 有些旧会话 B 的 ID 和 A 的不一样（A 当年另建的）：A 按 `drives:` 记录把 B 的 ID 对到自己的会话上（`Peer.Alias`），往返的 ID 都换过来。
 
 ## 复活（kumo，2026-12-05；`internal/revive`，所有实例升级后整个删掉）

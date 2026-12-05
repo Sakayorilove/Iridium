@@ -172,6 +172,8 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		return 1, nil
 	}
 	defer st.Close()
+	// The upgrade steps of what an older Iridium left on disk, before anything reads it.
+	server.BeforeLoad(cfg, st, launcher(state), log.Printf)
 	h := hub.New()
 	do := discover.Defaults(cfg)
 	do.Store, do.Hub = st, h
@@ -224,10 +226,10 @@ func serveOnce(cfgPath string) (code int, socks []handoff.Socket) {
 		return 1, nil
 	}
 	defer d.Close()
-	// The sessions that were their own channel, moved to channels of their own (once): with the
-	// sessions known and none taken up, before anything is served.
+	// The upgrade steps of what is in the store (internal/upgrade), with the sessions known and
+	// none taken up, before anything is served.
 	m.Load()
-	server.MoveOwn(cfg, m, log.Printf)
+	server.AfterLoad(cfg, m, log.Printf)
 	if err := m.Start(); err != nil {
 		log.Print(err)
 		return 1, nil

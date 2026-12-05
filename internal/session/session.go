@@ -95,7 +95,6 @@ var (
 
 type Manager struct {
 	o      Options
-	legacy []Legacy    // revive.go
 	att    attachments // what is attached to sessions' pages (attach.go)
 	hints  hints       // Iridium's lines waiting for an agent's next message (hints.go)
 	shell  shells      // command lines run at sessions' machines (shell.go)
@@ -183,7 +182,7 @@ func New(o Options) (*Manager, error) {
 	return m, nil
 }
 
-func (m *Manager) holdRoot() string { return filepath.Join(m.o.Config.StatePath(), "hold") }
+func (m *Manager) holdRoot() string { return HoldRoot(m.o.Config.StatePath()) }
 
 // Store is the database the manager keeps its inputs and usage in.
 func (m *Manager) Store() *store.Store { return m.o.Store }
@@ -208,12 +207,6 @@ func (m *Manager) Load() {
 		}
 		if err != nil || mt.ID != filepath.Base(filepath.Dir(p)) {
 			m.o.Logf("session: skipping %s: %v", p, err)
-			continue
-		}
-		if mt.Agent == legacyLink { // another Iridium's agent, before 0.2.108: the server's (revive.go)
-			m.mu.Lock()
-			m.legacy = append(m.legacy, legacyOf(mt, filepath.Dir(p)))
-			m.mu.Unlock()
 			continue
 		}
 		h := m.newHosted(mt)

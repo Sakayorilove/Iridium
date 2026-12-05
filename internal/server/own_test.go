@@ -344,7 +344,7 @@ func TestMoveOwnOnCopy(t *testing.T) {
 	}
 	defer m.Close()
 	m.Load()
-	MoveOwn(cfg, m, t.Logf)
+	AfterLoad(cfg, m, t.Logf)
 	text, err := os.ReadFile(filepath.Join(cfg.StateDir, "iridium.own.txt"))
 	if err != nil {
 		t.Fatalf("no report (nothing to move, or moved before): %v", err)
