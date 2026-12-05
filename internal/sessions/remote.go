@@ -309,6 +309,13 @@ func (r *Remote) Close(ctx context.Context, id string) error {
 	return r.call(ctx, "Close", nil, id)
 }
 
+// Choices is what a session of login, shared with this Iridium there, may be started with.
+func (r *Remote) Choices(ctx context.Context, login string) (api.AgentChoices, error) {
+	var c api.AgentChoices
+	err := r.call(ctx, "Choices", []any{&c}, login)
+	return c, err
+}
+
 // The calls of Sessions, each made there.
 
 func (r *Remote) State(id string) (*api.SessionState, error) {

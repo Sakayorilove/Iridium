@@ -191,6 +191,20 @@ func (p linkPeer) Close(ctx context.Context, id string) error {
 	return p.s.st.Keep(session.DrivenKey+id, "")
 }
 
+// Choices: what a session of the login shared with B may be started with here, as this
+// Iridium's own add menu has it for that kind.
+func (p linkPeer) Choices(ctx context.Context, login string) (api.AgentChoices, error) {
+	off, ok := p.l.Offer(login)
+	if !ok {
+		return api.AgentChoices{}, fmt.Errorf("%w: %s is not shared", session.ErrNotFound, login)
+	}
+	req := api.NewSession{Agent: off.Agent, Role: off.Role}
+	if _, err := p.s.asRole(&req); err != nil {
+		return api.AgentChoices{}, err
+	}
+	return p.s.choicesOf(ctx, caller{Identity: gate.HostIdentity}, req.Agent, true)
+}
+
 var _ sessions.Peer = linkPeer{}
 var _ serverlink.SessionsServer = linkLocal{}
 

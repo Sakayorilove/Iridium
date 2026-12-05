@@ -101,8 +101,9 @@ export function useAdd(id: string, wake?: Wake, done?: () => void) {
   const add = (agent: Agent, model: string, effort: string, preset = "", as?: RoleAs, m?: Machine, attach = "", who?: { name: string; face: ReactNode }) =>
     put(who?.name ?? agentName(agent), who?.face ?? <Logo agent={agent} size={20} />, as ? `role:${as.role}` : m ? `${m.id}/${agent}` : agent, { ...(as ?? { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}) }), ...(attach ? { attach } : {}), ...(m ? { machine: "host" } : {}) }, () => !as && notePicked(qc, agent, model, effort));
   /** An agent another Iridium runs (docs/link.md "无转发"): login, what app shares here, as a
-   *  member called nick. */
-  const addFar = (app: string, login: string, nick: string, face: ReactNode) => put(nick, face, `far:${app}/${login}`, { agent: "link" as Agent, app, login, nick }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
+   *  member called nick, with the model and effort picked of that Iridium's (Kind). */
+  const addFar = (app: string, login: string, nick: string, face: ReactNode, model = "", effort = "", preset = "", attach = "") =>
+    put(nick, face, `far:${app}/${login}`, { agent: "link" as Agent, app, login, nick, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(preset ? { preset } : {}), ...(attach ? { attach } : {}) }, () => void qc.invalidateQueries({ queryKey: ["apps"] }));
   return { busy, add, addFar };
 }
 
@@ -268,18 +269,20 @@ const farKind = (l: Login) => (AGENTS.includes(l.id as Agent) ? (l.id as Agent) 
 const farNick = (name: string) => `${name.replace(/[^\p{L}\p{N}_-]/gu, "").slice(0, 27) || "agent"}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0")}`;
 
 /** An Iridium linked, its tab in the + panel (kumo, 2026-12-05): what it shares here, its roles
- *  and then its kinds of agent, as Iridium's own are. One added runs there and is a member here
- *  as an agent of this Iridium is, any number of times, each by its own name. Its models are that
- *  Iridium's, told once it runs: set on the member afterwards. Not connected, or too old to run
- *  them for this one (App.far): its state at the head, its rows faint. */
+ *  and then its kinds of agent, as Iridium's own are, each with that Iridium's models and efforts
+ *  beside it (Kind, asked of it: choicesQ with app and login). One added runs there and is a
+ *  member here as an agent of this Iridium is, any number of times, each by its own name. Not
+ *  connected, or too old to run them for this one (App.far): its state at the head, its rows
+ *  faint. */
 export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; app: App; logins: Login[]; done?: () => void } & Waking) {
-  const shares = app.shares ?? [];
-  const rows = logins.filter((l) => l.app === app.id && shares.includes(l.id) && (l.approvedAt || 0) > 0 && !isSeat(l.id));
+  const rows = farShared(app, logins);
   const roles = rows.filter((l) => !farKind(l));
   const kinds = rows.filter((l) => !!farKind(l));
-  const { busy, addFar } = useAdd(id, wake, done);
+  const { busy, add, addFar } = useAdd(id, wake, done);
   const off = !app.far || busy !== null;
-  const row = (l: Login, i: number) => <FarRow key={l.id} app={app} login={l} i={i} off={off} busy={busy === `far:${app.id}/${l.id}`} add={addFar} wake={wake} setWake={setWake} />;
+  const row = (l: Login, i: number) => (
+    <Kind key={l.id} id={id} k={farKind(l) ?? ("link" as Agent)} far={{ app, login: l, add: addFar }} i={i} off={off} busy={busy === `far:${app.id}/${l.id}`} add={add} wake={wake} setWake={setWake} />
+  );
   return (
     <>
       {!app.far && <div className="truncate px-2.5 pt-1 pb-0.5 text-xs text-ink-3 select-none">{app.online ? t("far.old") : t("status.offline")}</div>}
@@ -290,62 +293,17 @@ export function FarRows({ id, app, logins, wake, setWake, done }: { id: string; 
   );
 }
 
-/** One thing another Iridium shares: pressed, it is added; pointed at (or held), its card beside
- *  it, what wakes it and 添加 there, as a template's (RoleRow). In the phone's layout the card is
- *  the panel's next page. */
-function FarRow({ app, login, i, off, busy, add, wake, setWake }: { app: App; login: Login; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["addFar"] } & Waking) {
-  const pages = usePages();
-  const held = useHeld();
-  const kind = farKind(login);
-  const name = kind ? agentName(kind) : login.name;
-  // A kind's mark alone in a row; on its card in a disc as a role's (RoleFace).
-  const face = (size: number) =>
-    !kind ? (
-      <Avatar src={login.avatar} name={login.name} size={size} />
-    ) : size <= 20 ? (
-      <Logo agent={kind} size={size} />
-    ) : (
-      <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: size, height: size }}>
-        <Logo agent={kind} size={Math.round(size * 0.64)} />
-      </span>
-    );
-  const go = () => void add(app.id, login.id, farNick(name), face(kind ? 20 : 36));
-  const style = { "--i": i } as CSSProperties;
-  const row = (
-    <>
-      {busy ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : face(16)}
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-    </>
-  );
-  const card = (add: () => void) => (
-    <ProfileCard
-      face={face(56)}
-      name={name}
-      sub={app.name}
-      keys={[
-        { key: "wake", icon: <Mail size={15} />, label: wakeLabel(wake), run: () => setWake(nextWake(wake)) },
-        { icon: busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />, label: t("role.add"), run: add, disabled: off, solid: true },
-      ]}
-    />
-  );
-  if (pages)
-    return (
-      <Deeper row={row} title={name} i={i} popup="" disabled={off}>
-        <div className="overflow-hidden rounded-md">{card(() => (go(), pages.pop()))}</div>
-      </Deeper>
-    );
-  return (
-    <Menu.SubmenuRoot open={held.open} onOpenChange={held.set}>
-      <Menu.SubmenuTrigger disabled={off} onClick={held.press(go)} style={style} className={cn(ITEM, "data-disabled:opacity-40")} {...held.keys}>
-        {row}
-      </Menu.SubmenuTrigger>
-      <MenuPortal>
-        <Menu.Positioner className="z-50" sideOffset={4} collisionPadding={8}>
-          <Menu.Popup className={cn(POPUP, CARD_POP)}>{card(go)}</Menu.Popup>
-        </Menu.Positioner>
-      </MenuPortal>
-    </Menu.SubmenuRoot>
-  );
+/** What app (another Iridium) shares here that may be added: approved, no seat of the old way. */
+export const farShared = (app: App, logins: Login[]) => logins.filter((l) => l.app === app.id && (app.shares ?? []).includes(l.id) && (l.approvedAt || 0) > 0 && !isSeat(l.id));
+/** Where a shared login's models are asked: of its Iridium (choicesQ). */
+export const farAt = (app: string, login: string): At => ({ app, login });
+
+/** Another Iridium's shared login as a row of the panel (Kind's far): what it adds with, its
+ *  name and face. A kind: its mark; a role: its face. */
+type Far = { app: App; login: Login; add: ReturnType<typeof useAdd>["addFar"] };
+function farFace(l: Login, size: number) {
+  const kind = farKind(l);
+  return !kind ? <Avatar src={l.avatar} name={l.name} size={size} /> : <Logo agent={kind} size={size} />;
 }
 
 /** One kind's row: its name and the model a press of it uses. Its models open beside it, with no
@@ -354,13 +312,15 @@ function FarRow({ app, login, i, off, busy, add, wake, setWake }: { app: App; lo
  *  time its agent is started and asked, kumo 2026-12-01), a press waits for them and opens them as
  *  they come, never adding it as it is; known to be none (an agent that cannot say them), the name
  *  alone and a press adds it as it is. m: added at Iridium's computer (useAdd). */
-export function Kind({ id, k, m, i, off, busy, add, wake, setWake }: { id: string; k: Agent; m?: Machine; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Waking) {
+export function Kind({ id, k, m, far, i, off, busy, add, wake, setWake }: { id: string; k: Agent; m?: Machine; far?: Far; i: number; off: boolean; busy: boolean; add: ReturnType<typeof useAdd>["add"] } & Waking) {
   const pages = usePages();
   const held = useHeld();
-  // Who asks its models: one who sees the channel (HERE: a channel at another computer's folder).
-  const at = m ? HERE : { channel: id };
+  const qc = useQueryClient();
+  // Who asks its models: one who sees the channel (HERE: a channel at another computer's folder);
+  // another Iridium's, that Iridium (far).
+  const at = far ? farAt(far.app.id, far.login.id) : m ? HERE : { channel: id };
   const [p, setP] = useState<{ model: string } & Draft>({ model: "" });
-  const q = useQuery(choicesQ(k, at));
+  const q = useQuery({ ...choicesQ(k, at), enabled: !far || !!far.app.far });
   const asked = q.data;
   const shape = kindShape(asked, q.isFetching);
   // Pressed while its models were being asked for: they open as they come (or, none, it is added).
@@ -369,7 +329,12 @@ export function Kind({ id, k, m, i, off, busy, add, wake, setWake }: { id: strin
   // The level set in its menu, else the one last picked for the model (each model its own).
   const level = (model: string) => p.effort ?? pickedEffort(asked, model);
   const effort = level(p.model || send);
-  const plain = () => void add(k, p.model || send, draftEffort(asked, p.model || send, effort), p.preset, undefined, m, p.attach);
+  // Its name: a kind's, or a role another Iridium shares; with the model a press of it uses.
+  const base = far && !farKind(far.login) ? far.login.name : agentName(k);
+  const named = far && !farKind(far.login) ? (draftDefault(asked).def ? `${base} · ${draftDefault(asked).def!.name}` : base) : draftName(k, asked);
+  const put = (model: string, eff: string, preset?: string, attach?: string) =>
+    far ? void far.add(far.app.id, far.login.id, farNick(base), farFace(far.login, farKind(far.login) ? 20 : 36), model, eff, preset, attach) : void add(k, model, eff, preset, undefined, m, attach);
+  const plain = () => put(p.model || send, draftEffort(asked, p.model || send, effort), p.preset, p.attach);
   useEffect(() => {
     if (!wanted || shape === "asking") return;
     setWanted(false);
@@ -380,26 +345,29 @@ export function Kind({ id, k, m, i, off, busy, add, wake, setWake }: { id: strin
   }, [wanted, shape]);
   const row = (
     <>
-      {busy || wanted ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : <Logo agent={k} size={16} />}
-      <span className="min-w-0 flex-1 truncate">{draftName(k, asked)}</span>
+      {busy || wanted ? <LoaderCircle size={16} className="animate-spin text-ink-3" /> : far ? farFace(far.login, 16) : <Logo agent={k} size={16} />}
+      <span className="min-w-0 flex-1 truncate">{named}</span>
     </>
   );
   const style = { "--i": i } as CSSProperties;
   const cls = cn(ITEM, "data-disabled:opacity-40");
   const pick = (x: Draft) => {
     if (x.model !== undefined) {
-      void add(k, x.model, draftEffort(asked, x.model, x.effort ?? level(x.model)), p.preset, undefined, m, p.attach);
+      put(x.model, draftEffort(asked, x.model, x.effort ?? level(x.model)), p.preset, p.attach);
       return;
     }
     setP({ ...p, ...x });
   };
-  const of: Fig = { key: `kind:${k}`, agent: k };
-  const fig = pointing(of);
+  const of: Fig = far ? { key: `far:${far.app.id}/${far.login.id}`, src: far.login.avatar || undefined, agent: farKind(far.login) } : { key: `kind:${k}`, agent: k };
+  // Pointed at or pressed: another Iridium's models asked of it if not known yet (the panel asked
+  // them as it opened: top.tsx).
+  const ask = () => far && void qc.prefetchQuery(choicesQ(k, at));
+  const fig = far ? { onPointerEnter: () => (point(of), ask()), onFocus: () => (point(of), ask()), onPointerDown: ask } : pointing(of);
   if (pages && shape !== "plain")
     return (
-      <Deeper row={row} title={agentName(k)} i={i} popup="" disabled={off} opened={wanted && shape === "models"} wait={shape === "asking" ? () => setWanted(true) : undefined}>
+      <Deeper row={row} title={base} i={i} popup="" disabled={off} opened={wanted && shape === "models"} wait={shape === "asking" ? () => setWanted(true) : undefined}>
         <Points fig={of} />
-        <KindPage k={k} at={at} add={(model, eff, preset, attach) => (void add(k, model || send, draftEffort(asked, model || send, eff), preset, undefined, m, attach), pages.pop())} off={off} wake={wake} setWake={setWake} />
+        <KindPage k={k} at={at} add={(model, eff, preset, attach) => (put(model || send, draftEffort(asked, model || send, eff), preset, attach), pages.pop())} off={off} wake={wake} setWake={setWake} />
       </Deeper>
     );
   if (shape === "plain")

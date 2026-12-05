@@ -24,7 +24,7 @@ import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
 import { mayAct, useMembers } from "./gate";
 import { memberError } from "./key";
-import { AddAgents, FarRows, ITEM, POPUP, type Wake } from "./invite";
+import { AddAgents, farAt, FarRows, farShared, ITEM, POPUP, type Wake } from "./invite";
 import { Deeper, PageOf, Paged, SUB, usePaged, usePages } from "./pages";
 import { onAskAdd, onPressAdd, takeAdd } from "./adding";
 import { intendChoices, prefetchChoices } from "./pick";
@@ -118,10 +118,13 @@ export function TopRight({ id }: { id: string }) {
   // A guest adds no agent and no one, and sets no agent's model (docs/api.md "身份"):
   // nothing of that asked ahead, no + (hidden, not greyed).
   const full = useManages();
+  const apps = useApps().data;
   const ahead = () => {
     if (!full) return;
     prefetchRoles();
     prefetchChoices(qc, kinds, { channel: id });
+    // What each Iridium linked shares here, its models asked of it (InviteBody's tabs).
+    for (const a of apps?.apps ?? []) if (a.type === "iridium" && a.far) for (const l of farShared(a, apps?.logins ?? [])) prefetchChoices(qc, ["link" as Agent], farAt(a.id, l.id));
     for (const m of members?.members ?? []) if (m.session && m.agent) prefetchChoices(qc, [m.agent as Agent], HERE);
   };
   // Again as a computer comes (kumo, 2026-12-01: its agents' models are asked of it the first time,
@@ -130,7 +133,7 @@ export function TopRight({ id }: { id: string }) {
   // asked of their agents there if not known (a probe; never for a page merely open).
   const intend = () => intendChoices(qc, kinds, { channel: id });
   const plusAhead = { onPointerEnter: () => (ahead(), intend()), onPointerDown: () => (ahead(), intend()), onFocus: () => (ahead(), intend()) };
-  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length]);
+  const keyAhead = useAhead(ahead, [id, kinds.join(" "), members?.members.length, apps?.logins.length]);
   // Who is looking, the one looking counted in from the first draw (kumo, 2026-11-26): as the page
   // comes back its own viewing is not told yet, the key not the bare icon meanwhile. Not the
   // host's own page: it is no one looking (server viewing).
@@ -434,8 +437,9 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
       ))}
     </>
   );
-  // The Iridiums linked that share something here, then the Bots (and 网页).
-  const peers = apps.filter((a) => a.type === "iridium" && (a.shares ?? []).length > 0);
+  // The Bots (and 网页) right after Iridium's own, then each Iridium linked that shares something
+  // here (kumo, 2026-12-05).
+  const peers = apps.filter((a) => a.type === "iridium" && farShared(a, d?.logins ?? []).length > 0);
   const bots = apps.filter((a) => a.type !== "iridium");
   // In the phone's layout no menu beside a row (kumo, 2026-11-25): pressed, what it would open is
   // the panel's next page, pushed in (Paged), 返回 at its head.
@@ -446,13 +450,12 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
       setWake={setWake}
       done={done}
       tabs={[
-        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(a.id)} wake={wake} setWake={setWake} done={done} /> })),
         ...(bots.length > 0
           ? [
               {
                 id: BOTS,
                 face: <UsersRound size={14} />,
-                name: t("channel.app"),
+                name: "Bot",
                 body: bots.map((a) => {
                   // Ir-Web's logins are Iridium's own, through a browser: named and faced as it (kumo, 2026-12-03).
                   const name = a.web ? "Iridium" : a.name;
@@ -467,6 +470,7 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
               },
             ]
           : []),
+        ...peers.map((a) => ({ id: a.id, face: <PeerFace src={a.avatar} size={14} />, name: a.name, body: <FarRows id={id} app={a} logins={loginsOf(a.id)} wake={wake} setWake={setWake} done={done} /> })),
       ]}
     />
   );

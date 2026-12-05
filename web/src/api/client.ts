@@ -368,8 +368,8 @@ export const api = {
   injections: (id: string) => get<Injection[]>(`${S(id)}/injections`),
   /** What a new agent of a kind may start with (channel: asked by one who sees that channel).
    *  probe: on intent (one about to be added), the agent is asked if nothing is known; else only
-   *  what is known. */
-  agentChoices: (agent: string, at: { channel?: string }, probe?: boolean) =>
+   *  what is known. Agent "link" with app and login: another Iridium's, asked of it. */
+  agentChoices: (agent: string, at: { channel?: string; app?: string; login?: string }, probe?: boolean) =>
     get<AgentChoices>(`/v1/internal/agents/${encodeURIComponent(agent)}/choices?${new URLSearchParams([...(Object.entries(at).filter(([, v]) => v) as [string, string][]), ...(probe ? [["probe", "1"] as [string, string]] : [])])}`),
   /** A block's whole text: internal/block.get, untruncated. */
   block: async (id: string, at: string): Promise<{ text: string }> => ({ text: blockOf(await sat<SatoriMessage>("internal/block.get", { channel_id: id, message_id: at })).text ?? "" }),

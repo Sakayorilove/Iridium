@@ -51,6 +51,9 @@ type Peer interface {
 	Open(ctx context.Context, o Open) (string, error)
 	// Close: it has done with session id.
 	Close(ctx context.Context, id string) error
+	// Choices: what a session of the login shared with it may be started with (its models,
+	// efforts), asked before it is opened.
+	Choices(ctx context.Context, login string) (api.AgentChoices, error)
 	// From is where what it gives its sessions comes from here (session.From): its words are
 	// its own, whoever said them there.
 	From() string
@@ -73,7 +76,7 @@ func Methods() []string {
 			out = append(out, n)
 		}
 	}
-	return append(out, "Open", "Close")
+	return append(out, "Open", "Close", "Choices")
 }
 
 // Feed is the notices of this Iridium's sessions, for each connection that watches some.
@@ -224,6 +227,17 @@ func answer(ctx context.Context, local Sessions, p Peer, m Msg) ([]json.RawMessa
 			return nil, err
 		}
 		b, _ := json.Marshal(id)
+		return []json.RawMessage{b}, nil
+	case "Choices":
+		var login string
+		if len(m.A) != 1 || json.Unmarshal(m.A[0], &login) != nil {
+			return nil, fmt.Errorf("%w: Choices takes a login", session.ErrBadRequest)
+		}
+		c, err := p.Choices(ctx, login)
+		if err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(c)
 		return []json.RawMessage{b}, nil
 	case "Close":
 		var id string

@@ -10,13 +10,17 @@ import { api } from "../api/client";
 import type { Agent, AgentChoices, Model } from "../api/types.gen";
 import { agentName } from "../ui";
 
-/** Who asks: one who sees that channel (a guest's way to them); none: one who may ask of any. */
-export type At = { channel?: string };
+/** Who asks: one who sees that channel (a guest's way to them); none: one who may ask of any.
+ *  app, login: of another Iridium's agent, the login app shares here: asked of that Iridium
+ *  (agent "link"; docs/link.md "会话接口"), whatever kind it is drawn as. */
+export type At = { channel?: string; app?: string; login?: string };
+/** The agent asked: "link" for another Iridium's. */
+const askOf = (agent: Agent, at: At) => (at.app ? ("link" as Agent) : agent);
 /** Asked by no channel. */
 export const HERE: At = {};
 
 // 2: no model called "default" in them (the user, 2026-11-16); what was kept before is not read.
-const keyOf = (agent: Agent, at: At) => `ir:choices2:${agent}::${at.channel ?? ""}`;
+const keyOf = (agent: Agent, at: At) => `ir:choices2:${askOf(agent, at)}::${at.channel ?? ""}${at.app ? `::${at.app}/${at.login ?? ""}` : ""}`;
 /** model's entry among asked's models: by its value, else the id it resolves to; "": the one a
  *  new one given none runs (draftDefault). */
 const entryOf = (asked: AgentChoices, model: string) => (model ? (asked.models.find((x) => x.value === model) ?? asked.models.find((x) => x.resolved === model)) : draftDefault(asked).def);
@@ -63,9 +67,9 @@ function stored(agent: Agent, at: At): AgentChoices | undefined {
 /** The query of agent's choices at at: answered at once with what was kept here, then fresh.
  *  probe: its fetch asks the agent there when nothing is known (intendChoices alone). */
 export const choicesQ = (agent: Agent, at: At, probe = false) => ({
-  queryKey: ["agent-choices", agent, at.channel ?? ""],
+  queryKey: ["agent-choices", askOf(agent, at), at.channel ?? "", ...(at.app ? [at.app, at.login ?? ""] : [])],
   queryFn: async () => {
-    const got = await api.agentChoices(agent, at, probe);
+    const got = await api.agentChoices(askOf(agent, at), at, probe);
     try {
       if (got.models.length) localStorage.setItem(keyOf(agent, at), JSON.stringify(got));
     } catch {
