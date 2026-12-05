@@ -14,9 +14,8 @@ type ServerLink struct {
 	Error     string `json:"error,omitempty"`
 	// Pairing: it has no TOKEN yet: "asking" (B not asked yet), "pending" (a person at B is to
 	// allow it: Code is what both sides show), "denied", "expired", "refused" (Error says why).
-	Pairing string             `json:"pairing,omitempty"`
-	Code    string             `json:"code,omitempty"`
-	Mirrors []ServerLinkMirror `json:"mirrors,omitempty"`
+	Pairing string `json:"pairing,omitempty"`
+	Code    string `json:"code,omitempty"`
 }
 
 // ServerLinkOffer is an agent offered to B: a login of this Iridium's app there (Login: its ID
@@ -29,13 +28,6 @@ type ServerLinkOffer struct {
 	Agent Agent  `json:"agent,omitempty"`
 	Cwd   string `json:"cwd,omitempty"`
 	State string `json:"state,omitempty"`
-}
-
-// ServerLinkMirror is B's channel Channel as login Login hears it, kept here as channel Here.
-type ServerLinkMirror struct {
-	Channel string `json:"channel"`
-	Login   string `json:"login"`
-	Here    string `json:"here"`
 }
 
 // NewServerLink is POST /v1/internal/serverlinks: B's address (URL) and what is offered there.

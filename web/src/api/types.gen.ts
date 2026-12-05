@@ -2527,7 +2527,6 @@ export interface ServerLink {
    */
   pairing?: string;
   code?: string;
-  mirrors?: ServerLinkMirror[];
 }
 /**
  * ServerLinkOffer is an agent offered to B: a login of this Iridium's app there (Login: its ID
@@ -2541,14 +2540,6 @@ export interface ServerLinkOffer {
   agent?: Agent;
   cwd?: string;
   state?: string;
-}
-/**
- * ServerLinkMirror is B's channel Channel as login Login hears it, kept here as channel Here.
- */
-export interface ServerLinkMirror {
-  channel: string;
-  login: string;
-  here: string;
 }
 /**
  * NewServerLink is POST /v1/internal/serverlinks: B's address (URL) and what is offered there.

@@ -2457,8 +2457,6 @@ func (s *Server) sendChannelAs(ctx context.Context, c caller, from, ch string, r
 	var seq int64
 	if relay != nil && relay.twin != 0 {
 		seq = s.sat.Settle(st.Session, relay.twin, req.ID, req.Text, lk.origin, of)
-	} else if req.Twin != 0 && sender == "" {
-		seq = s.sat.SettleInput(st.Session, req.Twin, req.ID, req.Text, lk.origin, of)
 	}
 	if seq == 0 {
 		seq = s.sat.Input(st.Session, req.ID, req.Text, u, lk.origin, of)
@@ -2996,8 +2994,8 @@ func (s *Server) unread(ch string, me channel.Member, before int64, by map[strin
 		if m.Author == me.Member || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 			continue
 		}
-		// An ask of an agent of another Iridium (satori applive.go): a card for the people here,
-		// not its login's words.
+		// An ask of an agent of another Iridium, carried here before 0.2.108 (channel.Data.Far):
+		// a card for the people here, not its login's words.
 		if m.D.Far && m.D.Asked != nil {
 			continue
 		}

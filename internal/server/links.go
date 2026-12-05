@@ -2,8 +2,6 @@ package server
 
 import (
 	"cmp"
-	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -11,16 +9,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
-	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/agents"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
-	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -195,31 +189,6 @@ func appName(name string) string {
 	return n
 }
 
-func (x linkLocal) Exists(here string) bool {
-	st, err := x.s.ss.State(here)
-	return err == nil && !st.Archived
-}
-
-func (x linkLocal) Mirror(ctx context.Context, app, name string, o serverlink.Offer) (string, error) {
-	s := x.s
-	host := caller{Identity: gate.HostIdentity}
-	people := append(slices.Clone(DefaultPeople), channel.AppMember(app))
-	member := api.NewMember{Role: o.Role, Agent: o.Agent, Cwd: o.Cwd, On: []api.Trigger{}}
-	id, err := s.create(ctx, host, api.NewSession{Name: name, Members: &api.ChannelSetup{People: people, Agents: []api.NewMember{member}}})
-	if id == "" {
-		return "", err
-	}
-	if err != nil {
-		s.logf("server: channel %s for a link: %v", id, err)
-	}
-	if strings.TrimSpace(name) != "" {
-		if err := s.patch(ctx, id, api.SessionPatch{Name: &name}); err != nil {
-			s.logf("server: channel %s for a link: its name: %v", id, err)
-		}
-	}
-	return id, nil
-}
-
 func (x linkLocal) Origin() string { return x.s.origin() }
 
 // Back: B as an app here with a TOKEN of its own (a new one: the one it had, if any, is void),
@@ -276,138 +245,3 @@ func (x linkLocal) PeerFace(app string, img []byte) error {
 	x.s.terminalsChanged()
 	return nil
 }
-
-func (x linkLocal) UserFace(app, user string, img []byte) error {
-	img, v, err := gate.MakeAvatar(img)
-	if err != nil {
-		return err
-	}
-	key := loginAvatarKey(app, loginOfB(user))
-	if _, had, ok, err := x.s.st.Avatar(key); err == nil && ok && had == v {
-		return nil
-	}
-	if err := x.s.st.PutAvatar(key, img, v); err != nil {
-		return err
-	}
-	x.s.terminalsChanged()
-	return nil
-}
-
-func (x linkLocal) Nick(here string) string {
-	for _, a := range x.s.ch.Agents(here) {
-		if n := x.s.ch.Nick(a); n != "" {
-			return n
-		}
-	}
-	return ""
-}
-
-func (x linkLocal) Speak(ctx context.Context, app, here, user, name, text, id string) error {
-	s := x.s
-	// B's people are logins of B's app here: B's own user IDs, but "/" (another app's login at
-	// B, "<app>/<login>") is not in a login's ID here.
-	login := loginOfB(user)
-	if _, err := s.st.AddApprovedLogin(app, login, name, time.Now()); err != nil {
-		return err
-	}
-	c := satori.Caller{App: app, AppName: s.Tag(app), Login: login, LoginName: name}
-	sctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	_, err := satoriBackend{s}.Send(sctx, c, here, text, nil, satori.SendOpts{ID: id})
-	return err
-}
-
-// loginOfB is user, one of B's people, as a login's ID here: B's own user IDs, but "/" (another
-// app's login at B, "<app>/<login>") is not in a login's ID here.
-func loginOfB(user string) string {
-	login := strings.ReplaceAll(user, "/", ":")
-	if len(login) > loginMaxLen {
-		login = login[:loginMaxLen]
-	}
-	return login
-}
-
-func (x linkLocal) Stop(ctx context.Context, app, here, user, name string) error {
-	s := x.s
-	c := caller{Identity: gate.Identity{App: app, Login: loginOfB(user), Name: name}}
-	if err := s.inChannel(c, here); err != nil {
-		return err
-	}
-	var first error
-	for _, a := range s.ch.Agents(here) {
-		// The one whose turn it is (kumo, 2026-12-04: whoever called it stops it), as origin.go
-		// has it; another of B's people does not.
-		if o, ok := s.originOf(a); !ok || o.App != c.App || o.Login != c.Login {
-			first = cmp.Or(first, error(&access.Denied{Reason: "its turn is another's: the one who called it stops it"}))
-			continue
-		}
-		s.logf("server: %s: interrupt asked by %s %s (a link)", a, app, name)
-		marked := s.markStopped(c, a)
-		if err := s.ss.Interrupt(ctx, a); err != nil {
-			if marked {
-				s.stoppedBy.Delete(a)
-			}
-			first = cmp.Or(first, err)
-		}
-	}
-	return first
-}
-
-// userOfB is loginOfB back: the user at B a login of its app here is (the first ":" of one was
-// its app's "/": an app's ID has none).
-func userOfB(login string) string { return strings.Replace(login, ":", "/", 1) }
-
-// Answer: the ask's card, answered as B's person: a login of B's app here, so a guest's rules
-// (mayAnswerAsk: the questions of the turns it began; a step's approval is this Iridium's own
-// people's).
-func (x linkLocal) Answer(ctx context.Context, app, here string, seq int64, user, name string, ans api.CardAnswer) error {
-	s := x.s
-	c := caller{Identity: gate.Identity{App: app, Login: loginOfB(user), Name: name}}
-	if err := s.inChannel(c, here); err != nil {
-		return err
-	}
-	msg, ok := s.ch.Get(here, seq)
-	if !ok || msg.Kind != channel.KindAsk || msg.D.Card == "" {
-		return errors.New("no ask " + here + "/" + strconv.FormatInt(seq, 10))
-	}
-	ans.Card = msg.D.Card
-	return s.sat.AnswerAs(ctx, satori.Caller{App: app, AppName: s.Tag(app), Login: c.Login, LoginName: name}, ans)
-}
-
-func (x linkLocal) Follow(ctx context.Context, sn int64, f func(serverlink.Said)) {
-	x.s.sat.Follow(ctx, sn, func(sn int64, session string, ev satori.Event, passing bool) {
-		typ, ok := strings.CutPrefix(ev.Type, "message-")
-		if !ok || ev.Message == nil {
-			return
-		}
-		out := serverlink.Said{SN: sn, Channel: session, ID: ev.Message.ID, Content: ev.Message.Content, Type: typ, Passing: passing}
-		if ev.User != nil {
-			out.Author = ev.User.ID
-		}
-		if ev.XData != nil {
-			out.Kind = ev.XData.Kind
-		}
-		if d, ok := ev.Message.Data.(satori.LogData); ok {
-			out.Writing, out.Input = d.Writing, d.Input
-			if out.Kind == channel.KindAsk {
-				out.Ask = d.Ask
-				if d.Asked != nil {
-					out.Asked, _ = json.Marshal(d.Asked)
-				}
-				if d.Answer != nil {
-					out.Answer, _ = json.Marshal(d.Answer)
-				}
-				// Whose turn raised it (origin.go), while it is open.
-				if rest, isCard := strings.CutPrefix(d.Card, "ask:"); isCard && len(d.Ask) > 0 {
-					id, request, _ := strings.Cut(rest, ":")
-					if o, known := x.s.askOriginOf(id, request); known && o.Login != "" {
-						out.ForApp, out.ForUser = o.App, userOfB(o.Login)
-					}
-				}
-			}
-		}
-		f(out)
-	})
-}
-
-func (x linkLocal) Last() int64 { return x.s.sat.LastSN() }
