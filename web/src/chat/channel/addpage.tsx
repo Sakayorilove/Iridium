@@ -55,7 +55,7 @@ const hex4 = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, 
 
 /** The one being added, said at once (the page is gone by then) till it has joined. */
 function joining(name: string, p: Promise<unknown>) {
-  const id = toast(`${name} · ${t("top.connecting")}`, { timeout: 60000 });
+  const id = toast(`${name} ${t("top.connecting")}`, { timeout: 60000 });
   void p.finally(() => toasts.close(id));
 }
 
