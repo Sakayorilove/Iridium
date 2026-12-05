@@ -220,7 +220,7 @@ func (s *Server) farOf(id string) (farRow, bool) {
 // this one has done with it, and it is forgotten here.
 func (s *Server) farLeft(ctx context.Context, id string) {
 	r, ok := s.farOf(id)
-	if !ok || len(s.ch.In(id)) > 0 {
+	if !ok || len(s.ch.Of(id)) > 0 {
 		return
 	}
 	if err := s.far.Remote(r.App).Close(ctx, id); err != nil {

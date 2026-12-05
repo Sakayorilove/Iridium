@@ -143,7 +143,7 @@ func (l *live) want(code int, as, method, path string, body any, out any) {
 // words, and every agent of the channel idle.
 func (l *live) waitReply(as, id, text string) {
 	l.t.Helper()
-	if _, is := l.s.ch.Own(id); is {
+	if _, is := l.s.ch.Channel(id); is {
 		if words, ok := strings.CutPrefix(text, "ok: "); ok {
 			l.waitSaid(as, id, "ok: #", words)
 		} else {

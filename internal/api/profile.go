@@ -59,12 +59,11 @@ type Self struct {
 	Memory   []Memory    `json:"memory,omitempty"`
 }
 
-// MeChannel is a channel the agent is in: when it last spoke there (ms; 0 never), the others
+// MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others
 // who spoke around then, the head of what it said.
 type MeChannel struct {
 	Channel string   `json:"channel"`
 	Name    string   `json:"name,omitempty"`
-	Own     bool     `json:"own,omitempty"`
 	At      int64    `json:"at,omitempty"`
 	With    []string `json:"with,omitempty"`
 	Last    string   `json:"last,omitempty"`

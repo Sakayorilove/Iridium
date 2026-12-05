@@ -42,7 +42,7 @@ func TestCreateWithAgentIsAChannel(t *testing.T) {
 	}
 	agent := ids[0]
 	l.waitSaid("web", ch, "ok: #", "first")
-	if _, own := l.s.ch.Own(ch); !own {
+	if _, own := l.s.ch.Channel(ch); !own {
 		t.Errorf("not a channel of its own")
 	}
 	for _, ss := range l.sessions("web") {
@@ -87,9 +87,9 @@ func TestCreateWithAgentIsAChannel(t *testing.T) {
 		}
 	}
 	// Not started: no channel left behind.
-	before := len(l.s.ch.Owns())
+	before := len(l.s.ch.Channels())
 	l.make(400, "web", api.NewSession{Agent: "nope", Cwd: l.work})
-	if n := len(l.s.ch.Owns()); n != before {
+	if n := len(l.s.ch.Channels()); n != before {
 		t.Errorf("%d channels after an agent that was not started, %d before", n, before)
 	}
 }

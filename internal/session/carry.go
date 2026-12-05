@@ -58,18 +58,18 @@ func (h *Hosted) updateTail(f *transcript.File, old, size int64) {
 // Annotate fills in blocks' Files (files.Service.AnnotateBlocks): what they name that exists.
 type Annotate func(session, cwd string, blocks []api.Block)
 
-// SetChannelOf has f say, of a session, the agents of its channel where it has several
-// (session and nick) and the channels it is in beside its own; List marks the sessions with it.
+// SetChannelOf has f say, of a row of the list, the agents of a channel (session and nick) and,
+// of a session, the channels it is a member of; List marks the rows with it.
 func (m *Manager) SetChannelOf(f func(id string) (agents []api.ChannelAgent, in []string)) {
 	m.chanOf.Store(&f)
 }
 
-// SetSpeaks has f say whether a session's agent is in a channel by a subscription
-// (docs/channels.md): saying something there with ir is then not asked about (speaksOnly).
-func (m *Manager) SetSpeaks(f func(session, channel string) bool) { m.speaksIn.Store(&f) }
+// SetMember has f say whether a session's agent is a member of a channel (docs/channels.md):
+// saying something there with ir is then not asked about (speaksOnly).
+func (m *Manager) SetMember(f func(session, channel string) bool) { m.memberOf.Store(&f) }
 
-func (m *Manager) speaks(session, channel string) bool {
-	if f := m.speaksIn.Load(); f != nil {
+func (m *Manager) member(session, channel string) bool {
+	if f := m.memberOf.Load(); f != nil {
 		return (*f)(session, channel)
 	}
 	return false

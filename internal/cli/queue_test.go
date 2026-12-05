@@ -46,17 +46,18 @@ func TestSendJoinsTurn(t *testing.T) {
 		t.Errorf("message.list: %+v", r)
 	}
 
-	// An agent's: another channel's agent joins this one and calls its agent there, as an agent's
-	// ir does (it runs in the session it speaks as), while the turn a person began is held.
+	// An agent's: another channel's agent, added to this one by a person, calls its agent there,
+	// as an agent's ir does (it runs in the session it speaks as), while the turn a person began
+	// is held.
 	r = ir("api", "channel.create", "_data.agent=claude", "_data.cwd="+work, "_data.text=hi", "--wait")
 	if r.code != 0 {
 		t.Fatalf("another: %+v", r)
 	}
 	other := agentOf(t, strings.Split(r.out, "\n")[0])
-	t.Setenv("IRIDIUM_SESSION", other)
-	if r := ir("api", "POST", "internal/channels/"+ch+"/members", "session="+other); r.code != 0 {
+	if r := person(t, "api", "POST", "internal/channels/"+ch+"/members", "session="+other); r.code != 0 {
 		t.Fatalf("join: %+v", r)
 	}
+	t.Setenv("IRIDIUM_SESSION", other)
 	nick := ""
 	for _, l := range strings.Split(ir("api", "GET", "internal/channels/"+ch+"/members", "--pick", "members.session,members.nick").out, "\n") {
 		if c := strings.Split(l, "\t"); len(c) == 2 && c[0] == sid {

@@ -55,7 +55,7 @@ func (s *Service) blockOutline(_ context.Context, c Caller, body []byte) (any, e
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}

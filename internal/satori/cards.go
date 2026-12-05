@@ -232,7 +232,7 @@ func (s *Service) pressAttached(ctx context.Context, c Caller, rest string) erro
 	if sid == "" || from == "" || id == "" {
 		return refuse(http.StatusUnprocessableEntity, "no_such_button", "no button att:"+rest)
 	}
-	st, err := s.channel(c, sid)
+	st, err := s.session(c, sid)
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (s *Service) pressAttached(ctx context.Context, c Caller, rest string) erro
 func (s *Service) openAsk(st *api.SessionState, card string) (Message, bool) {
 	of := st
 	if id := cardSession(card); id != st.ID {
-		if s.log == nil || !slices.Contains(s.log.In(id), st.ID) {
+		if s.log == nil || !s.log.In(st.ID, id) {
 			return Message{}, false
 		}
 		var err error
@@ -272,7 +272,7 @@ func (s *Service) openAsk(st *api.SessionState, card string) (Message, bool) {
 // askState is session id, whose ask c answers: as any channel c sees, or one c answers in
 // another channel its agent is in (AskSeer).
 func (s *Service) askState(c Caller, id string) (*api.SessionState, error) {
-	st, err := s.channel(c, id)
+	st, err := s.session(c, id)
 	if err == nil {
 		return st, nil
 	}
@@ -341,7 +341,7 @@ func (s *Service) serveInternal(w http.ResponseWriter, r *http.Request, name str
 			ChannelID string `json:"channel_id"`
 		}
 		if g, ok := s.b.(RecordGuard); ok && decode(body, &which) == nil && which.ChannelID != "" {
-			if id, err := s.sessionOf(c, which.ChannelID); err == nil && !g.MayReadRecord(c, id) {
+			if id, err := s.idOf(c, which.ChannelID); err == nil && !g.MayReadRecord(c, id) {
 				s.fail(w, refuse(http.StatusForbidden, "not_yours", "another agent's record is its own: read the channel (message.list)"))
 				return
 			}

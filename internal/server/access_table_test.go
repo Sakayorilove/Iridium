@@ -133,6 +133,7 @@ var accessTable = map[string]accessRow{
 	"GET internal/guilds/{id}/voice/members":         {who: "HT", skip: true},
 
 	// Sessions, by a channel's id: a guest reads the channel it enters and adds a file.
+	"GET internal/sessions":                           {who: "HTBAP"},
 	"GET internal/sessions/{id}":                      {who: "HTBAP"},
 	"GET internal/sessions/{id}/first":                {who: "HTBAP"},
 	"GET internal/sessions/{id}/image":                {who: "HTBAP"},

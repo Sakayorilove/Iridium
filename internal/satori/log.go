@@ -464,8 +464,6 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 		Order     string `json:"order"`
 		Data      struct {
 			Q string `json:"q"`
-			// All: of a session id nobody spoke under (Asider), what was kept under it before.
-			All bool `json:"all"`
 		} `json:"_data"`
 	}
 	if err := decode(body, &req); err != nil {
@@ -474,9 +472,6 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	st, err := s.channel(c, req.ChannelID)
 	if err != nil {
 		return nil, err
-	}
-	if !req.Data.All && s.aside(c, st.ID) {
-		return BidiList[Message]{Data: []Message{}, XData: &PageData{}}, nil
 	}
 	s.Settled(settleWait)
 	if q := strings.TrimSpace(req.Data.Q); q != "" {

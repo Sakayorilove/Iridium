@@ -435,11 +435,11 @@ func (h *Hosted) allow(id string) {
 }
 
 func (h *Hosted) allowedLocked(a api.Ask) bool {
-	in := func(ch string) bool { return ch == h.id || h.m.speaks(h.id, ch) }
+	in := func(ch string) bool { return h.m.member(h.id, ch) }
 	return renamesOnly(a, in) || looksUpOnly(a) || speaksOnly(a, in) || reactsOnly(a, in) || slices.ContainsFunc(h.rules, func(r store.AllowRule) bool { return ruleMatches(r, a) })
 }
 
-// renamesOnly: a shell call that only names the session or a channel it is in (in: ir api
+// renamesOnly: a shell call that only names a channel it is a member of (in: ir api
 // channel.update channel_id=<id> data.name=…, plan "会话标题"; the older ir rename), which the
 // system prompt has every agent run: never asked about. Whatever chains, pipes, substitutes or
 // redirects is asked about as any command is, and so is one that sets anything else.
@@ -519,8 +519,8 @@ func looksUpOnly(a api.Ask) bool {
 	return false
 }
 
-// speaksOnly: a shell call that only says something in a channel the agent is in (in: its own,
-// or one it is in by a subscription, docs/channels.md), which is how such an agent speaks
+// speaksOnly: a shell call that only says something in a channel the agent is a member of (in,
+// docs/channels.md), which is how such an agent speaks
 // there: never asked about. One way of writing it (kumo, 2026-11-15: no k=@-):
 //
 //	ir api message.create channel_id=<id> content='<words>'      (or _data.text=)

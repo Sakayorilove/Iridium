@@ -14,8 +14,9 @@ import (
 )
 
 // Guilds: one per folder group of the web (api.Workspace, id its number), and Loose for the
-// sessions in none. Channels: the sessions, newest activity first; archived ones and subagents are
-// left out of channel.list (channel.get still gives them).
+// channels in none. Channels: the channels (rows of the list that are no session: api.Session.Bare),
+// newest activity first; archived ones are left out of channel.list (channel.get still gives them).
+// A session is no channel (kumo, 2026-12-06): no method of a channel takes its id.
 
 // Loose is the guild of the sessions in no folder group.
 const (
@@ -128,12 +129,12 @@ func (s *Service) guildOf(ss api.Session) *Guild {
 	return g
 }
 
-// channel is session id, if c sees it.
-func (s *Service) channel(c Caller, id string) (*api.SessionState, error) {
+// session is the row of the list id names (a session or a channel), if c sees it.
+func (s *Service) session(c Caller, id string) (*api.SessionState, error) {
 	if id == "" {
 		return nil, bad("channel_id")
 	}
-	id, err := s.sessionOf(c, id)
+	id, err := s.idOf(c, id)
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +151,23 @@ func (s *Service) channel(c Caller, id string) (*api.SessionState, error) {
 	return st, nil
 }
 
-// sessionOf is the session id names for c (Resolver): the start of an id.
-func (s *Service) sessionOf(c Caller, id string) (string, error) {
+// ErrSessionNoChannel: a channel's method was given a session's id.
+var ErrSessionNoChannel = refuse(http.StatusUnprocessableEntity, "no_such_channel", "a session is no channel; speak in a channel it is a member of")
+
+// channel is channel id, if c sees it; a session's id is none.
+func (s *Service) channel(c Caller, id string) (*api.SessionState, error) {
+	st, err := s.session(c, id)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Bare {
+		return nil, ErrSessionNoChannel
+	}
+	return st, nil
+}
+
+// idOf is the row id names for c (Resolver): the start of an id.
+func (s *Service) idOf(c Caller, id string) (string, error) {
 	r, ok := s.b.(Resolver)
 	if !ok {
 		return id, nil
@@ -228,7 +244,7 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	var req struct {
 		GuildID string `json:"guild_id"`
 		Next    string `json:"next"`
-		// Data.All: archived sessions and subagents too (Iridium's own).
+		// Data.All: archived channels too (Iridium's own).
 		Data struct {
 			All bool `json:"all"`
 		} `json:"_data"`
@@ -242,14 +258,14 @@ func (s *Service) channelList(ctx context.Context, c Caller, body []byte) (any, 
 	}
 	var in []api.Session
 	for _, ss := range l {
-		if !req.Data.All && s.aside(c, ss.ID) {
-			continue // no channel of its own: reached from the one it is in
+		if !ss.Bare {
+			continue // a session is no channel
 		}
 		if req.GuildID == "" || guildIDOf(ss) == req.GuildID {
 			in = append(in, ss)
 		}
 	}
-	// The folders first, then the sessions in them.
+	// The folders first, then the channels in them.
 	chans := s.folders(in)
 	for _, ss := range in {
 		chans = append(chans, s.channelFull(ss))

@@ -48,14 +48,14 @@ const unknownOrigin = "\x00unknown"
 // errGuest: what a guest may not do.
 var errGuest = &access.Denied{Reason: "not for a guest, an app or their agents"}
 
-// grantable: channel id may be given to a guest: a channel of its own (not an agent's
-// session, whose state is the agent's record, its work everywhere), not two people's.
+// grantable: channel id may be given to a guest: a channel (not an agent's session, whose state
+// is the agent's record, its work everywhere), not two people's.
 func (s *Server) grantable(id string) bool {
 	if s.ch == nil || s.isDM(id) {
 		return false
 	}
-	_, own := s.ch.Own(id)
-	return own
+	_, ok := s.ch.Channel(id)
+	return ok
 }
 
 // enteredChannels are the channels c, a guest, enters.
@@ -157,7 +157,7 @@ func (s *Server) wakeCheck(c caller, ch, t string) error {
 }
 
 // tellIn: an ask or error of session's agent is told in channel ch (docs/channels.md "提问"):
-// each it is in, but of a channel with a guest in it (restricted)
+// each it is a member of, but of a channel with a guest in it (restricted)
 // only one it was called in (or the one the input it works on came from), so that what it does
 // elsewhere is not shown there.
 func (s *Server) tellIn(session, ch string) bool {
@@ -201,7 +201,7 @@ func (s *Server) sessionRoute(c caller, method, id, sub string) error {
 // launchIn: c, a guest, is an agent starting session req (ir new, or a member it adds) into
 // channel ch, the one it works for, which c enters; at the channel's computer.
 func (s *Server) launchIn(c caller, ch string, machine string) bool {
-	if !c.byAgent() || c.session == "" || ch == "" || !s.ch.Speaks(ch, c.session) || !s.entersHere(c, ch) {
+	if !c.byAgent() || c.session == "" || ch == "" || !s.ch.In(ch, c.session) || !s.entersHere(c, ch) {
 		return false
 	}
 	st, err := s.ss.State(ch)
@@ -225,7 +225,7 @@ func (s *Server) mayAnswerAsGuest(c caller, id, request string) error {
 	if o, ok := s.askOriginOf(id, request); !ok || o.ID() != c.ID() || o.App != c.App {
 		return errGuest
 	}
-	for _, ch := range append([]string{id}, s.ch.In(id)...) {
+	for _, ch := range s.ch.Of(id) {
 		if s.entersHere(c, ch) {
 			return nil
 		}
@@ -309,7 +309,7 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 	me := channel.PersonMember(gate.WebApp, id)
 	for _, ch := range now {
 		if !slices.Contains(before, ch) && !s.ch.Has(ch, gate.WebApp, id) {
-			if err := s.ch.SetPeople(ch, append(s.ch.People(ch), me), s.harnessOf); err != nil {
+			if err := s.ch.SetPeople(ch, append(s.ch.People(ch), me)); err != nil {
 				s.logf("server: naming %s in %s: %v", id, ch, err)
 			}
 		}
@@ -323,7 +323,7 @@ func (s *Server) peopleFollow(id string, before, now []string) {
 			if len(people) == 0 {
 				people = []string{channel.PersonMember(gate.HostID, gate.HostID)} // not everyone
 			}
-			if err := s.ch.SetPeople(ch, people, s.harnessOf); err != nil {
+			if err := s.ch.SetPeople(ch, people); err != nil {
 				s.logf("server: taking %s out of %s: %v", id, ch, err)
 			}
 		}
@@ -396,8 +396,8 @@ func (s *Server) unattended(chs []string) []api.GuestWarn {
 	var out []api.GuestWarn
 	for _, ch := range chs {
 		name := ""
-		if own, ok := s.ch.Own(ch); ok {
-			name = own.Name
+		if c, ok := s.ch.Channel(ch); ok {
+			name = c.Name
 		}
 		for _, a := range s.ch.Agents(ch) {
 			st, err := s.ss.State(a)
@@ -559,12 +559,12 @@ func (s *Server) seesID(c caller, id string) bool {
 	return err == nil && s.seenBy(c, st.Session)
 }
 
-// guestAround: session id is, or is in, a channel a guest enters.
+// guestAround: id is a channel a guest enters, or a session that is a member of one.
 func (s *Server) guestAround(id string) bool {
 	if s.guestIn(id) {
 		return true
 	}
-	return s.ch != nil && slices.ContainsFunc(s.ch.In(id), s.guestIn)
+	return s.ch != nil && slices.ContainsFunc(s.ch.Of(id), s.guestIn)
 }
 
 // sharedApps is of the public list l what c, a guest, may know of (seesUser): itself and
@@ -663,7 +663,7 @@ func (s *Server) draftsFor(c caller) func(api.DraftEvent) bool {
 // draftToldIn: what session's agent writes now is said in a channel c enters (draftsFor).
 func (s *Server) draftToldIn(c caller, id string) bool {
 	ch := s.workingFor(id)
-	return ch != "" && ch != id && s.ch != nil && s.ch.Speaks(ch, id) && s.entersHere(c, ch)
+	return ch != "" && s.ch != nil && s.ch.In(ch, id) && s.entersHere(c, ch)
 }
 
 // watchesNeeds: c's stream carries "needs": a person who manages (all of them, needsFor), or one

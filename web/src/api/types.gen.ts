@@ -2621,13 +2621,12 @@ export interface Self extends Profile {
   memory?: Memory[];
 }
 /**
- * MeChannel is a channel the agent is in: when it last spoke there (ms; 0 never), the others
+ * MeChannel is a channel the agent is a member of: when it last spoke there (ms; 0 never), the others
  * who spoke around then, the head of what it said.
  */
 export interface MeChannel {
   channel: string;
   name?: string;
-  own?: boolean;
   at?: number /* int64 */;
   with?: string[];
   last?: string;

@@ -21,11 +21,11 @@ func TestRowlessOwnChannels(t *testing.T) {
 		o.Discovery = fixedFound{{ID: "plain", Agent: api.AgentClaude}, {ID: "agent-sub", Agent: api.AgentClaude, Subagent: true, Parent: "plain"}, {ID: "far", Agent: api.AgentDsh, Machine: "m"}}
 	})
 	for s, ch := range map[string]string{"plain": "ch-plain", "agent-sub": "ch-sub", "gone": "ch-gone", "far": "ch-far"} {
-		if err := r.store.SetOwnChannel(s, ch); err != nil {
+		if err := r.store.Keep("own:"+s, ch); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.m.SetBare(func() []api.Session {
+	r.m.SetChannels(func() []api.Session {
 		return []api.Session{{ID: "ch-plain"}, {ID: "ch-sub"}, {ID: "ch-gone"}, {ID: "ch-far"}, {ID: "ch-made"}}
 	}, func(string) (api.Session, bool) { return api.Session{}, false })
 	list, err := r.m.List(t.Context())
@@ -65,7 +65,7 @@ func TestLeftSessionsAreNoRows(t *testing.T) {
 	if err := r.store.SetName("named", "a name"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.SetOwnChannel("own", "ch-own"); err != nil {
+	if err := r.store.Keep("own:"+"own", "ch-own"); err != nil {
 		t.Fatal(err)
 	}
 	list, err := r.m.List(t.Context())

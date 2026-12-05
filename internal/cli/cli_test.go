@@ -338,13 +338,13 @@ func TestAgentCommands(t *testing.T) {
 		t.Fatalf("channel.create --wait: %+v", r)
 	} else if g := ir("api", "channel.get", "channel_id="+lines[0], "--pick", "name"); !strings.Contains(g.out, "helper") {
 		t.Errorf("channel.create name: %+v", g)
-	} else if d := ir("api", "channel.delete", "channel_id="+lines[0]); d.code != 0 {
+	} else if d := person(t, "api", "channel.delete", "channel_id="+lines[0]); d.code != 0 {
 		t.Errorf("channel.delete: %+v", d)
 	}
 
-	// An agent speaks where its session is: ir runs in caller-session here, which is not in the
-	// channel, and a session is no channel to speak in.
-	if r := ir("api", "message.create", "channel_id="+cid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "join it first") {
+	// An agent speaks where its session is a member: ir runs in caller-session here, which is not
+	// in the channel, and a session is no channel to speak in.
+	if r := ir("api", "message.create", "channel_id="+cid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "no member of channel") {
 		t.Errorf("message.create from a session not in the channel: %+v", r)
 	}
 	if r := ir("api", "message.create", "channel_id="+sid, "_data.text=from outside"); r.code != 1 || !strings.Contains(r.err, "a session is no channel") {
@@ -399,15 +399,15 @@ func TestAgentCommands(t *testing.T) {
 	ls := func(more ...string) result { return ir(append([]string{"api", "channel.list"}, more...)...) }
 	// A table of the view's fields: the channel, under its folder's name while it has none; its
 	// agent's session is no line of the list.
-	if r := ls(); r.code != 0 || !strings.HasPrefix(r.out, "id\tname\t_data.status\t") || !strings.Contains(r.out, "\n"+ch+"\t"+filepath.Base(work)+"\tidle\t-\t"+work+"\t-\n") || strings.Contains(r.out, sid) {
+	if r := ls(); r.code != 0 || !strings.HasPrefix(r.out, "id\tname\t_data.cwd\t") || !strings.Contains(r.out, "\n"+ch+"\t"+filepath.Base(work)+"\t"+work+"\t-\n") || strings.Contains(r.out, sid) {
 		t.Errorf("channel.list: %+v", r)
 	}
 	// Its folder first (a category channel), then the channel.
 	if r := ir("api", "channel.list", "--json"); r.code != 0 || !strings.HasPrefix(r.out, `{"data":[{"id":"folder:`+work+`","type":2`) || !strings.Contains(r.out, `"_data":{"id":"`+ch+`"`) {
 		t.Errorf("channel.list --json: %+v", r)
 	}
-	// The agent's session: only with _data.all listed; its first message names it.
-	if r := ls("_data.all:=true"); r.code != 0 || !strings.Contains(r.out, "\n"+full+"\thello\tidle\tclaude\t"+work+"\thello\n") || !strings.Contains(r.out, "\n"+ch+"\t") {
+	// The agent's session is no channel: not listed with _data.all either.
+	if r := ls("_data.all:=true"); r.code != 0 || strings.Contains(r.out, full) || !strings.Contains(r.out, "\n"+ch+"\t") {
 		t.Errorf("channel.list _data.all: %+v", r)
 	}
 	// message.list: a message a line, its number, who said it and the words. The first was sent by
@@ -426,7 +426,7 @@ func TestAgentCommands(t *testing.T) {
 		t.Errorf("--grep nothing: %+v", r)
 	}
 	// Archived and back, as the sidebar's menu: out of the list, still there with _data.all.
-	if r := ir("api", "channel.delete", "channel_id="+cid); r.code != 0 {
+	if r := person(t, "api", "channel.delete", "channel_id="+cid); r.code != 0 {
 		t.Errorf("channel.delete: %+v", r)
 	}
 	if r := ls(); strings.Contains(r.out, cid) {
@@ -435,14 +435,15 @@ func TestAgentCommands(t *testing.T) {
 	if r := ls("_data.all:=true", "--grep", "OK: SEE", "--pick", "id,_data.archived"); r.code != 0 || !strings.Contains(r.out, ch+"\ttrue\n") {
 		t.Errorf("archived, found: %+v", r)
 	}
-	if r := ir("api", "channel.update", "channel_id="+cid, "_data.archived:=false"); r.code != 0 {
+	if r := person(t, "api", "channel.update", "channel_id="+cid, "_data.archived:=false"); r.code != 0 {
 		t.Errorf("_data.archived false: %+v", r)
 	}
 	if r := ls(); !strings.Contains(r.out, cid) {
 		t.Errorf("channel.list after it came back: %+v", r)
 	}
-	// A name, run in a session: the agent's, cleaned, for a channel that has none; never over the
-	// user's.
+	// A name, run in a session that is a member of it: the agent's, cleaned, for a channel that
+	// has none; never over the user's.
+	t.Setenv("IRIDIUM_SESSION", full)
 	if r := ir("api", "channel.update", "channel_id="+cid, "data.name=「会话命名」。"); r.code != 0 {
 		t.Errorf("data.name: %+v", r)
 	}
@@ -456,7 +457,7 @@ func TestAgentCommands(t *testing.T) {
 	if _, err := (&env{}).client(cfg).satori("channel.update", map[string]any{"channel_id": ch, "data": map[string]any{"name": "mine"}}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("IRIDIUM_SESSION", "caller-session")
+	t.Setenv("IRIDIUM_SESSION", full)
 	// An agent's name for a channel that has one is let be, with no error.
 	if r := ir("api", "channel.update", "channel_id="+cid, "data.name=agent's"); r.code != 0 {
 		t.Errorf("a name over the user's: %+v", r)
@@ -493,7 +494,7 @@ func TestAgentCommands(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.err, "ended badly") {
 		t.Errorf("crash: %+v", r)
 	}
-	if r := ir("api", "POST", "internal/sessions/"+sid+"/stop"); r.code != 0 || r.out != "ok: true\n" {
+	if r := person(t, "api", "POST", "internal/sessions/"+sid+"/stop"); r.code != 0 || r.out != "ok: true\n" {
 		t.Errorf("stop: %+v", r)
 	}
 	if r := ir("api", "internal/sessions/mac/"+sid, "--wait"); r.code != 1 || r.err == "" {

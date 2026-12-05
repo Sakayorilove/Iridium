@@ -35,15 +35,15 @@ func (m *Manager) finder() Finder {
 	return f
 }
 
-// found is session id as discovery found it, if Iridium does not host it; else the channel that
-// is no session's of that id. That one is asked for alone: listing them all to find it cost two
+// found is session id as discovery found it, if Iridium does not host it; else the channel of
+// that id. That one is asked for alone: listing them all to find it cost two
 // queries a channel, for every session of a list and every block of a page (otae, 2026-11-25:
 // the daemon at 350% CPU, no list in 150 s).
 func (m *Manager) found(id string) (api.Session, *transcript.File, bool) {
 	if s, tf, ok := m.discovered(id); ok {
 		return s, tf, true
 	}
-	if b := m.bare.Load(); b != nil && b.one != nil {
+	if b := m.chans.Load(); b != nil && b.one != nil {
 		if s, ok := b.one(id); ok {
 			return s, nil, true
 		}
@@ -110,15 +110,15 @@ func (m *Manager) HasIR(id string) bool {
 	return err == nil
 }
 
-// SetBare has all list the channels that are no session's (docs/channels.md), each as a session
-// with no agent: listed, named, pinned, grouped and archived as the sessions found on disk are;
-// one is the one of an id, if there is one.
-func (m *Manager) SetBare(all func() []api.Session, one func(id string) (api.Session, bool)) {
-	m.bare.Store(&bareChannels{all: all, one: one})
+// SetChannels has all list the channels (docs/channels.md), each as a row with no agent (Bare):
+// listed, named, pinned, grouped and archived as the sessions found on disk are; one is the one
+// of an id, if there is one.
+func (m *Manager) SetChannels(all func() []api.Session, one func(id string) (api.Session, bool)) {
+	m.chans.Store(&channelRows{all: all, one: one})
 }
 
-// bareChannels is how the channels that are no session's are read (SetBare).
-type bareChannels struct {
+// channelRows is how the channels are read (SetChannels).
+type channelRows struct {
 	all func() []api.Session
 	one func(id string) (api.Session, bool)
 }
@@ -147,16 +147,16 @@ func (m *Manager) channelLast(s *api.Session) {
 	}
 }
 
-func (m *Manager) bares() []api.Session {
-	if b := m.bare.Load(); b != nil && b.all != nil {
+func (m *Manager) channels() []api.Session {
+	if b := m.chans.Load(); b != nil && b.all != nil {
 		return b.all()
 	}
 	return nil
 }
 
-// ListBare puts a new channel that is no session's in the list: shown, and in its folder's group
-// (the caller's, if that holds the folder).
-func (m *Manager) ListBare(id, machine, cwd, caller string) error {
+// ListChannel puts a new channel in the list: shown, and in its folder's group (the caller's, if
+// that holds the folder).
+func (m *Manager) ListChannel(id, machine, cwd, caller string) error {
 	if _, err := m.o.Store.Show("", id); err != nil {
 		return err
 	}

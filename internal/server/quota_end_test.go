@@ -9,6 +9,7 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/session"
 )
 
@@ -35,9 +36,11 @@ func TestQuotaTurnEndHeld(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	second := ms.Members[len(ms.Members)-1].Session
 	l.idle(second)
+	other := l.create(200, "web", api.NewSession{Cwd: l.work})
+	l.want(200, "web", "POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: second, On: channel.EveryoneOn}, nil)
 	held.Store(second)
 	armed.Store(true)
-	if code, _ := l.send("web", second, api.Send{Text: "more of its own QUOTA"}); code != 200 {
+	if code, _ := l.send("web", other, api.Send{Text: "more of its own QUOTA"}); code != 200 {
 		t.Fatalf("send: %d", code)
 	}
 	select {

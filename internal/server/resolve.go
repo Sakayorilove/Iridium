@@ -75,19 +75,20 @@ func (s *Server) withSessionArg(r *http.Request) (*http.Request, error) {
 	return r2, nil
 }
 
-// Resolve: satori.Resolver, channel_id as sessionArg takes it.
+// Resolve: satori.Resolver, an id as sessionArg takes it (a row of the list: a session or a
+// channel).
 func (b satoriBackend) Resolve(ctx context.Context, c satori.Caller, id string) (string, error) {
 	return b.s.sessionArg(ctx, callerAs(c), id)
 }
 
 // peerByNick is the session of the agent called nick (an @ before it or not) in a channel the
-// caller's agent is in, its own or another; "" if none is.
+// caller's agent is a member of; "" if none is.
 func (s *Server) peerByNick(c caller, nick string) string {
 	nick = strings.TrimPrefix(nick, "@")
 	if c.session == "" || nick == "" {
 		return ""
 	}
-	for _, ch := range append([]string{c.session}, s.ch.In(c.session)...) {
+	for _, ch := range s.ch.Of(c.session) {
 		for _, a := range s.ch.Agents(ch) {
 			if a != c.session && s.ch.Nick(a) == nick {
 				return a
@@ -102,8 +103,8 @@ func (s *Server) peers(a, b string) bool {
 	if a == "" || b == "" || a == b {
 		return false
 	}
-	for _, ch := range append([]string{a}, s.ch.In(a)...) {
-		if s.ch.Speaks(ch, b) {
+	for _, ch := range s.ch.Of(a) {
+		if s.ch.In(ch, b) {
 			return true
 		}
 	}

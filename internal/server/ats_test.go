@@ -254,9 +254,10 @@ func TestChannelAtsAmongSeveral(t *testing.T) {
 	}
 }
 
-// An agent speaks in the channels its session is in (kumo, 2026-12-04; a letter from outside
-// before): another session's agent is refused and told how to join; in, its words are its own
-// (not the login's its turn acts for, kumo 2026-11-21) and wake whom they name.
+// An agent speaks in the channels its session is a member of (kumo, 2026-12-04; 2026-12-06):
+// another session's agent is refused, whoever its turn acts for, and does not join by itself; a
+// person adds it; in, its words are its own (not the login's its turn acts for, kumo 2026-11-21)
+// and wake whom they name.
 func TestAgentSpeaksWhereItIs(t *testing.T) {
 	t.Parallel()
 	l := start(t)
@@ -268,12 +269,13 @@ func TestAgentSpeaksWhereItIs(t *testing.T) {
 	other := l.agentOf(elsewhere)
 	as := "agent-in:" + other
 	var raw string
-	if code := l.sat(as, "message.create", map[string]any{"channel_id": ch, "content": "a letter"}, &raw); code != 403 || !strings.Contains(raw, "/members session="+other) {
+	if code := l.sat(as, "message.create", map[string]any{"channel_id": ch, "content": "a letter"}, &raw); code != 403 || !strings.Contains(raw, "no member of channel "+ch) {
 		t.Fatalf("from outside: %d %s", code, raw)
 	}
-	// Nor does it bring another in from outside; itself it does.
+	// Nor does it bring another in from outside, nor itself: a person adds it.
 	l.want(403, as, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, nil)
-	l.want(200, as, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: other}, nil)
+	l.want(403, as, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: other}, nil)
+	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: other}, nil)
 	var sent []satori.Message
 	l.wantSat(200, as, "message.create", map[string]any{"channel_id": ch, "content": "@claude a letter"}, &sent)
 	if len(sent) != 1 {

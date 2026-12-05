@@ -132,7 +132,7 @@ func (s *Service) blockGet(_ context.Context, c Caller, body []byte) (any, error
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (s *Service) blockList(_ context.Context, c Caller, body []byte) (any, erro
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any
 		}
 		req.Content, req.Data.Text = Escape(*t), nil
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -609,7 +609,7 @@ func (s *Service) uploadCreate(r *http.Request, c Caller) (map[string]string, er
 		return nil, bad("a multipart/form-data body: " + err.Error())
 	}
 	defer r.MultipartForm.RemoveAll()
-	st, err := s.channel(c, r.FormValue("channel_id"))
+	st, err := s.session(c, r.FormValue("channel_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -773,9 +773,12 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 	if !ok || s.log == nil || req.MessageID == "" {
 		return s.queued(c, req.ChannelID, req.MessageID, nil)
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
+	}
+	if !st.Bare {
+		return s.queued(c, req.ChannelID, req.MessageID, nil) // a session's queue
 	}
 	m, logged := s.logged(st.ID, req.MessageID)
 	if !logged {
@@ -791,7 +794,7 @@ func (s *Service) queued(c Caller, channel, id string, text *string) (any, error
 	if id == "" {
 		return nil, bad("message_id")
 	}
-	st, err := s.channel(c, channel)
+	st, err := s.session(c, channel)
 	if err != nil {
 		return nil, err
 	}

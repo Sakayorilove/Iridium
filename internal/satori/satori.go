@@ -215,11 +215,11 @@ type Service struct {
 	stretch func(m channel.Message, turn string) channel.Message
 
 	mu     sync.Mutex
-	held   map[string]held   // session: the agent's last message this turn, not sent yet
-	origin map[string]string // session: who began its turn
-	picks   map[string]map[int][]string // an ask's card: the options pressed so far, by group
-	words   map[string]map[int]string   // an ask's card: own words so far, by group
-	live    map[string]*saying          // session: what its agent is at in its turn (live.go); the worker's
+	held   map[string]held             // session: the agent's last message this turn, not sent yet
+	origin map[string]string           // session: who began its turn
+	picks  map[string]map[int][]string // an ask's card: the options pressed so far, by group
+	words  map[string]map[int]string   // an ask's card: own words so far, by group
+	live   map[string]*saying          // session: what its agent is at in its turn (live.go); the worker's
 
 }
 
@@ -526,24 +526,6 @@ func (s *Service) logins(app string, sns map[string]int64) []Login {
 const Platform = "iridium"
 
 // person: app's logins are people (the page's, the host's), not a bot of an app.
-// Asider is a Backend that knows the session ids nobody spoke under (docs/route.md): a session
-// is no channel, its agent's words are written in the channels that call it. To all but the page
-// such an id is not listed, reads empty and tells of no message, unless all is asked for
-// (channel.list's _data.all).
-type Asider interface {
-	Aside(session string) bool
-}
-
-// aside: session is such a one, and c is not the page (a login of ir_web, the host's own
-// window): an app, or ir (Self).
-func (s *Service) aside(c Caller, session string) bool {
-	if person(c.App) && c.Self == nil {
-		return false
-	}
-	a, ok := s.b.(Asider)
-	return ok && a.Aside(session)
-}
-
 func person(app string) bool { return app == "ir_web" || app == "local" }
 
 // samePlatform: what Satori-Platform says names app.

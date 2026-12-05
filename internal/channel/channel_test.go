@@ -183,78 +183,97 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-// A session is in other channels by subscription: its nick is its own and the same in each, no
-// two agents' alike. A channel may be no session's: then it has no agent until one joins.
+// A session is a member of channels by subscription: its nick is its own and the same in each,
+// no two agents' alike. A session is no channel: none joins one, none is a member of one, and a
+// channel has no agent until one joins (kumo, 2026-12-06).
 func TestSubscriptions(t *testing.T) {
 	s, r, st := rig(t)
 	base := func(string) string { return "Claude" }
 	for _, id := range []string{"a", "b", "c"} {
 		r.blocks[id] = nil
 	}
-	if s.Speaks("a", "b") || !s.Speaks("a", "a") || len(s.In("b")) != 0 {
+	for _, id := range []string{"x", "y"} {
+		if err := s.Create(store.Channel{ID: id, Cwd: "/w"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.In("x", "b") || s.In("a", "a") || len(s.Of("b")) != 0 {
 		t.Fatalf("before anyone joined")
 	}
-	m, err := s.Join("a", "b", nil, "", base)
-	if err != nil || m.Nick != "claude2" || m.Triggers != "[]" {
+	if ms, err := s.Members("a"); !errors.Is(err, ErrChannel) || ms != nil {
+		t.Errorf("a session's members: %+v %v", ms, err)
+	}
+	if _, err := s.Join("a", "b", nil, "", base); !errors.Is(err, ErrChannel) {
+		t.Errorf("joining a session: %v", err)
+	}
+	m, err := s.Join("x", "b", nil, "", base)
+	if err != nil || m.Nick != "claude" || m.Triggers != "[]" {
 		t.Fatalf("join: %+v %v", m, err)
 	}
-	if _, err := s.Join("a", "b", nil, "", base); !errors.Is(err, ErrMember) {
+	if _, err := s.Join("x", "b", nil, "", base); !errors.Is(err, ErrMember) {
 		t.Errorf("joining twice: %v", err)
 	}
-	if _, err := s.Join("a", "a", nil, "", base); !errors.Is(err, ErrMember) {
-		t.Errorf("joining its own: %v", err)
+	if _, err := s.Join("x", "a", nil, "", base); err != nil {
+		t.Fatal(err)
 	}
-	ms, _ := s.Members("a")
-	if len(ms) != 3 || ms[1].Nick != "claude" || ms[1].Session != "a" || ms[2].Session != "b" {
+	ms, _ := s.Members("x")
+	if len(ms) != 3 || ms[0].Member != Everyone || ms[1].Session != "b" || ms[2].Nick != "claude2" || ms[2].Session != "a" {
 		t.Fatalf("members: %+v", ms)
 	}
 	// The same nick in another channel; a third agent's is its own.
-	if m, err := s.Join("c", "b", EveryoneOn, "", base); err != nil || m.Nick != "claude2" {
+	if m, err := s.Join("y", "b", EveryoneOn, "", base); err != nil || m.Nick != "claude" {
 		t.Fatalf("join another: %+v %v", m, err)
 	}
-	if s.Nick("c") != "claude3" || fmt.Sprint(s.In("b")) != "[a c]" || !s.Speaks("c", "b") {
-		t.Errorf("nicks and channels: %q %v", s.Nick("c"), s.In("b"))
+	if _, err := s.Join("y", "c", nil, "", base); err != nil {
+		t.Fatal(err)
 	}
-	if err := s.SetNick("c", "CLAUDE2"); !errors.Is(err, ErrNick) {
+	if s.Nick("c") != "claude3" || fmt.Sprint(s.Of("b")) != "[x y]" || !s.In("y", "b") {
+		t.Errorf("nicks and channels: %q %v", s.Nick("c"), s.Of("b"))
+	}
+	if err := s.SetNick("c", "CLAUDE"); !errors.Is(err, ErrNick) {
 		t.Errorf("another's nick, in other case: %v", err)
 	}
 	if err := s.SetNick("c", "lead"); err != nil || s.Nick("c") != "lead" {
 		t.Errorf("a new nick: %v %q", err, s.Nick("c"))
 	}
-	if err := s.Leave("a", store.AgentMember("b")); err != nil || s.Speaks("a", "b") {
+	// Any agent leaves, the one it was started for too.
+	if err := s.Leave("x", store.AgentMember("b")); err != nil || s.In("x", "b") {
 		t.Errorf("leave: %v", err)
 	}
-	if err := s.Leave("a", store.AgentMember("a")); !errors.Is(err, ErrNoMember) {
-		t.Errorf("its own agent leaving: %v", err)
+	if err := s.Leave("x", store.AgentMember("b")); !errors.Is(err, ErrNoMember) {
+		t.Errorf("leaving twice: %v", err)
 	}
 
-	// A channel of its own.
+	// A channel made, renamed, taken away.
 	if err := s.Create(store.Channel{ID: "room", Name: "Room", Cwd: "/w"}); err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := s.Own("room"); !ok || c.Name != "Room" || s.Speaks("room", "room") {
-		t.Fatalf("own: %+v %v", c, ok)
+	if c, ok := s.Channel("room"); !ok || c.Name != "Room" || s.In("room", "room") {
+		t.Fatalf("channel: %+v %v", c, ok)
 	}
 	if ms, _ := s.Members("room"); len(ms) != 1 || ms[0].Member != Everyone || len(s.Agents("room")) != 0 {
 		t.Errorf("a new channel's members: %+v", ms)
 	}
 	if _, err := s.Join("room", "a", nil, "", base); err != nil || fmt.Sprint(s.Agents("room")) != "[a]" {
-		t.Errorf("joining a channel of its own: %v %v", err, s.Agents("room"))
+		t.Errorf("joining a channel: %v %v", err, s.Agents("room"))
 	}
 	if _, _, err := s.Say(Message{ChannelMessage: store.ChannelMessage{Channel: "room", Author: "web", Kind: KindUser, Text: "hi"}}); err != nil || s.End("room") != 1 {
 		t.Errorf("say: %v", err)
 	}
-	if err := s.Remove("room"); err != nil || len(s.In("a")) != 0 {
-		t.Errorf("remove: %v %v", err, s.In("a"))
+	if err := s.Rename("a", "A"); !errors.Is(err, ErrChannel) {
+		t.Errorf("renaming a session: %v", err)
 	}
-	if _, ok := s.Own("room"); ok {
+	if err := s.Remove("room"); err != nil || fmt.Sprint(s.Of("a")) != "[x]" {
+		t.Errorf("remove: %v %v", err, s.Of("a"))
+	}
+	if _, ok := s.Channel("room"); ok {
 		t.Errorf("still there")
 	}
 	// Reading the store anew gives the same.
 	s2 := New(st, r, t.Logf)
 	s2.Numbered = true
-	if s2.Nick("b") != "claude2" || fmt.Sprint(s2.In("b")) != "[c]" {
-		t.Errorf("read anew: %q %v", s2.Nick("b"), s2.In("b"))
+	if s2.Nick("b") != "claude" || fmt.Sprint(s2.Of("b")) != "[y]" {
+		t.Errorf("read anew: %q %v", s2.Nick("b"), s2.Of("b"))
 	}
 }
 

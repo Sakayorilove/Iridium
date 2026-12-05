@@ -816,22 +816,13 @@ func TestGuestDrafts(t *testing.T) {
 		t.Fatalf("a non-guest's call in A not drafted: %q", got())
 	}
 	idle()
-	// The same agent called in B, then spoken to by its session (said in a channel made for it,
-	// which the guest does not enter): nothing of either.
+	// The same agent called in B, then in a channel of its own (which the guest does not
+	// enter): nothing of either.
 	l.want(200, "socket", "POST", "/v1/internal/channels/"+w.b+"/members", api.NewMember{Session: w.helperA}, nil)
 	saidIn('T', w.b, "charlie")
 	l.waitSaid("socket", w.b, "charlie", "ok:")
 	idle()
-	var told []struct {
-		Data api.SendReply `json:"_data"`
-	}
-	if code := w.sat('H', "message.create", map[string]any{"channel_id": w.helperA, "content": "delta"}, &told); code != 200 || len(told) == 0 {
-		t.Fatalf("said to it: %d %+v", code, told)
-	}
-	own := told[len(told)-1].Data.Session
-	if own == "" || own == w.helperA || own == w.a || own == w.b {
-		t.Fatalf("said to it: the channel made for it is %q", own)
-	}
+	own, _ := l.callIn("socket", w.helperA, "delta")
 	// Its answer begins with the number its words have there ("ok: #1 …").
 	l.waitSaid("socket", own, "ok: #", "delta")
 	idle()

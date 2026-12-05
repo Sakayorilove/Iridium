@@ -287,7 +287,8 @@ func (s *Server) use(h http.HandlerFunc) http.HandlerFunc {
 			s.error(w, err)
 			return
 		}
-		// To change anything of it, one of its channel's people (docs/channels.md "人").
+		// To change anything of it by an agent's ir: its own, or one it shares a channel with
+		// (inChannel of a session).
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if err := s.inChannel(callerOf(r), r.PathValue("id")); err != nil {
 				s.error(w, err)

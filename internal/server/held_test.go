@@ -130,12 +130,9 @@ func TestBackgroundOtherTurnsMeanwhile(t *testing.T) {
 		t.Fatalf("held for %q, want %q", got, task)
 	}
 
-	// Spoken to at its session: said in the channel made for it, and answered there.
-	code, own := l.send("web", second, api.Send{Text: "its own work"})
-	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
-		t.Fatalf("send to the second: %d %+v", code, own)
-	}
-	l.waitReply("web", own.Session, "ok: its own work")
+	// Called in another channel it is a member of: answered there.
+	other, _ := l.callIn("web", second, "its own work")
+	l.waitReply("web", other, "ok: its own work")
 	l.waitHeld(second, 1)
 	time.Sleep(300 * time.Millisecond)
 	if n := l.count(ch, "its own work"); n != 0 {
@@ -257,13 +254,9 @@ func TestOwnTurnSaidInItsChannel(t *testing.T) {
 func TestHeldCallAcrossRestart(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	// What it wrote, said nowhere in the channel: a turn in the channel made for it by speaking to
-	// its session.
-	code, own := l.send("web", second, api.Send{Text: "the report"})
-	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
-		t.Fatalf("send: %d %+v", code, own)
-	}
-	l.waitReply("web", own.Session, "ok: the report")
+	// What it wrote, said nowhere in the channel: a turn in another channel it is a member of.
+	other, _ := l.callIn("web", second, "the report")
+	l.waitReply("web", other, "ok: the report")
 	l.idle(second)
 	// That turn's end done with, as it was before the daemon stopped.
 	l.settled(second)

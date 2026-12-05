@@ -75,6 +75,13 @@ func (f *fake) addSession(id string, n int) {
 	}
 }
 
+// addChannel makes channel id, a row of the list that is no session (Bare).
+func (f *fake) addChannel(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[id] = &api.SessionState{Session: api.Session{ID: id, Bare: true, Cwd: "/w/" + id, UpdatedAt: int64(len(f.sessions))}}
+}
+
 func (f *fake) Who(r *http.Request) (Caller, bool) {
 	app := r.Header.Get("X-App")
 	if app == "" {
@@ -328,7 +335,7 @@ func (r *rig) called(id, ch string, before int) {
 		r.f.addSession(id, 0)
 	}
 	if r.f.sessions[ch] == nil {
-		r.f.addSession(ch, 0)
+		r.channel(ch)
 		for i := range before {
 			if _, _, err := r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
 				r.t.Fatal(err)
@@ -339,6 +346,15 @@ func (r *rig) called(id, ch string, before int) {
 		r.t.Fatal(err)
 	}
 	r.routes.Store(id, ch)
+}
+
+// channel makes channel ch, in the list and in the log.
+func (r *rig) channel(ch string) {
+	r.t.Helper()
+	r.f.addChannel(ch)
+	if err := r.s.log.Create(store.Channel{ID: ch, Cwd: "/w/" + ch}); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func newRig(t *testing.T) *rig {
@@ -393,6 +409,7 @@ func (r *rig) as(login, path string, body, out any) (int, errorBody) {
 func TestErrors(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("s1", 2)
+	r.channel("c1")
 	for _, c := range []struct {
 		app, platform, login, path string
 		body                       any
@@ -407,11 +424,15 @@ func TestErrors(t *testing.T) {
 		{"app1", "app1", "stranger", "channel.get", nil, 403, "no_such_login"},
 		{"app1", "app1", "u1", "channel.get", map[string]string{"channel_id": "nope"}, 422, "no_such_session"},
 		{"app1", "app1", "u1", "channel.get", map[string]string{}, 400, "bad_request"},
-		{"app1", "app1", "u1", "message.get", map[string]string{"channel_id": "s1", "message_id": "99.0"}, 422, "no_such_message"},
-		{"app1", "app1", "u1", "message.list", map[string]string{"channel_id": "s1", "direction": "after"}, 400, "bad_request"},
+		{"app1", "app1", "u1", "message.get", map[string]string{"channel_id": "c1", "message_id": "99.0"}, 422, "no_such_message"},
+		{"app1", "app1", "u1", "message.list", map[string]string{"channel_id": "c1", "direction": "after"}, 400, "bad_request"},
+		// A session is no channel (kumo, 2026-12-06).
+		{"app1", "app1", "u1", "message.list", map[string]string{"channel_id": "s1"}, 422, "no_such_channel"},
+		{"app1", "app1", "u1", "message.get", map[string]string{"channel_id": "s1", "message_id": "1"}, 422, "no_such_channel"},
+		{"app1", "app1", "u1", "channel.get", map[string]string{"channel_id": "s1"}, 422, "no_such_channel"},
 		{"app1", "app1", "u1", "guild.get", map[string]string{"guild_id": "x"}, 422, "no_such_guild"},
 		{"app1", "app1", "u1", "user.get", map[string]string{"user_id": "x"}, 422, "no_such_user"},
-		{"app1", "app1", "u1", "message.create", map[string]string{"channel_id": "s1", "content": " "}, 400, "bad_request"},
+		{"app1", "app1", "u1", "message.create", map[string]string{"channel_id": "c1", "content": " "}, 400, "bad_request"},
 	} {
 		if status, e := r.call(c.app, c.platform, c.login, c.path, c.body, nil); status != c.status || e.Code != c.code {
 			t.Errorf("%s as %s/%s on %s: %d %+v, want %d %s", c.path, c.app, c.login, c.platform, status, e, c.status, c.code)
@@ -422,8 +443,8 @@ func TestErrors(t *testing.T) {
 		t.Errorf("GET: %d", resp.StatusCode)
 	}
 	resp.Body.Close()
-	r.f.hidden["s1"] = true
-	if status, e := r.as("u1", "channel.get", map[string]string{"channel_id": "s1"}, nil); status != 422 || e.Code != "no_such_session" {
+	r.f.hidden["c1"] = true
+	if status, e := r.as("u1", "channel.get", map[string]string{"channel_id": "c1"}, nil); status != 422 || e.Code != "no_such_session" {
 		t.Errorf("a session not seen: %d %+v", status, e)
 	}
 }
@@ -433,7 +454,10 @@ func TestResources(t *testing.T) {
 	r.f.addSession("s1", 7)
 	r.f.addSession("s2", 0)
 	r.f.sessions["s2"].Workspace = 7
-	r.f.sessions["s2"].Name = "named"
+	r.channel("c1")
+	r.channel("c2")
+	r.f.sessions["c2"].Workspace = 7
+	r.f.sessions["c2"].Name = "named"
 
 	var lg Login
 	if r.as("u2", "login.get", nil, &lg); lg.Platform != Platform || lg.User == nil || lg.User.ID != "u2" || lg.SN != 2 || *lg.Status != StatusOnline {
@@ -463,12 +487,12 @@ func TestResources(t *testing.T) {
 		t.Errorf("guilds: %+v", gl)
 	}
 	var cl List[Channel]
-	// Its folder first, then the session.
-	if r.as("u1", "channel.list", map[string]string{"guild_id": "7"}, &cl); len(cl.Data) != 2 || cl.Data[0].ID != "folder:/w/s2" || cl.Data[0].Type != ChannelCategory ||
-		cl.Data[1].ID != "s2" || cl.Data[1].Name != "named" || cl.Data[1].Data == nil || cl.Data[1].Data.ID != "s2" {
+	// Its folder first, then the channel; a session is none.
+	if r.as("u1", "channel.list", map[string]string{"guild_id": "7"}, &cl); len(cl.Data) != 2 || cl.Data[0].ID != "folder:/w/c2" || cl.Data[0].Type != ChannelCategory ||
+		cl.Data[1].ID != "c2" || cl.Data[1].Name != "named" || cl.Data[1].Data == nil || cl.Data[1].Data.ID != "c2" {
 		t.Errorf("channels of 7: %+v", cl)
 	}
-	if r.as("u1", "channel.list", map[string]string{"guild_id": Loose}, &cl); len(cl.Data) != 2 || cl.Data[1].Name != "s1" {
+	if r.as("u1", "channel.list", map[string]string{"guild_id": Loose}, &cl); len(cl.Data) != 2 || cl.Data[1].Name != "c1" {
 		t.Errorf("loose channels: %+v", cl)
 	}
 	var u User
@@ -989,6 +1013,7 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	r.f.sessions["b"].Launcher = "a"
 	r.f.sessions["a"].Queue = []api.Queued{{ID: "in1", Text: "later"}}
 	r.f.mu.Unlock()
+	r.channel("c")
 	var cl List[Channel]
 	r.call("app1", "app1", "u1", "channel.list", nil, &cl)
 	var kinds []string
@@ -997,7 +1022,8 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 		kinds = append(kinds, fmt.Sprint(c.Type, " ", c.ID))
 		parent[c.ID] = c.ParentID
 	}
-	if !slices.Contains(kinds, "2 folder:/w/a") || !slices.Contains(kinds, "2 folder:/w/b") || parent["a"] != "folder:/w/a" || parent["b"] != "a" {
+	// The channels alone and their folders: a session is no channel.
+	if !slices.Equal(kinds, []string{"2 folder:/w/c", "0 c"}) || parent["c"] != "folder:/w/c" {
 		t.Fatalf("channels: %v %v", kinds, parent)
 	}
 	up := func(body map[string]any) int {

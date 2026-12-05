@@ -40,8 +40,7 @@ const (
 // PersonRow is what a person member's row keeps where an agent's keeps its subscriptions.
 const PersonRow = "all"
 
-// EveryoneOn is the subscription an agent of its own channel has by default where nobody chose
-// one (the sessions from before 2026-11-23): the words of every person wake it.
+// EveryoneOn is the subscription of every person's words (a person's row, PersonRow, has it).
 var EveryoneOn = []api.Trigger{{Message: &api.MessageTrigger{From: []string{Everyone}}}}
 
 // TriggersOf are the subscriptions a member's row keeps (docs/channels.md "订阅事件"): an
@@ -345,8 +344,6 @@ type Service struct {
 	// OnRecall, if set, is told a channel before a message of it is taken back (Recall): who
 	// keeps which channels have such must know before the store does, or one asking between
 	// is told there is none.
-	// spoken: the channels a person is known to have spoken in (Spoken): once so, kept.
-	spoken   sync.Map
 	OnRecall func(channel string)
 	// OnPeople, if set, is told channel's people as they were and as they are, after SetPeople
 	// changed them.
@@ -390,13 +387,14 @@ func (s *Service) notifyList(m Message) {
 // It is called where the message is written, maybe under a session's lock: it must not wait.
 func (s *Service) OnAdded(f func(Message)) { s.added.Store(&f) }
 
-// index is every membership written: a channel's rows, the channels each session is in beside
-// its own, the agents' nicks, and the channels that are no session's.
+// index is every membership written: a channel's rows, the channels each session is a member
+// of, the agents' nicks, and the channels (rows of the channels table). A row of an id that is
+// no channel (a session's, from before 2026-12-06) is no membership.
 type index struct {
 	rows  map[string][]store.ChannelMember
-	in    map[string][]string
+	of    map[string][]string
 	nicks map[string]string
-	own   map[string]store.Channel
+	chans map[string]store.Channel
 }
 
 func (s *Service) members() *index {
@@ -405,16 +403,27 @@ func (s *Service) members() *index {
 	if s.index != nil {
 		return s.index
 	}
-	ix := &index{rows: map[string][]store.ChannelMember{}, in: map[string][]string{}, nicks: map[string]string{}, own: map[string]store.Channel{}}
+	ix := &index{rows: map[string][]store.ChannelMember{}, of: map[string][]string{}, nicks: map[string]string{}, chans: map[string]store.Channel{}}
+	chs, err := s.st.Channels()
+	if err != nil {
+		s.logf("channel: the channels: %v", err)
+		return ix
+	}
+	for _, c := range chs {
+		ix.chans[c.ID] = c
+	}
 	all, err := s.st.AllChannelMembers()
 	if err != nil {
 		s.logf("channel: the members: %v", err)
 		return ix
 	}
 	for _, r := range all {
+		if _, ok := ix.chans[r.Channel]; !ok {
+			continue
+		}
 		ix.rows[r.Channel] = append(ix.rows[r.Channel], r)
-		if id, ok := store.SessionOfMember(r.Member); ok && id != r.Channel {
-			ix.in[id] = append(ix.in[id], r.Channel)
+		if id, ok := store.SessionOfMember(r.Member); ok {
+			ix.of[id] = append(ix.of[id], r.Channel)
 		}
 	}
 	if ix.nicks, err = s.st.Nicks(); err != nil {
@@ -422,20 +431,11 @@ func (s *Service) members() *index {
 		ix.nicks = map[string]string{}
 		return ix
 	}
-	chs, err := s.st.Channels()
-	if err != nil {
-		s.logf("channel: the channels: %v", err)
-		return ix
-	}
-	for _, c := range chs {
-		ix.own[c.ID] = c
-	}
 	s.index = ix
 	return ix
 }
 
-// Subscribers are the agents of every channel that have subscriptions of their own, as written
-// (a channel nobody changed the members of keeps its own agent's default: words alone).
+// Subscribers are the agents of every channel that have subscriptions, as written.
 func (s *Service) Subscribers() []Member {
 	ix := s.members()
 	var out []Member
@@ -477,17 +477,17 @@ func (s *Service) lock(ch string) func() {
 	return l.Unlock
 }
 
-// Own is channel id, if it is one of its own (no session's).
-func (s *Service) Own(id string) (store.Channel, bool) {
-	c, ok := s.members().own[id]
+// Channel is channel id: a row of the channels table.
+func (s *Service) Channel(id string) (store.Channel, bool) {
+	c, ok := s.members().chans[id]
 	return c, ok
 }
 
-// Owns are the channels of their own, oldest first.
-func (s *Service) Owns() []store.Channel {
+// Channels are every channel, oldest first.
+func (s *Service) Channels() []store.Channel {
 	ix := s.members()
-	out := make([]store.Channel, 0, len(ix.own))
-	for _, c := range ix.own {
+	out := make([]store.Channel, 0, len(ix.chans))
+	for _, c := range ix.chans {
 		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b store.Channel) int {
@@ -496,49 +496,28 @@ func (s *Service) Owns() []store.Channel {
 	return out
 }
 
-// In are the channels session is in beside its own, in the order it joined them.
-func (s *Service) In(session string) []string { return s.members().in[session] }
+// Of are the channels session's agent is a member of, in the order it joined them.
+func (s *Service) Of(session string) []string { return s.members().of[session] }
 
-// Speaks: session's agent is one of channel's: the channel is its own, or it is in it.
-func (s *Service) Speaks(channel, session string) bool {
-	if session == "" {
-		return false
-	}
-	if channel == session {
-		_, own := s.Own(channel)
-		return !own
-	}
-	return slices.Contains(s.In(session), channel)
-}
-
-// Spoken: a person has said something in channel (a message of kind user is there). A session
-// started for another channel, in whose own nobody spoke, has only its agent's words there, each
-// said where it was called: not a place anyone talks in (docs/relay.md).
-func (s *Service) Spoken(channel string) bool {
-	if _, ok := s.spoken.Load(channel); ok {
-		return true
-	}
-	if !s.st.ChannelHasKind(channel, KindUser) {
-		return false
-	}
-	s.spoken.Store(channel, true)
-	return true
+// In: session's agent is a member of channel (its row agent:<session> there).
+func (s *Service) In(channel, session string) bool {
+	return session != "" && slices.Contains(s.Of(session), channel)
 }
 
 // Nick is what session's agent is called by; "" if it has none yet (it is in no channel with
 // another agent).
 func (s *Service) Nick(session string) string { return s.members().nicks[session] }
 
-// Members are channel's members. One nobody has changed has the default: everyone, and (a
-// session's) the session it is, which receives everything and speaks in it directly.
+// Members are channel's members; ErrChannel if channel is none. One whose people nobody set
+// has everyone.
 func (s *Service) Members(channel string) ([]Member, error) {
 	ix := s.members()
+	if _, ok := ix.chans[channel]; !ok {
+		return nil, ErrChannel
+	}
 	rows := ix.rows[channel]
 	if len(rows) == 0 {
 		rows = []store.ChannelMember{{Channel: channel, Member: Everyone, Triggers: PersonRow}}
-		if _, own := ix.own[channel]; !own {
-			rows = append(rows, store.ChannelMember{Channel: channel, Member: store.AgentMember(channel), Triggers: EncodeTriggers(EveryoneOn)})
-		}
 	}
 	out := make([]Member, len(rows))
 	for i, r := range rows {

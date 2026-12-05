@@ -235,7 +235,7 @@ func (s *Service) channelUpdate(ctx context.Context, c Caller, body []byte) (any
 		}
 		return struct{}{}, s.b.MarkFolder(c, path, api.FolderPatch{Color: x.Color, Pinned: x.Pinned, Order: x.Order})
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (s *Service) channelDelete(ctx context.Context, c Caller, body []byte) (any
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	st, err := s.channel(c, req.ChannelID)
+	st, err := s.session(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +315,7 @@ func (s *Service) channelCreate(ctx context.Context, c Caller, body []byte) (any
 		// A session here it sees, by its id's start; else as given (an agent's own session id, as
 		// its ir has it).
 		n.Caller = p
-		if id, err := s.sessionOf(c, p); err == nil && s.b.Sees(c, id) {
+		if id, err := s.idOf(c, p); err == nil && s.b.Sees(c, id) {
 			n.Caller = id
 		}
 	}

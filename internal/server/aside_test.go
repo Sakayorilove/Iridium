@@ -68,8 +68,7 @@ func (l *live) nothingIn(id string) {
 }
 
 // A session's words are written where it was called, in that turn, and nowhere else
-// (docs/route.md): not under its own id. What a person says to the session alone is said in
-// a channel made for it, and answered there. Each channel reads what was said in it, the rows
+// (docs/route.md): not under its own id. Called in another channel, it answers there. Each channel reads what was said in it, the rows
 // their own last words; a restart's catch-up reads the agent's record.
 func TestWordsWhereCalled(t *testing.T) {
 	t.Parallel()
@@ -80,11 +79,7 @@ func TestWordsWhereCalled(t *testing.T) {
 	l.idle(second)
 	l.settled(second)
 	l.noCalls(second)
-	code, own := l.send("web", second, api.Send{Text: "you alone"})
-	room := own.Session
-	if code != 200 || room == "" || room == second || room == ch {
-		t.Fatalf("said to the session: %d %+v", code, own)
-	}
+	room, own := l.callIn("web", second, "you alone")
 	alone := fmt.Sprintf("ok: #%d: you alone", own.Seq)
 	l.waitSaid("web", room, alone)
 	l.idle(second)

@@ -214,6 +214,11 @@ func (b satoriBackend) KnownModels(a api.Agent, machine string) []api.Model {
 
 func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p api.SessionPatch) error {
 	cl := callerAs(c)
+	// A channel named as it is already (channel.create's data.name, given as it was made):
+	// nothing to change.
+	if ch, is := b.s.ch.Channel(id); is && p.Name != nil && *p.Name == ch.Name && (p == api.SessionPatch{Name: p.Name}) {
+		return nil
+	}
 	if _, err := b.s.using(cl, id); err != nil {
 		return err
 	}
@@ -229,7 +234,7 @@ func (b satoriBackend) Patch(ctx context.Context, c satori.Caller, id string, p 
 		p.ByAgent = true
 		// A channel is named by people: an agent's title for it is let be. One with no name yet
 		// takes it (the agent that made it names it).
-		if c, is := b.s.ch.Own(id); is && c.Name != "" {
+		if c, is := b.s.ch.Channel(id); is && c.Name != "" {
 			p.Name = nil
 		}
 	}
@@ -467,15 +472,6 @@ func (b satoriBackend) LinkFiles(text string) []api.FileRef { return b.s.files.L
 
 func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool) {
 	return b.s.relayOf(session, blk)
-}
-
-// Aside (satori.Asider): session id is no channel (docs/route.md): what its agent writes is
-// written where it is called; nobody has spoken under its id.
-func (b satoriBackend) Aside(id string) bool {
-	if _, bare := b.s.ch.Own(id); bare {
-		return false
-	}
-	return !b.s.ch.Spoken(id)
 }
 
 // Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.

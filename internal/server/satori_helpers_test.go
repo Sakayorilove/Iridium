@@ -83,23 +83,8 @@ func (l *live) make(code int, as string, n api.NewSession) string {
 func (l *live) sessions(as string) []api.Session {
 	l.t.Helper()
 	var out []api.Session
-	next := ""
-	for {
-		body := map[string]any{"_data": map[string]any{"all": true}}
-		if next != "" {
-			body["next"] = next
-		}
-		var page satori.List[satori.Channel]
-		l.wantSat(200, as, "channel.list", body, &page)
-		for _, c := range page.Data {
-			if c.Type == satori.ChannelText && c.Data != nil {
-				out = append(out, *c.Data)
-			}
-		}
-		if next = page.Next; next == "" {
-			return out
-		}
-	}
+	l.want(200, as, "GET", "/v1/internal/sessions", nil, &out)
+	return out
 }
 
 // patchBody is p as channel.update takes it for session id.
@@ -209,14 +194,16 @@ func createAt(t *testing.T, c *http.Client, base string, n api.NewSession) (stri
 // sessionsAt are the sessions at base as the page sees them.
 func sessionsAt(t *testing.T, c *http.Client, base string) []api.Session {
 	t.Helper()
-	var page satori.List[satori.Channel]
-	satAt(t, c, base, "channel.list", map[string]any{"_data": map[string]any{"all": true}}, &page)
-	var out []api.Session
-	for _, ch := range page.Data {
-		if ch.Type == satori.ChannelText && ch.Data != nil {
-			out = append(out, *ch.Data)
-		}
+	req, _ := http.NewRequest("GET", base+"/v1/internal/sessions", nil)
+	req.Header.Set(satori.HeaderPlatform, "local")
+	req.Header.Set(satori.HeaderUser, "local")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer resp.Body.Close()
+	var out []api.Session
+	json.NewDecoder(resp.Body).Decode(&out)
 	return out
 }
 

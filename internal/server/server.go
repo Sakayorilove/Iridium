@@ -148,8 +148,6 @@ type Server struct {
 	// joining: the sessions started for a channel and not in it yet, each with that channel
 	// (channelOf): listed as in it from the first.
 	joining sync.Map
-	// ownMu: one at a time finds or makes the channel a session is spoken to in (channelFor).
-	ownMu   sync.Mutex
 	answers answers // each agent's turns' starts and ends, and the calls they close, in order (channels.go)
 	recalls recalls // the channels a message was taken back in (reactions.go)
 	edits   recalls // the channels a message was changed in by its sender (reactions.go editedFor)
@@ -243,7 +241,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	})
 	m.SetChannelOf(s.channelOf)
 	m.SetSpawned(s.spawnedOf)
-	m.SetBare(s.bareChannels, s.bareChannel)
+	m.SetChannels(s.channelRows, s.channelRow)
 	m.SetChannelLast(s.channelLast)
 	s.ch.OnAdded(s.channelAdded)
 	s.ch.OnList(s.channelListChanged)
@@ -258,7 +256,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		return s.carded(c, id, req)
 	})
 	m.SetSelf(s.selfText)
-	m.SetSpeaks(func(id, ch string) bool { return s.ch.Speaks(ch, id) })
+	m.SetMember(func(id, ch string) bool { return s.ch.In(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
 	// The turn that takes each input known before what the agent writes is (route.Watch).
 	s.ss.Watch(func(n session.Notice) { s.route.Watch(n) })
@@ -327,6 +325,7 @@ func (s *Server) Handler(local bool) http.Handler {
 		reply(w, http.StatusOK, l)
 	})
 	// What carries transcripts goes out with the credentials' values masked (routes_secrets.go).
+	mux.HandleFunc("GET /v1/internal/sessions", s.masked(s.sessionsGet))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}", s.masked(s.get))
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/first", s.first)
 	mux.HandleFunc("GET /v1/internal/sessions/{id}/image", s.image)
@@ -490,7 +489,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 		}
 	}
 	id := session.NewChannelID()
-	room := api.NewSession{Cwd: req.Cwd, Machine: req.Machine, Workspace: req.Workspace, Caller: req.Caller, Members: &api.ChannelSetup{People: setup.People}}
+	room := api.NewSession{Cwd: req.Cwd, Machine: req.Machine, Workspace: req.Workspace, Caller: req.Caller, Name: req.Name, Members: &api.ChannelSetup{People: setup.People}}
 	if made, err := s.createChannelAs(ctx, c, room, id); !made || err != nil {
 		if made {
 			s.unmake(id)
@@ -527,7 +526,7 @@ func (s *Server) createWith(ctx context.Context, c caller, req api.NewSession) (
 		text = "@" + nick + " " + text
 	} else {
 		// Not an agent of the channel: its first words are its maker's, whoever that is.
-		c.session = ""
+		c.session, c.agent = "", false
 	}
 	if _, err := s.sendAs(ctx, c, from, id, api.Send{Text: text}); err != nil {
 		return id, err
@@ -601,6 +600,25 @@ func (s *Server) create(ctx context.Context, c caller, req api.NewSession) (stri
 	return id, err
 }
 
+// sessionsGet is the list of the sessions and channels the caller sees, archived ones too, as
+// the page's state "sessions" has it: a session is no Satori channel (channel.list lists the
+// channels alone; kumo, 2026-12-06).
+func (s *Server) sessionsGet(w http.ResponseWriter, r *http.Request) {
+	c := callerOf(r)
+	l, err := s.m.List(r.Context())
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	out := []api.Session{}
+	for _, ss := range l {
+		if s.seenBy(c, ss) {
+			out = append(out, ss)
+		}
+	}
+	reply(w, http.StatusOK, out)
+}
+
 func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 	st, err := s.ss.State(r.PathValue("id"))
 	if err != nil {
@@ -608,71 +626,6 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, st)
-}
-
-// channelFor is the channel that what is said to session id is said in. No session is a channel
-// (kumo, 2026-12-05): the one made for it (store.OwnChannel: by the move of the sessions that
-// were their own channel, or here before) while it is in it; else one made now as c, in the
-// session's folder, with the session as its member, woken by what its maker says (a session
-// found on this computer that a person speaks to, one taken out of its channels). An agent
-// makes none by speaking: it speaks in a channel it is in.
-func (s *Server) channelFor(ctx context.Context, c caller, id string) (string, error) {
-	st, err := s.using(c, id)
-	if err != nil {
-		return "", err
-	}
-	if st.Subagent {
-		return "", session.ErrSubagent
-	}
-	s.ownMu.Lock()
-	defer s.ownMu.Unlock()
-	if ch := s.st.OwnChannel(id); ch != "" && s.ch.Speaks(ch, id) {
-		if _, is := s.ch.Own(ch); is {
-			return ch, nil
-		}
-	}
-	if c.session != "" {
-		return "", &access.Denied{Reason: "a session is no channel: say it in a channel your session is in (ir api POST message.create channel_id=<channel>)"}
-	}
-	// Spoken to, it is out of the archive (as one taken up was): a channel passes over an agent
-	// whose session is there.
-	if st.Archived {
-		if err := s.m.SetArchived(ctx, id, false); err != nil {
-			return "", err
-		}
-	}
-	ch := session.NewChannelID()
-	room := api.NewSession{Cwd: st.Cwd, Machine: st.Machine, Workspace: st.Workspace, Members: &api.ChannelSetup{}}
-	if made, err := s.createChannelAs(ctx, c, room, ch); !made || err != nil {
-		if made {
-			s.unmake(ch)
-		}
-		return "", err
-	}
-	cst, err := s.ss.State(ch)
-	if err == nil {
-		_, err = s.addAgent(ctx, c, ch, cst, api.NewMember{Session: id, On: makerOn(c)})
-	}
-	if err != nil {
-		s.unmake(ch)
-		return "", err
-	}
-	if err := s.st.SetOwnChannel(id, ch); err != nil {
-		s.logf("server: channel %s, made for %s: %v", ch, id, err)
-	}
-	// Its channel's member, as one started for it: no row of its own in the list. One started for
-	// a channel it is still in stays that channel's.
-	if sp := s.spawnedOf(id); sp == nil || !s.ch.Speaks(sp.Channel, id) {
-		by := ""
-		if sp != nil {
-			by = sp.By
-		}
-		s.keepSpawned(id, api.Spawned{By: by, Channel: ch})
-	}
-	s.m.Refresh([]string{ch, id})
-	s.membersChanged()
-	s.logf("server: channel %s made for session %s, spoken to", ch, id)
-	return ch, nil
 }
 
 // errFiles wraps what the files service refused of a message's attachments.
@@ -694,28 +647,22 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	if _, ok := s.scriptCommandOf(id, strings.TrimSpace(req.Text)); ok {
 		return s.sayCommand(c, from, id, req)
 	}
-	// A session is no channel (kumo, 2026-12-05): what is said to one is said in the channel
-	// made for it (channelFor), and the answer names that channel.
-	if _, is := s.ch.Own(id); !is {
-		// Its own commands reach it as ever, in no channel.
+	// A session is no channel (kumo, 2026-12-06): what is said is said in a channel. Only a
+	// person's command (/clear, the agent's own) reaches a session, in no channel.
+	if _, is := s.ch.Channel(id); !is {
 		if c.session == "" && s.isCommand(id, req.Text) {
 			return s.command(ctx, c, from, "", id, req)
 		}
-		ch, err := s.channelFor(ctx, c, id)
-		if err != nil {
+		if _, err := s.ss.State(id); err != nil {
 			return api.SendReply{}, err
 		}
-		r, err := s.sendAs(ctx, c, from, ch, req)
-		if r.Session == "" {
-			r.Session = ch
-		}
-		return r, err
+		return api.SendReply{}, satori.ErrSessionNoChannel
 	}
 	// An agent speaks where its session is (kumo, 2026-12-04: as in any chat, one is in a group
 	// before one speaks in it): a channel it has joined. From outside it was told none of the
 	// channel's rules nor who is there, and its words went to whoever its turn's login woke
 	// (docs/relay.md).
-	if c.session != "" && !s.ch.Speaks(id, c.session) {
+	if c.session != "" && !s.ch.In(id, c.session) {
 		return api.SendReply{}, s.notInChannel(c, id)
 	}
 	// Said there, given to those it wakes (channels.go). In a channel with exactly one agent,
@@ -971,6 +918,8 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 		refuse(w, http.StatusUnprocessableEntity, "no_such_session", err.Error())
 	case errors.Is(err, transcript.ErrNoBlock):
 		refuse(w, http.StatusUnprocessableEntity, "no_such_message", err.Error())
+	case errors.Is(err, channel.ErrChannel):
+		refuse(w, http.StatusUnprocessableEntity, "no_such_channel", "a session is no channel; speak in a channel it is a member of")
 	case errors.Is(err, session.ErrNotLive), errors.Is(err, session.ErrElsewhere), errors.Is(err, session.ErrOtherComputer), errors.Is(err, session.ErrSubagent):
 		fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):

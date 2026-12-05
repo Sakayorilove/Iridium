@@ -33,9 +33,8 @@ type ProfileChange struct{ Who, What, To string }
 
 // Channel is what the agent called is told of the channel. You: its own nick; Agents: all of
 // them, itself too; Plan: what it has not seen; Pull: it has ir to read more with; Zone: the
-// zone times are written in (nil: UTC). ID, Name: the channel, for an agent that is in it by a
-// subscription (docs/channels.md "订阅"): what it says in its turn stays in its own session, and
-// it speaks in the channel with ir; none: the channel is the agent's own.
+// zone times are written in (nil: UTC). ID, Name: the channel, of which the agent is a member
+// (docs/channels.md "订阅").
 type Channel struct {
 	// Rename: You is a nick Iridium gave it for now (channel.IsDefaultNick): it is asked to give
 	// itself one first (kumo, 2026-11-16). Only to one with ir. Untitled: the channel has no
@@ -88,8 +87,7 @@ type Channel struct {
 	// Edited: the messages it was given whose sender changed their words since it was last
 	// given something here, as they read now (told as a message taken back is, kumo 2026-12-01).
 	Edited []Edited
-	// Session: the agent's own session, which the commands it is told name it by, and the
-	// channel's when ID is none.
+	// Session: the agent's own session, which the commands it is told name it by.
 	Session string
 	// Terms: the terminals still running that it opened or that are of this channel (docs/term.md
 	// "给 agent 的话"); TermsEnded: those it was told of that run no more, each as it is said
@@ -156,8 +154,8 @@ type Edited struct {
 	Text string
 }
 
-// channel is the channel's id as ir takes it: its own session's for its own.
-func (c Channel) channel() string { return cmp.Or(c.ID, c.Session) }
+// channel is the channel's id as ir takes it.
+func (c Channel) channel() string { return c.ID }
 
 // ChannelStaticKey names the standing words as they are for c, apart from the names
 // in them: the text of the fragments, which channel, which agents (c.Key), whether it reads
@@ -207,15 +205,10 @@ func staticPieces(c Channel) []piece {
 		agents.WriteString("- " + s + "\n")
 	}
 	var ps []piece
-	switch {
-	case c.ID != "" && !c.Pull:
-		ps = append(ps, text(idChannelGuestBare, "you", c.You, "name", cmp.Or(c.Name, c.ID), "agents", agents.String()))
-	case c.ID != "":
+	if c.Pull {
 		ps = append(ps, text(idChannelGuest, "you", c.You, "channel", c.ID, "name", cmp.Or(c.Name, c.ID), "agents", agents.String()))
-	case !c.Pull:
-		ps = append(ps, text(idChannelMembersBare, "you", c.You, "agents", agents.String()))
-	default:
-		ps = append(ps, text(idChannelMembers, "you", c.You, "channel", self, "agents", agents.String()))
+	} else {
+		ps = append(ps, text(idChannelGuestBare, "you", c.You, "name", cmp.Or(c.Name, c.ID), "agents", agents.String()))
 	}
 	// Where the channel is and who works elsewhere, the agent called among them or not.
 	if c.Place != "" && (c.At != "" || slices.ContainsFunc(c.Agents, func(a ChannelAgent) bool { return a.At != "" })) {
@@ -242,12 +235,9 @@ func staticPieces(c Channel) []piece {
 		ps = append(ps, text(idChannelRecv))
 	}
 	ps = append(ps, text(idChannelRules))
-	switch {
-	case c.ID == "":
-		ps = append(ps, text(idChannelRuleOwn))
-	case c.Pull:
+	if c.Pull {
 		ps = append(ps, text(idChannelRuleGuest))
-	default:
+	} else {
 		ps = append(ps, text(idChannelRuleGuestBare))
 	}
 	ps = append(ps, text(idChannelRuleWork), text(idChannelRuleMention), text(idChannelRuleRefs))
@@ -417,7 +407,7 @@ func contextPieces(c Channel) []piece {
 			body = append(body, text(idNL))
 		}
 		body = append(body, staticPieces(c)...)
-	case c.ID != "" && !c.SameChannel:
+	case !c.SameChannel:
 		if c.Name != "" && c.Name != c.ID {
 			body = append(body, text(idChannelAgain, "name", c.Name, "channel", c.ID))
 		} else {

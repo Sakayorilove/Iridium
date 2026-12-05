@@ -22,31 +22,18 @@ var (
 	ErrChannel  = errors.New("no such channel")
 )
 
-// written makes channel's default members rows of their own, once someone changes them:
-// everyone and, in a session's channel, the session it is, which has seen everything said so
-// far, keeps receiving everything and speaks directly. base names an agent's harness, for its
-// nick.
-func (s *Service) written(channel string, base func(session string) string) error {
+// written makes channel's default people (everyone) a row of its own, once someone changes its
+// members. ErrChannel: channel is none.
+func (s *Service) written(channel string) error {
+	if _, ok := s.Channel(channel); !ok {
+		return ErrChannel
+	}
 	rows, err := s.st.ChannelMembers(channel)
 	if err != nil || len(rows) > 0 {
 		return err
 	}
-	_, own := s.Own(channel)
-	end, err := s.st.ChannelEnd(channel)
-	if err != nil {
-		return err
-	}
 	defer s.changed()
-	if err := s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: Everyone, Triggers: PersonRow}); err != nil {
-		return err
-	}
-	if own {
-		return nil
-	}
-	if _, err := s.nickOf(channel, base); err != nil {
-		return err
-	}
-	return s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: store.AgentMember(channel), Triggers: EncodeTriggers(EveryoneOn), Seen: end})
+	return s.st.PutChannelMember(store.ChannelMember{Channel: channel, Member: Everyone, Triggers: PersonRow})
 }
 
 // nickOf is session's nick: the one it has, else one made from its harness's name (base,
@@ -168,7 +155,7 @@ func (s *Service) SetNick(session, nick string) error {
 func (s *Service) Join(channel, session string, on []api.Trigger, nick string, base func(session string) string) (Member, error) {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
-	if s.Speaks(channel, session) {
+	if s.In(channel, session) {
 		return Member{}, ErrMember
 	}
 	on, err := CleanOn(on, store.AgentMember(session))
@@ -178,7 +165,7 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, b
 	if nick != "" && !deliver.ValidNick(nick) {
 		return Member{}, ErrNick
 	}
-	if err := s.written(channel, base); err != nil {
+	if err := s.written(channel); err != nil {
 		return Member{}, err
 	}
 	was := s.Nick(session)
@@ -201,8 +188,8 @@ func (s *Service) Join(channel, session string, on []api.Trigger, nick string, b
 	return Member{ChannelMember: row, Session: session, Nick: s.Nick(session)}, nil
 }
 
-// Moved: session next goes on in session old's place (a session cleared): old's own channel's
-// members, the channels old is in, its nick and its face are next's.
+// Moved: session next goes on in session old's place (a session cleared): the channels old is
+// a member of, its nick and its face are next's.
 func (s *Service) Moved(old, next string) error {
 	s.jmu.Lock()
 	defer s.jmu.Unlock()
@@ -210,11 +197,8 @@ func (s *Service) Moved(old, next string) error {
 	return s.st.MoveAgent(old, next)
 }
 
-// Leave takes member out of channel. The session a channel is its own stays in it.
+// Leave takes member out of channel.
 func (s *Service) Leave(channel, member string) error {
-	if _, own := s.Own(channel); !own && member == store.AgentMember(channel) {
-		return fmt.Errorf("%w: the channel is this session's", ErrNoMember)
-	}
 	var before []string
 	if _, agent := store.SessionOfMember(member); !agent && s.OnPeople != nil {
 		before = s.People(channel)
@@ -232,8 +216,8 @@ func (s *Service) Leave(channel, member string) error {
 
 // Change sets a member's nick (an agent's, in every channel) and an agent's subscriptions (nil:
 // as they are).
-func (s *Service) Change(channel, member string, nick *string, on *[]api.Trigger, base func(session string) string) (Member, error) {
-	if err := s.written(channel, base); err != nil {
+func (s *Service) Change(channel, member string, nick *string, on *[]api.Trigger) (Member, error) {
+	if err := s.written(channel); err != nil {
 		return Member{}, err
 	}
 	ms, err := s.Members(channel)
@@ -269,7 +253,7 @@ func (s *Service) Change(channel, member string, nick *string, on *[]api.Trigger
 	return Member{}, ErrNoMember
 }
 
-// Create makes a channel of its own: no session's, listed in cwd at machine. Its people are
+// Create makes a channel, listed in cwd at machine. Its people are
 // everyone until they are set (the server sets a new one's as it makes it); it has no agent
 // until one joins.
 func (s *Service) Create(c store.Channel) error {
@@ -280,9 +264,9 @@ func (s *Service) Create(c store.Channel) error {
 	return s.st.PutChannel(c)
 }
 
-// Rename names a channel of its own.
+// Rename names a channel.
 func (s *Service) Rename(id, name string) error {
-	c, ok := s.Own(id)
+	c, ok := s.Channel(id)
 	if !ok {
 		return ErrChannel
 	}
@@ -291,9 +275,9 @@ func (s *Service) Rename(id, name string) error {
 	return s.st.PutChannel(c)
 }
 
-// Remove takes a channel of its own away, its members with it; what was said in it stays.
+// Remove takes a channel away, its members with it; what was said in it stays.
 func (s *Service) Remove(id string) error {
-	if _, ok := s.Own(id); !ok {
+	if _, ok := s.Channel(id); !ok {
 		return ErrChannel
 	}
 	defer s.changed()
@@ -373,7 +357,7 @@ func (s *Service) Has(channel, app, login string) bool {
 }
 
 // SetPeople makes people the people of channel, in place of those it had; none is everyone.
-func (s *Service) SetPeople(channel string, people []string, base func(session string) string) error {
+func (s *Service) SetPeople(channel string, people []string) error {
 	if len(people) == 0 {
 		people = []string{Everyone}
 	}
@@ -382,7 +366,7 @@ func (s *Service) SetPeople(channel string, people []string, base func(session s
 			return fmt.Errorf("%w: %q", ErrPeople, p)
 		}
 	}
-	if err := s.written(channel, base); err != nil {
+	if err := s.written(channel); err != nil {
 		return err
 	}
 	// Told after the index is made anew (the defers run last first), and only when it is done.

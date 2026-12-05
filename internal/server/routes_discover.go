@@ -90,8 +90,8 @@ func (s *Server) patch(ctx context.Context, id string, req api.SessionPatch) err
 		}
 	}
 	req.Detach = nil
-	// A channel that is no session's is named in its own row.
-	if _, own := s.ch.Own(id); own && req.Name != nil {
+	// A channel is named in its row (the channels table).
+	if _, is := s.ch.Channel(id); is && req.Name != nil {
 		// An agent's title for it, as a session's is taken: one line, without the quotes around it.
 		if req.ByAgent {
 			*req.Name = transcript.CleanName(*req.Name)

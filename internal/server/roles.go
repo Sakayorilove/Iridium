@@ -436,15 +436,12 @@ func (s *Server) selfText(id string) *assemble.Self {
 			break
 		}
 		from := ""
-		if m.Channel != "" && m.Channel != id {
+		if m.Channel != "" && m.Channel != id { // a memory before 2026-12-06 may name its session
 			from = fmt.Sprintf("%s #%d", cmp.Or(m.Name, m.Channel), m.Seq)
 		}
 		out.Memory = append(out.Memory, assemble.SelfMemory{At: m.At, From: from, Text: m.Text})
 	}
 	for _, c := range s.selfChannels(id, 8) {
-		if c.Own {
-			continue // its own session: it is in it
-		}
 		out.Channels = append(out.Channels, assemble.SelfChannel{ID: c.Channel, Name: cmp.Or(c.Name, c.Channel), At: c.At, With: c.With, Last: c.Last})
 	}
 	for _, b := range s.selfBefore(id, 3) {

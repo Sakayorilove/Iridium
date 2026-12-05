@@ -134,9 +134,9 @@ func TestMemoryAndRoles(t *testing.T) {
 	l.want(400, "web", "POST", "/v1/internal/remember", api.Remember{Text: "not an agent"}, nil)
 	var mem []api.Memory
 	l.want(200, "agent-in:"+first, "GET", "/v1/internal/memory", nil, &mem)
-	// Kept outside a call: where it was kept is its own session (hereOf), not the channel, at
-	// no message (a session is no channel, docs/route.md; stage 2 settles what it names).
-	if len(mem) != 1 || mem[0].ID != kept.ID || mem[0].Session != first || mem[0].Channel != first || mem[0].Seq != 0 {
+	// Kept outside a call: kept in no channel (hereOf), at no message (a session is no channel,
+	// docs/route.md).
+	if len(mem) != 1 || mem[0].ID != kept.ID || mem[0].Session != first || mem[0].Channel != "" || mem[0].Seq != 0 {
 		t.Fatalf("its memory: %+v", mem)
 	}
 	var hits []api.RecallHit

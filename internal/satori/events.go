@@ -361,7 +361,7 @@ func (s *Service) tellError(session string, channels []string, text string, orig
 func (s *Service) askChannels(session string) []string {
 	var out []string
 	if s.log != nil {
-		out = slices.Clone(s.log.In(session))
+		out = slices.Clone(s.log.Of(session))
 	}
 	if r, ok := s.b.(Restrictor); ok {
 		out = slices.DeleteFunc(out, func(ch string) bool { return !r.TellIn(session, ch) })
@@ -424,9 +424,6 @@ func (s *Service) hears(c Caller, e entry) bool {
 	t := e.ev.Type
 	if !strings.HasPrefix(t, "message-") && !strings.HasPrefix(t, "reaction-") && !strings.HasPrefix(t, "interaction/") {
 		return true
-	}
-	if strings.HasPrefix(t, "message-") && s.aside(c, e.session) {
-		return false // its words are told from the channel they are said in
 	}
 	m, ok := s.b.(MemberSeer)
 	return !ok || m.Member(c, e.session)

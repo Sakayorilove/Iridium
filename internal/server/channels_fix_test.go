@@ -61,6 +61,19 @@ func two(t *testing.T) (l *live, ch, second string) {
 	return l, ch, ms.Members[len(ms.Members)-1].Session
 }
 
+// callIn says text to session id's agent in a channel of its own made now, with it a member
+// woken by every person's words: a turn of it called elsewhere. The channel, what was sent.
+func (l *live) callIn(as, id, text string) (string, api.SendReply) {
+	l.t.Helper()
+	ch := l.create(200, as, api.NewSession{Cwd: l.work})
+	l.want(200, as, "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Session: id, On: channel.EveryoneOn}, nil)
+	code, sent := l.send(as, ch, api.Send{Text: text})
+	if code != 200 {
+		l.t.Fatalf("said in %s: %d %+v", ch, code, sent)
+	}
+	return ch, sent
+}
+
 // running waits until session id's agent is in a turn.
 func (l *live) running(id string) {
 	l.t.Helper()
@@ -206,11 +219,8 @@ func TestChannelCallClosedWhenCutShort(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/sessions/"+second+"/stop", nil, nil)
 	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	l.noCalls(second)
-	code, own := l.send("web", second, api.Send{Text: "unrelated"})
-	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
-		t.Fatalf("send to the second after the stop: %d %+v", code, own)
-	}
-	l.waitReply("web", own.Session, "ok: unrelated")
+	other, _ := l.callIn("web", second, "unrelated")
+	l.waitReply("web", other, "ok: unrelated")
 	time.Sleep(200 * time.Millisecond)
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "unrelated") {
@@ -226,12 +236,9 @@ func TestCallsOldClosed(t *testing.T) {
 	l, ch, second := two(t)
 	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1, Input: "0190a7c0-0000-7000-8000-000000000002"})
 	l.reopenCalls() // as a new process reads them
-	// A turn of another channel: the one made for what a person says to it alone.
-	code, own := l.send("web", second, api.Send{Text: "a new turn"})
-	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
-		t.Fatalf("send: %d %+v", code, own)
-	}
-	l.waitReply("web", own.Session, "ok: a new turn")
+	// A turn of another channel it is a member of.
+	other, _ := l.callIn("web", second, "a new turn")
+	l.waitReply("web", other, "ok: a new turn")
 	l.waitSaid("web", ch, "@claude2 ", "（#1）")
 	for _, m := range l.said("web", ch) {
 		if strings.Contains(m, "a new turn") {
@@ -464,13 +471,9 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 		}
 		return ""
 	}
-	// A turn in the channel made for what is said to it alone: something to clear, and a channel
-	// it is the one agent of.
-	code, own := l.send("web", second, api.Send{Text: "work"})
-	if code != 200 || own.Session == "" || own.Session == ch || own.Session == second {
-		t.Fatalf("send to the second: %d %+v", code, own)
-	}
-	l.waitReply("web", own.Session, "ok: work")
+	// A turn in another channel it is the one agent of: something to clear.
+	ownCh, _ := l.callIn("web", second, "work")
+	l.waitReply("web", ownCh, "ok: work")
 	// Words of its in the channel before the clear.
 	code, br := l.send("web", ch, api.Send{Text: "@claude2 before"})
 	if code != 200 {
@@ -507,10 +510,10 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 	if in := agents(ch); in[next] != "claude2" || in[first] != "claude" || len(in) != 2 {
 		t.Fatalf("the channel's agents after the clear: %+v (the new session %s, the old %s)", in, next, second)
 	}
-	if in := agents(own.Session); len(in) != 1 || in[next] == "" {
+	if in := agents(ownCh); len(in) != 1 || in[next] == "" {
 		t.Errorf("the agents of the channel it was cleared in: %+v, want the new session %s alone", in, next)
 	}
-	if got := l.s.ch.In(second); len(got) != 0 {
+	if got := l.s.ch.Of(second); len(got) != 0 {
 		t.Errorf("the old session is still in %v", got)
 	}
 	if sp := l.s.spawnedOf(next); sp == nil || sp.Channel != ch {
@@ -650,9 +653,9 @@ func TestDirectSeenByItsTwo(t *testing.T) {
 	}
 	listed := func(as string) bool {
 		var page satori.List[satori.Channel]
-		l.wantSat(200, as, "channel.list", map[string]any{"guild_id": "loose"}, &page)
-		for _, ss := range l.sessions(as) {
-			if ss.ID == dm {
+		l.wantSat(200, as, "channel.list", map[string]any{"guild_id": "loose", "_data": map[string]any{"all": true}}, &page)
+		for _, c := range page.Data {
+			if c.ID == dm {
 				return true
 			}
 		}

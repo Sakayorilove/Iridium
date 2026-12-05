@@ -36,7 +36,7 @@ func (l *live) said(as, id string) []string {
 	l.t.Helper()
 	// A session is no channel (docs/route.md): what was said to it and what it said are its
 	// record's blocks, each "<at> <kind> <text>".
-	if _, own := l.s.ch.Own(id); !own {
+	if _, own := l.s.ch.Channel(id); !own {
 		if _, err := l.s.ss.State(id); err == nil {
 			var out []string
 			for _, b := range l.page(as, id).Blocks {
@@ -126,12 +126,9 @@ func TestChannelOfSeveral(t *testing.T) {
 	if second == "" || second == ch || second == first {
 		t.Fatalf("the second agent's session: %+v", ms.Members[2])
 	}
-	// It has a channel of its own, with itself alone; it is listed as any session, marked with
-	// the channel it is in and where it was started.
-	var own api.ChannelMembers
-	if l.want(200, "web", "GET", "/v1/internal/channels/"+second+"/members", nil, &own); own.Channel != second || len(own.Members) != 3 {
-		t.Errorf("the second agent's own channel: %+v", own)
-	}
+	// It is no channel; it is listed as any session, marked with the channel it is a member of
+	// and where it was started.
+	l.want(422, "web", "GET", "/v1/internal/channels/"+second+"/members", nil, nil)
 	found := false
 	for _, ss := range l.sessions("web") {
 		switch ss.ID {
@@ -529,8 +526,9 @@ func TestChannelPeople(t *testing.T) {
 	if code := l.asLogin(l.s.webToken, pad, "PUT", "/v1/internal/channels/"+ch+"/people", api.People{}, nil); code != 403 {
 		t.Errorf("one not among them changes them: %d", code)
 	}
-	if code := l.asLogin(l.s.webToken, pad, "POST", "/v1/internal/sessions/"+first+"/interrupt", nil, nil); code != 403 {
-		t.Errorf("one not among them stops the agent: %d", code)
+	// The agent's session is no channel: whoever may use it stops it (kumo, 2026-12-06).
+	if code := l.asLogin(l.s.webToken, pad, "POST", "/v1/internal/sessions/"+first+"/interrupt", nil, nil); code != 200 {
+		t.Errorf("one not among them, who may use the session, stops the agent: %d", code)
 	}
 	if code := l.sat(bot, "message.list", map[string]any{"channel_id": ch}, nil); code != 422 {
 		t.Errorf("the Bot named no more reads: %d", code)
@@ -929,12 +927,8 @@ func TestChannelQuoteAndAll(t *testing.T) {
 	l.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: api.AgentClaude}, &ms)
 	second := ms.Members[len(ms.Members)-1].Session
 	// A turn of its own first: what it runs as (its name in the standing words) is known by then.
-	// Said to its session, the words are said in a channel made for it.
-	code, sr := l.send("web", second, api.Send{Text: "settle"})
-	if code != 200 || sr.Session == "" || sr.Session == second || sr.Session == ch {
-		t.Fatalf("send to the second: %d %+v", code, sr)
-	}
-	other := sr.Session
+	// Called in another channel it is a member of.
+	other, _ := l.callIn("web", second, "settle")
 	l.waitReply("web", other, "ok: settle")
 
 	// The second speaks with ir; a person answers it without naming it.
@@ -1054,13 +1048,9 @@ func TestChannelBriefAndSwitch(t *testing.T) {
 	}
 	l.waitSaid("web", ch, "@claude2 ", fmt.Sprintf("ok: #%d: @claude2 one", r1.Seq))
 
-	// Words said to second's session are said in a channel made for it (switches active channel
-	// context away from ch).
-	code, dr := l.send("web", second, api.Send{Text: "direct check"})
-	if code != 200 || dr.Session == "" || dr.Session == second || dr.Session == ch {
-		t.Fatalf("direct send: %d %+v", code, dr)
-	}
-	l.waitReply("web", dr.Session, "ok: direct check")
+	// Called in another channel it is a member of (switches active channel context away from ch).
+	other, _ := l.callIn("web", second, "direct check")
+	l.waitReply("web", other, "ok: direct check")
 
 	// Back in ch: brief reminder ("In the channel ..."), not full standing words.
 	code, r2 := l.send("web", ch, api.Send{Text: "@claude2 two"})
@@ -1613,16 +1603,16 @@ func TestBareChannelsReadOnce(t *testing.T) {
 	// What else runs meanwhile (a list pushed, a face drawn) reads them too, as it may: counted
 	// are all of them read to find one, and one asked for that is a hosted session.
 	var all, one atomic.Int64
-	l.s.m.SetBare(func() []api.Session {
+	l.s.m.SetChannels(func() []api.Session {
 		if buf := make([]byte, 16<<10); bytes.Contains(buf[:runtime.Stack(buf, false)], []byte("(*Manager).found(")) {
 			all.Add(1)
 		}
-		return l.s.bareChannels()
+		return l.s.channelRows()
 	}, func(id string) (api.Session, bool) {
 		if slices.Contains(hosted, id) {
 			one.Add(1)
 		}
-		return l.s.bareChannel(id)
+		return l.s.channelRow(id)
 	})
 	list, err := l.s.m.List(t.Context())
 	if err != nil {

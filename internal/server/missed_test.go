@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/route"
 )
 
@@ -15,13 +14,10 @@ import (
 func TestMissedReplySaid(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
-	// What it wrote, said nowhere in the channel: a turn of its own, in the channel made for it by
-	// speaking to its session. As a turn replayed leaves it.
-	code, sent := l.send("web", second, api.Send{Text: "the answer"})
-	if code != 200 || sent.Session == "" || sent.Session == ch || sent.Session == second {
-		t.Fatalf("send: %d %+v", code, sent)
-	}
-	l.waitReply("web", sent.Session, "ok: the answer")
+	// What it wrote, said nowhere in the channel: a turn of its own, in another channel it is a
+	// member of. As a turn replayed leaves it.
+	other, _ := l.callIn("web", second, "the answer")
+	l.waitReply("web", other, "ok: the answer")
 	l.idle(second)
 	// Its turn's end done with first: else, handled late, it closed the call put below as one
 	// its turn never answered, before the missed reply was looked for (on a loaded box).

@@ -18,6 +18,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/discover"
 	"github.com/kumoSleeping/iridium/internal/hub"
 	"github.com/kumoSleeping/iridium/internal/platform"
+	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 	"github.com/kumoSleeping/iridium/internal/testagent"
@@ -207,13 +208,13 @@ func TestOwnSessionMoved(t *testing.T) {
 	if now := rowsOf(t, path); now != was {
 		t.Errorf("a move that failed changed the database:\n%s\nwas\n%s", now, was)
 	}
-	if st.OwnChannel(old) != "" {
+	if st.Kept("own:"+old) != "" {
 		t.Errorf("a move that failed is kept")
 	}
 
 	// The daemon started on it.
 	d := runDaemon(t, cfg, st, l)
-	ch := st.OwnChannel(old)
+	ch := st.Kept("own:" + old)
 	if ch == "" || ch == old {
 		t.Fatalf("the channel it was moved to: %q", ch)
 	}
@@ -241,8 +242,8 @@ func TestOwnSessionMoved(t *testing.T) {
 		t.Errorf("the session's own channel shows %d messages still (%v): %+v", len(own), err, own)
 	}
 	// The session Iridium only found is as it was.
-	if ms, err := shownIn(t, path, foundSession, 0, 0, 1000); err != nil || len(ms) != 1 || st.OwnChannel(foundSession) != "" {
-		t.Errorf("the found session: %+v (%v), moved to %q", ms, err, st.OwnChannel(foundSession))
+	if ms, err := shownIn(t, path, foundSession, 0, 0, 1000); err != nil || len(ms) != 1 || st.Kept("own:"+foundSession) != "" {
+		t.Errorf("the found session: %+v (%v), moved to %q", ms, err, st.Kept("own:"+foundSession))
 	}
 	list := sessionsAt(t, c, d.base)
 	var room, agent *api.Session
@@ -260,8 +261,8 @@ func TestOwnSessionMoved(t *testing.T) {
 	if agent == nil || agent.Spawned == nil || agent.Spawned.Channel != ch {
 		t.Errorf("the session as listed: %+v", agent)
 	}
-	if !(satoriBackend{d.srv}).Aside(old) {
-		t.Errorf("the session is a channel to ir and the apps still")
+	if code, _ := sendAt(t, c, d.base, old, api.Send{Text: "to the session"}); code != http.StatusUnprocessableEntity {
+		t.Errorf("the session is a channel still: %d", code)
 	}
 	var ms api.ChannelMembers
 	if code := call(t, c, "GET", d.base+"/v1/internal/channels/"+ch+"/members", nil, &ms); code != 200 {
@@ -319,8 +320,8 @@ func TestOwnSessionMoved(t *testing.T) {
 			t.Errorf("a second start wrote %s (%v)", p, err)
 		}
 	}
-	if got := channels(); got != had || st.OwnChannel(old) != ch {
-		t.Errorf("a second start: channels %q (were %q), the session's %q (was %q)", got, had, st.OwnChannel(old), ch)
+	if got := channels(); got != had || st.Kept("own:"+old) != ch {
+		t.Errorf("a second start: channels %q (were %q), the session's %q (was %q)", got, had, st.Kept("own:"+old), ch)
 	}
 	if ms, err := shownIn(t, path, ch, 0, 0, 1000); err != nil || len(ms) != shown {
 		t.Errorf("a second start: %d messages in the channel, %d before (%v)", len(ms), shown, err)
@@ -381,12 +382,10 @@ func TestMoveOwnOnCopy(t *testing.T) {
 	}
 }
 
-// No session is a channel: what a person says to a session is said in a channel made for it,
-// with the session as its member, and answered there. A session Iridium only found on this
-// computer is taken up so (it was resumed as a channel of its own before 2026-12-05): the answer
-// names the channel, what is said to the session next goes to the same one, and its own command
-// (/clear) goes to it in no channel. No agent joins a session's own channel, and a channel is no
-// agent to add to another.
+// No session is a channel (kumo, 2026-12-06): what is said to a session, one Iridium hosts or
+// only found on this computer, is refused, its words no channel's, and nothing is made for it;
+// its log is none. Its own command (/clear) goes to it in no channel. No agent joins a session,
+// and a channel is no agent to add to another.
 func TestSpokenToSession(t *testing.T) {
 	t.Parallel()
 	// The session manager's discovery is this index, as the daemon's is.
@@ -471,56 +470,61 @@ func TestSpokenToSession(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// Spoken to: a channel is made for it in its folder, it is that channel's member, and it
-	// answers there, given the words as a channel's turn.
-	code, r := sendAt(t, c, d.base, found, api.Send{Text: "hello again"})
-	ch := r.Session
-	if code != 200 || ch == "" || ch == found {
-		t.Fatalf("spoken to: %d %+v", code, r)
+	// Spoken to: refused, nothing made, nothing written under its id.
+	before := len(sessionsAt(t, c, d.base))
+	var body string
+	if code := satAt(t, c, d.base, "message.create", map[string]any{"channel_id": found, "_data": map[string]any{"text": "hello again"}}, &body); code != http.StatusUnprocessableEntity || !strings.Contains(body, "no_such_channel") {
+		t.Fatalf("spoken to: %d %s", code, body)
 	}
-	said(ch, found, "ok: #", "hello again")
-	if a := agentAt(t, c, d.base, ch); a != found {
-		t.Errorf("the channel's agent is %s", a)
+	if code := satAt(t, c, d.base, "message.list", map[string]any{"channel_id": found}, &body); code != http.StatusUnprocessableEntity {
+		t.Errorf("its log: %d %s", code, body)
 	}
-	if s, ok := row(ch); !ok || !s.Bare || s.Cwd != work {
-		t.Errorf("the channel made for it: %+v", s)
+	if code := satAt(t, c, d.base, "channel.get", map[string]any{"channel_id": found}, &body); code != http.StatusUnprocessableEntity {
+		t.Errorf("as a channel: %d %s", code, body)
 	}
-	if s, ok := row(found); !ok || !s.Hosted || s.Spawned == nil || s.Spawned.Channel != ch {
-		t.Errorf("the session, its member: %+v %+v", s, s.Spawned)
+	if now := len(sessionsAt(t, c, d.base)); now != before {
+		t.Errorf("%d rows after, %d before", now, before)
 	}
-	if st.OwnChannel(found) != ch {
-		t.Errorf("the channel kept for it: %q", st.OwnChannel(found))
-	}
-	// Nothing is written under the session's own id.
 	if ms, err := st.ChannelMessages(found, 0, 0, 1000); err != nil || len(ms) != 0 {
 		t.Errorf("written under the session: %+v (%v)", ms, err)
 	}
-	// Spoken to again: the same channel.
-	if code, r := sendAt(t, c, d.base, found, api.Send{Text: "and once more"}); code != 200 || r.Session != ch {
-		t.Fatalf("spoken to again: %d %+v, the channel %s", code, r, ch)
+	var l satori.List[satori.Channel]
+	satAt(t, c, d.base, "channel.list", map[string]any{"_data": map[string]any{"all": true}}, &l)
+	for _, x := range l.Data {
+		if x.ID == found {
+			t.Errorf("listed as a channel")
+		}
 	}
-	said(ch, found, "ok: #", "and once more")
 
-	// No agent joins a session's own channel; a channel is no agent of another.
+	// No agent joins a session; a channel is no agent of another.
 	if code := post("/v1/internal/channels/"+found+"/members", `{"agent":"claude"}`); code != 400 {
 		t.Errorf("an agent added to a session: %d", code)
 	}
+	ch, _ := createAt(t, c, d.base, api.NewSession{Cwd: work})
 	other, _ := createAt(t, c, d.base, api.NewSession{Cwd: work})
 	if code := post("/v1/internal/channels/"+other+"/members", `{"session":"`+ch+`"}`); code != 400 {
 		t.Errorf("a channel added to a channel as an agent: %d", code)
 	}
+	// In a channel it is a member of, out of the archive, it answers there.
+	if code := satAt(t, c, d.base, "channel.update", map[string]any{"channel_id": found, "_data": map[string]any{"archived": false}}, nil); code != 200 {
+		t.Fatalf("out of the archive: %d", code)
+	}
+	if code := post("/v1/internal/channels/"+ch+"/members", `{"session":"`+found+`","nick":"old"}`); code != 200 {
+		t.Fatalf("joined: %d", code)
+	}
+	if code, r := sendAt(t, c, d.base, ch, api.Send{Text: "@old hello again"}); code != 200 {
+		t.Logf("DEBUG %d %+v", code, r)
+		t.Fatalf("said in its channel: %d", code)
+	}
+	said(ch, found, "ok: #", "hello again")
 
 	// Its own command goes to it in no channel: cleared, the session it goes on in is the
-	// channel's member in its place, and no other channel is made.
-	before := len(sessionsAt(t, c, d.base))
-	code, r = sendAt(t, c, d.base, found, api.Send{Text: "/clear"})
+	// channel's member in its place.
+	code, r := sendAt(t, c, d.base, found, api.Send{Text: "/clear"})
 	if code != 200 || !r.Command || r.Session == "" || r.Session == found || r.Session == ch {
 		t.Fatalf("cleared: %d %+v", code, r)
 	}
 	if a := agentAt(t, c, d.base, ch); a != r.Session {
 		t.Errorf("the channel's agent after the clear is %s, not %s", a, r.Session)
-	}
-	if now := len(sessionsAt(t, c, d.base)); now != before+1 {
-		t.Errorf("%d rows after the clear, %d before: one more, the new session", now, before)
 	}
 }

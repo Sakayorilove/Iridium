@@ -277,14 +277,14 @@ func TestTurnOverHTTP(t *testing.T) {
 	}
 	// An agent's ir in another session: its session is not in this channel, and it does not
 	// speak there (kumo, 2026-12-04; a letter from that session before), nor to the agent's
-	// session (no channel is made for an agent that speaks to a session).
-	for _, to := range []string{ch, id} {
+	// session (a session is no channel: 422).
+	for to, want := range map[string]int{ch: 403, id: 422} {
 		req, _ := http.NewRequest("POST", "http://ir/v1/message.create", strings.NewReader(`{"channel_id":"`+to+`","_data":{"text":"from a session"}}`))
 		req.Header.Set(HeaderAgent, "1")
 		req.Header.Set(HeaderSession, "caller-1")
 		req.Header.Set(satori.HeaderPlatform, "local")
 		req.Header.Set(satori.HeaderUser, "local")
-		if resp, err := uc.Do(req); err != nil || resp.StatusCode != 403 {
+		if resp, err := uc.Do(req); err != nil || resp.StatusCode != want {
 			t.Fatalf("an agent's send from another session to %s: %v %v", to, resp, err)
 		}
 	}

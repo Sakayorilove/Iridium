@@ -78,7 +78,7 @@ func TestMoveOwnWhich(t *testing.T) {
 		if ids[id] != "" {
 			moved = append(moved, id)
 		}
-		if got := s.OwnChannel(id); got != ids[id] {
+		if got := s.Kept("own:" + id); got != ids[id] {
 			t.Errorf("%s: kept as moved to %q, the report says %q", id, got, ids[id])
 		}
 	}

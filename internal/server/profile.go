@@ -52,15 +52,15 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 	s.roleRoutes(mux)
 }
 
-// hereOf is the channel c's agent is working for (called there), else its own session.
+// hereOf is the channel c's agent is working for (called there, and a member of it); "" none.
 func (s *Server) hereOf(c caller) string {
 	if c.session == "" {
 		return ""
 	}
-	if ch := s.route.Current(c.session); ch != "" && s.ch.Speaks(ch, c.session) {
+	if ch := s.route.Current(c.session); ch != "" && s.ch.In(ch, c.session) {
 		return ch
 	}
-	return c.session
+	return ""
 }
 
 // ---- faces drawn from a glyph ----
@@ -302,12 +302,12 @@ func (s *Server) personProfile(id string) (api.Profile, bool) {
 	return out, true
 }
 
-// shares: c is in a channel session id's agent is in (its own too), or is that agent.
+// shares: c is in a channel session id's agent is a member of, or is that agent.
 func (s *Server) shares(c caller, id string) bool {
 	if c.session == id || (c.Host() && !c.byAgent()) {
 		return true
 	}
-	for _, ch := range append([]string{id}, s.ch.In(id)...) {
+	for _, ch := range s.ch.Of(id) {
 		if st, err := s.ss.State(ch); err == nil && s.seenBy(c, st.Session) && s.inChannel(c, ch) == nil {
 			return true
 		}
@@ -479,11 +479,11 @@ func (s *Server) patchAgent(c caller, id, in string, p api.ProfilePatch) error {
 // channel of several it is in.
 func (s *Server) noteChannels(c caller, id, in string) []string {
 	for _, ch := range []string{in, s.hereOf(c)} {
-		if ch != "" && ch != id && s.ch.Speaks(ch, id) {
+		if ch != "" && s.ch.In(ch, id) {
 			return []string{ch}
 		}
 	}
-	return s.ch.In(id)
+	return s.ch.Of(id)
 }
 
 // patchChannel changes the card of channel ch as p says, for c.
@@ -520,7 +520,7 @@ func (s *Server) patchChannel(ctx context.Context, c caller, ch string, p api.Pr
 	if c.session != "" {
 		s.toldNow(c.session, "channel:"+ch, what...)
 	}
-	if _, is := s.ch.Own(ch); is {
+	if _, is := s.ch.Channel(ch); is {
 		s.profileNote(c, ch, "", "", what)
 	}
 	s.cardsChanged(len(faces) > 0)
@@ -694,13 +694,13 @@ func head(text string, n int) string {
 	return text
 }
 
-// selfChannels are the channels session id's agent is in, those it spoke in last first, at
-// most limit: when it last spoke there, who else spoke around then, the head of what it said.
+// selfChannels are the channels session id's agent is a member of, those it spoke in last first,
+// at most limit: when it last spoke there, who else spoke around then, the head of what it said.
 func (s *Server) selfChannels(id string, limit int) []api.MeChannel {
 	me := store.AgentMember(id)
 	var out []api.MeChannel
-	for _, ch := range append([]string{id}, s.ch.In(id)...) {
-		mc := api.MeChannel{Channel: ch, Name: s.channelName(ch), Own: ch == id}
+	for _, ch := range s.ch.Of(id) {
+		mc := api.MeChannel{Channel: ch, Name: s.channelName(ch)}
 		if seq := s.st.ChannelLastBy(ch, me); seq > 0 {
 			if m, ok := s.ch.Get(ch, seq); ok {
 				mc.At, mc.Last = m.At, head(m.Text, 60)
@@ -715,9 +715,6 @@ func (s *Server) selfChannels(id string, limit int) []api.MeChannel {
 					mc.With = append(mc.With, w)
 				}
 			}
-		}
-		if ch == id && mc.At == 0 {
-			continue // its own session, nothing said yet
 		}
 		out = append(out, mc)
 	}
@@ -864,8 +861,8 @@ func (s *Server) memoryDelete(w http.ResponseWriter, r *http.Request) {
 
 // ---- recall ----
 
-// recallChannels are the channels recall reads for session id's agent: its own, those it is
-// in, those of the contexts it had before; all: every channel c sees.
+// recallChannels are the channels recall reads for session id's agent: those it is a member
+// of; all: every channel c sees.
 func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bool) []string {
 	var out []string
 	add := func(ch string) {
@@ -874,7 +871,7 @@ func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bo
 		}
 	}
 	if id != "" {
-		for _, ch := range s.ch.In(id) {
+		for _, ch := range s.ch.Of(id) {
 			add(ch)
 		}
 	}
@@ -882,7 +879,7 @@ func (s *Server) recallChannels(ctx context.Context, c caller, id string, all bo
 		if list, err := s.m.List(ctx); err == nil {
 			for _, ss := range list {
 				// A session is no channel: its words are in those that called it (docs/route.md).
-				if _, own := s.ch.Own(ss.ID); own && s.seenBy(c, ss) {
+				if _, is := s.ch.Channel(ss.ID); is && s.seenBy(c, ss) {
 					add(ss.ID)
 				}
 			}
@@ -946,13 +943,13 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 }
 
 // saidBy are the last things member said in the channels c sees: an agent's (session id: the
-// channels it is in), a person's (the channels c's agent is in, else none).
+// channels it is a member of), a person's (the channels c's agent is a member of, else none).
 func (s *Server) saidBy(c caller, member, id string) []api.RecallHit {
 	var chs []string
 	if id != "" {
-		chs = s.ch.In(id)
+		chs = s.ch.Of(id)
 	} else if c.session != "" {
-		chs = s.ch.In(c.session)
+		chs = s.ch.Of(c.session)
 	}
 	var out []api.RecallHit
 	for _, ch := range chs {
@@ -1007,7 +1004,7 @@ func (s *Server) cardOf(key, name string) card {
 // ("channel:<id>"), each agent's (its member).
 func (s *Server) cardsIn(ch string) map[string]card {
 	out := map[string]card{}
-	if _, own := s.ch.Own(ch); own {
+	if _, own := s.ch.Channel(ch); own {
 		out["channel:"+ch] = s.cardOf(s.roomKey(ch), s.channelName(ch))
 	} else {
 		out["channel:"+ch] = card{Name: s.channelName(ch)}
@@ -1082,7 +1079,7 @@ func (s *Server) profileChanges(ch, to string) []ProfileChange {
 // toldNow: session's agent changed what of the card key ("agent:<id>", "channel:<id>") itself:
 // it is as if told of those fields, in every channel where it was told of the cards.
 func (s *Server) toldNow(session, key string, what ...string) {
-	for _, ch := range append([]string{session}, s.ch.In(session)...) {
+	for _, ch := range s.ch.Of(session) {
 		told := s.st.ProfileTold(session, ch)
 		var was map[string]card
 		if told == "" || json.Unmarshal([]byte(told), &was) != nil {

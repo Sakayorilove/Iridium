@@ -125,7 +125,7 @@ func TestSatoriOnSocket(t *testing.T) {
 	var st api.SessionState
 	// A channel's name is its row's title.
 	l.want(200, "socket", "GET", "/v1/internal/sessions/"+made, nil, &st)
-	if c, _ := l.s.ch.Own(made); st.Title != "Mine" || c.Name != "Mine" {
+	if c, _ := l.s.ch.Channel(made); st.Title != "Mine" || c.Name != "Mine" {
 		t.Fatalf("name: %q %q", st.Title, c.Name)
 	}
 	l.irSatori("socket", "local/local", "channel.update", map[string]any{"channel_id": agent, "data": map[string]any{"name": "Mine too"}}, nil)

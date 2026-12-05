@@ -326,18 +326,18 @@ func (s *Server) seenBy(c caller, st api.Session) bool {
 	return s.nonGuest(c) || s.enters(c, st.ID, guild) || s.fellow(c, st.ID)
 }
 
-// fellow: c is a session's agent, and id is a channel it is in or the session of an agent in one
-// with it (kumo, 2026-11-18: an agent at another computer read neither the channel it was called
+// fellow: c is a session's agent, and id is a channel it is a member of or the session of an
+// agent that is a member of one with it (kumo, 2026-11-18: an agent at another computer read neither the channel it was called
 // in nor those it works with there). Seeing only.
 func (s *Server) fellow(c caller, id string) bool {
 	me := c.session
 	if me == "" || s.ch == nil {
 		return false
 	}
-	if s.ch.Speaks(id, me) {
+	if s.ch.In(id, me) {
 		return true
 	}
-	return slices.ContainsFunc(append([]string{me}, s.ch.In(me)...), func(ch string) bool { return s.ch.Speaks(ch, id) })
+	return slices.ContainsFunc(s.ch.Of(me), func(ch string) bool { return s.ch.In(ch, id) })
 }
 
 var errNoSession = fmt.Errorf("%w", session.ErrNotFound)

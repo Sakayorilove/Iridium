@@ -80,7 +80,7 @@ func (w *ws) eventOf(typ string) Event {
 // who only reads may not; an ask or Iridium's line is not taken back.
 func TestRecall(t *testing.T) {
 	r, f := newActsRig(t)
-	r.f.addSession("s1", 0)
+	r.channel("s1")
 	ss := r.f.sessions["s1"].Session
 	one := r.s.Input(ss, "in-1", "oops", User{ID: "u1", Name: "Alice"}, "app1")
 	two := r.s.Input(ss, "in-2", "fine", User{ID: "u1", Name: "Alice"}, "app1")
@@ -141,7 +141,7 @@ func TestRecall(t *testing.T) {
 // emoji each; who reads only may not.
 func TestReactions(t *testing.T) {
 	r, f := newActsRig(t)
-	r.f.addSession("s1", 0)
+	r.channel("s1")
 	ss := r.f.sessions["s1"].Session
 	r.s.Input(ss, "in-1", "ship it", User{ID: "u1", Name: "Alice"}, "app1")
 	w := r.dial(nil)
