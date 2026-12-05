@@ -103,10 +103,11 @@ func (m *Manager) Told(id string) (title, cwd, machine string) {
 	return title, h.meta.Cwd, h.meta.Machine
 }
 
-// HasIR: session id's agent has an ir that reaches Iridium: one Iridium hosts.
+// HasIR: session id's agent has an ir that reaches Iridium: one Iridium hosts. Not one another
+// Iridium runs (agents.Link): its ir reaches that Iridium, where this channel is not.
 func (m *Manager) HasIR(id string) bool {
-	_, err := m.get(id)
-	return err == nil
+	h, err := m.get(id)
+	return err == nil && h.meta.Agent != agents.Link
 }
 
 // SetBare has all list the channels that are no session's (docs/channels.md), each as a session
