@@ -288,7 +288,8 @@ func (s *Server) homeOf(id string) string {
 // that of the call the turn answers (route.Router.Of), where its agent is in it still; "" none.
 func (s *Server) routeOf(id, turn string) string {
 	c, ok := s.route.Of(id, turn, func() []string { return s.tasksOf(id) })
-	if !ok || !s.ch.In(c.Channel, id) {
+	// Another Iridium's call (c.Ir): that Iridium writes its words, in its channel.
+	if !ok || c.Ir != "" || !s.ch.In(c.Channel, id) {
 		return ""
 	}
 	return c.Channel
@@ -325,7 +326,7 @@ func (s *Server) closeCalls(id string, over []route.Call) {
 		by, stopped = s.stoppedBy.LoadAndDelete(id)
 	}
 	for _, c := range over {
-		if c.Spoke || done[c.Channel] || !s.ch.In(c.Channel, id) {
+		if c.Spoke || c.Ir != "" || done[c.Channel] || !s.ch.In(c.Channel, id) {
 			continue
 		}
 		done[c.Channel] = true
@@ -365,7 +366,7 @@ func (s *Server) tellSilent(by, id, nick string, c route.Call) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if _, _, err := s.ss.SendAs(ctx, by, session.NewInputID(), in.String(), session.From(gate.HostID, "Iridium"), true); err != nil {
+	if _, _, err := s.ss.SendAs(ctx, by, session.NewInputID(), in.String(), session.FromTag(session.From(gate.HostID, "Iridium")), true); err != nil {
 		s.logf("server: channel %s: telling %s that %s said nothing: %v", c.Channel, by, id, err)
 	}
 }
@@ -2524,7 +2525,7 @@ func (s *Server) deliverAs(ctx context.Context, ch, to string, seq int64, said, 
 	if err != nil {
 		s.logf("server: channel %s: keeping the call of %s: %v", ch, to, err)
 	}
-	_, queued, err := s.ss.SendAs(ctx, to, id, in.String(), from, steer, images...)
+	_, queued, err := s.ss.SendAs(ctx, to, id, in.String(), session.Call{Channel: ch, Seq: seq, From: from}, steer, images...)
 	if err != nil {
 		s.route.Drop(call)
 		s.unnoteInput(id)

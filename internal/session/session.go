@@ -433,7 +433,7 @@ func (m *Manager) create(ctx context.Context, req api.NewSession, from, name str
 		return mt.ID, err
 	}
 	if strings.TrimSpace(req.Text) != "" {
-		if _, _, err := m.SendAs(ctx, mt.ID, req.Input, req.Text, from, false); err != nil {
+		if _, _, err := m.SendAs(ctx, mt.ID, req.Input, req.Text, FromTag(from), false); err != nil {
 			return mt.ID, err
 		}
 	}

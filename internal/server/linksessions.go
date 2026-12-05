@@ -121,6 +121,9 @@ func (p linkPeer) Owns(id string) bool {
 
 func (p linkPeer) From() string { return "link" }
 
+// Ir: B as a call's Ir here (session.Call): the link's ID.
+func (p linkPeer) Ir() string { return p.l.ID }
+
 // Alias: a session B named by its own ID before 0.2.108 is the one made here for it then.
 func (p linkPeer) Alias(id string) string {
 	if here := p.s.st.Kept(drivesKey(p.whose(), id)); here != "" {

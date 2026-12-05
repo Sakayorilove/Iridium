@@ -56,7 +56,7 @@ func (s *Server) missed(id string) {
 	unlock := s.chain.lock(id)
 	c, ok := s.route.Missed(id)
 	unlock()
-	if ok && s.ch.In(c.Channel, id) {
+	if ok && c.Ir == "" && s.ch.In(c.Channel, id) {
 		if text, to, ok := s.lastSaidSince(id, c.Line); ok && !s.saidThere(c.Channel, id, text) {
 			s.logf("server: channel %s: %s's reply to #%d, written while nobody listened, said now", c.Channel, id, c.Seq)
 			from := s.route.Spoke(id, "", c.Channel, to)

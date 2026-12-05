@@ -7,8 +7,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/files"
+	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
@@ -52,6 +54,28 @@ func (l localSessions) File(ctx context.Context, id, ref string) (api.FileRef, [
 }
 
 var _ sessions.Sessions = localSessions{}
+
+// SendAs gives a session here text for call. A call of another Iridium (call.Ir: a link here
+// whose Iridium runs no session of its own here but drives this one) is kept as this Iridium's
+// call too (route.Call with its Ir): the turn that takes it is that Iridium's, and its agent's
+// ir goes there. Its words are written there, by that Iridium (no channel here is call.Channel).
+func (l localSessions) SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (string, bool, error) {
+	if call.Ir == "" || want == "" {
+		return l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
+	}
+	s := l.s
+	// As a channel's call here (deliverAs): its turn's end is not looked at between.
+	defer s.chain.lock(id)()
+	c, err := s.route.Add(route.Call{Session: id, Input: want, Ir: call.Ir, Channel: call.Channel, Seq: call.Seq})
+	if err != nil {
+		s.logf("server: %s: keeping the call of %s from %s: %v", id, call.Channel, call.Ir, err)
+	}
+	input, queued, err := l.Manager.SendAs(ctx, id, want, text, call, steer, images...)
+	if err != nil && c.ID != 0 {
+		s.route.Drop(c)
+	}
+	return input, queued, err
+}
 
 // Quota is the account session id's agent runs under here: the one of its kind read last.
 func (l localSessions) Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error) {

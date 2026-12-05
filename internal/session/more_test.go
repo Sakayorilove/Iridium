@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -578,7 +579,7 @@ func TestSendAsOnce(t *testing.T) {
 	r.waitState(id, "the first turn", func(s *api.SessionState) bool { return said(s, "ok: one") && s.Status == api.StatusIdle })
 	const want = "0b6c1f7e-3a54-4d2b-9a8e-5f1c2d3e4f50"
 	for i := range 2 {
-		in, queued, err := r.m.SendAs(bg, id, want, "two", "网页", false)
+		in, queued, err := r.m.SendAs(bg, id, want, "two", FromTag("网页"), false)
 		if err != nil || in != want || queued {
 			t.Fatalf("send %d: %q queued %v: %v", i, in, queued, err)
 		}
@@ -596,11 +597,11 @@ func TestSendAsOnce(t *testing.T) {
 	if n != 1 {
 		t.Errorf("two written %d times", n)
 	}
-	if _, _, err := r.m.SendAs(bg, id, "not-a-uuid", "three", "网页", false); !errors.Is(err, ErrBadRequest) {
+	if _, _, err := r.m.SendAs(bg, id, "not-a-uuid", "three", FromTag("网页"), false); !errors.Is(err, ErrBadRequest) {
 		t.Errorf("a bad id: %v", err)
 	}
 	other, _ := r.m.Create(bg, api.NewSession{Cwd: r.cwd}, "网页")
-	if _, _, err := r.m.SendAs(bg, other, want, "two", "网页", false); !errors.Is(err, ErrBadRequest) {
+	if _, _, err := r.m.SendAs(bg, other, want, "two", FromTag("网页"), false); !errors.Is(err, ErrBadRequest) {
 		t.Errorf("another session's id: %v", err)
 	}
 }
@@ -685,5 +686,16 @@ func TestStopPressed(t *testing.T) {
 	h.live = false
 	if h.stopPending() {
 		t.Fatal("pending once ended")
+	}
+}
+
+// A Call is read from an Iridium before 0.2.110 too, which sends its from alone.
+func TestCallJSON(t *testing.T) {
+	var c Call
+	if err := json.Unmarshal([]byte(`"网页"`), &c); err != nil || c != (Call{From: "网页"}) {
+		t.Fatalf("old: %+v %v", c, err)
+	}
+	if err := json.Unmarshal([]byte(`{"ir":"l","channel":"c","seq":3,"from":"f"}`), &c); err != nil || c != (Call{Ir: "l", Channel: "c", Seq: 3, From: "f"}) {
+		t.Fatalf("new: %+v %v", c, err)
 	}
 }

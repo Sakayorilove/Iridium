@@ -140,8 +140,22 @@ func TestFarMember(t *testing.T) {
 	if _, err := a.s.m.State(far); err != nil {
 		t.Fatalf("none at A: %v", err)
 	}
+	// A keeps B's call as its own too: the turn that took it is B's (route.Call.Ir).
+	turns := make(chan string, 4)
+	a.s.ss.Watch(func(n session.Notice) {
+		if n.Session == far && n.Kind == session.NoticeTaken {
+			turns <- n.Turn
+		}
+	})
 	b.send("web", ch, api.Send{Text: "@" + nick + " ping"})
 	b.waitSaid("web", ch, "@"+nick, "ok:", "ping")
+	cs, err := a.s.st.TurnCalls(far, <-turns)
+	if err != nil || len(cs) != 1 || cs[0].Ir == "" || cs[0].Channel != ch || cs[0].Seq == 0 {
+		t.Fatalf("A's call: %+v %v", cs, err)
+	}
+	if ls := a.s.links.List(); len(ls) != 1 || cs[0].Ir != ls[0].ID {
+		t.Fatalf("not B's link: %q", cs[0].Ir)
+	}
 	// A file it names is asked of A, never looked for here.
 	b.want(422, "web", "GET", "/v1/internal/sessions/"+far+"/files/nope", nil, nil)
 	// Out of the channel: A is told, and it is forgotten here.

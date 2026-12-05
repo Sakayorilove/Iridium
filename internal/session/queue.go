@@ -42,7 +42,7 @@ func (m *Manager) SendImages(ctx context.Context, id, text, from string, images 
 // A session found on disk is taken up first. A queued message's images wait in memory only: after
 // a restart it goes with its text, which names their files.
 func (m *Manager) SendWith(ctx context.Context, id, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error) {
-	return m.SendAs(ctx, id, "", text, from, steer, images...)
+	return m.SendAs(ctx, id, "", text, FromTag(from), steer, images...)
 }
 
 // inputID is what an input id a sender chooses looks like: a UUID, as Claude takes it.
@@ -51,7 +51,8 @@ var inputID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // SendAs is SendWith under the input id the sender chose (a UUID; "": one is made). The same id
 // sent again is the same message: it is not written twice, what became of it is answered (a
 // sender that lost the answer tries again safely). One whose writing failed may go again.
-func (m *Manager) SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error) {
+func (m *Manager) SendAs(ctx context.Context, id, want, text string, call Call, steer bool, images ...agent.Image) (input string, queued bool, err error) {
+	from := call.From
 	if want != "" && !inputID.MatchString(want) {
 		return "", false, fmt.Errorf("%w: an input id is a lowercase UUID", ErrBadRequest)
 	}

@@ -403,14 +403,17 @@ func (r *Remote) File(ctx context.Context, id, ref string) (f api.FileRef, b []b
 	err = r.call(ctx, "File", []any{&f, &b}, id, ref)
 	return
 }
-func (r *Remote) SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error) {
-	err = r.call(ctx, "SendAs", []any{&input, &queued}, id, want, text, from, steer, images)
+func (r *Remote) SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (input string, queued bool, err error) {
+	// The Iridium it runs at names this one itself (Peer.Ir); an Iridium before 0.2.110 takes
+	// the call's place as its from, which it sets anew anyway.
+	call.Ir = ""
+	err = r.call(ctx, "SendAs", []any{&input, &queued}, id, want, text, call, steer, images)
 	if err == nil && input != "" {
 		r.mu.Lock()
 		if len(r.from) > 1000 {
 			clear(r.from)
 		}
-		r.from[input] = from
+		r.from[input] = call.From
 		r.mu.Unlock()
 	}
 	return

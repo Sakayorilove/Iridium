@@ -36,7 +36,9 @@ type Sessions interface {
 	Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error)
 
 	// Speaking to it, its queue, its turn.
-	SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error)
+	// SendAs gives it text under input id want ("": one is made) for call: the channel's message
+	// that woke it and where (session.Call; its From the words' source tag).
+	SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (input string, queued bool, err error)
 	SendIfRunning(ctx context.Context, id, want string, line assemble.Injection) (bool, error)
 	EditQueued(id, input, text string) error
 	DeleteQueued(id, input string) error

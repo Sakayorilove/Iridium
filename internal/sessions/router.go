@@ -147,8 +147,8 @@ func (r *Router) SessionPresets(ctx context.Context, id string) (api.Presets, er
 func (r *Router) File(ctx context.Context, id, ref string) (api.FileRef, []byte, error) {
 	return r.at(id).File(ctx, id, ref)
 }
-func (r *Router) SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (string, bool, error) {
-	return r.at(id).SendAs(ctx, id, want, text, from, steer, images...)
+func (r *Router) SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (string, bool, error) {
+	return r.at(id).SendAs(ctx, id, want, text, call, steer, images...)
 }
 func (r *Router) SendIfRunning(ctx context.Context, id, want string, line assemble.Injection) (bool, error) {
 	return r.at(id).SendIfRunning(ctx, id, want, line)

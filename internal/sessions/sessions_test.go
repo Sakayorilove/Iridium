@@ -57,6 +57,7 @@ type fake struct {
 	effort   string
 	sent     []string
 	images   int
+	call     session.Call
 	line     string
 	watch    []func(session.Notice)
 }
@@ -73,10 +74,11 @@ func (f *fake) SetEffort(ctx context.Context, id, e string) error {
 	f.effort = e
 	return nil
 }
-func (f *fake) SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (string, bool, error) {
+func (f *fake) SendAs(ctx context.Context, id, want, text string, call session.Call, steer bool, images ...agent.Image) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, text)
+	f.call = call
 	f.images = len(images)
 	return want, true, nil
 }
@@ -111,6 +113,7 @@ func (p peer) Choices(ctx context.Context, login string) (api.AgentChoices, erro
 	return api.AgentChoices{Models: []api.Model{{Value: "opus"}}, Efforts: []string{"high"}}, nil
 }
 func (p peer) From() string           { return "link" }
+func (p peer) Ir() string             { return "l1" }
 func (p peer) Alias(id string) string { return id }
 
 func TestRemote(t *testing.T) {
@@ -168,8 +171,13 @@ func TestRemote(t *testing.T) {
 		t.Fatalf("quota: %+v %v", q, err)
 	}
 	// Variadic and an Injection cross whole.
-	if in, q, err := r.SendAs(ctx, id, "i1", "hi", "x", false, agent.Image{MediaType: "image/png", Data: []byte{1}}); err != nil || in != "i1" || !q || local.images != 1 {
+	// The call crosses: its channel and message as B says, its source and Iridium as A names B.
+	call := session.Call{Ir: "forged", Channel: "c1", Seq: 7, From: "x"}
+	if in, q, err := r.SendAs(ctx, id, "i1", "hi", call, false, agent.Image{MediaType: "image/png", Data: []byte{1}}); err != nil || in != "i1" || !q || local.images != 1 {
 		t.Fatalf("send: %q %v %v %d", in, q, err, local.images)
+	}
+	if want := (session.Call{Ir: "l1", Channel: "c1", Seq: 7, From: "link"}); local.call != want {
+		t.Fatalf("call: %+v", local.call)
 	}
 	if ok, err := r.SendIfRunning(ctx, id, "i2", assemble.Input("line")); err != nil || !ok || local.line != "line" {
 		t.Fatalf("line: %v %v %q", ok, err, local.line)
