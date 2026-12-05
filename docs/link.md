@@ -88,12 +88,19 @@ M 里 agent 的提问（提问、计划、要批的一步）也带到 C：
 - 名字不用网址：这台在对方那里叫建 Link 的人的名字，对方在这里叫点允许的人的名字（`PairState.name`）；没有人名（本机窗口、`ir`）时用机器名。
 - 界面：管理页 Link 组只放 Iridium，Bot 在 Satori 组；共享哪些 Agent 的那一栏标题是「共享」，每行打勾，默认不勾；请求详情页也有这一栏；频道 + 面板顶上每个连上的 Iridium 一个标签，下面直接是它共享的 Agent。
 
-## 座位
+## 无转发（在做，kumo 2026-12-05 定；做完后本文件“对应”“实时”“B 那边”三节和 `internal/link` 的镜像频道整个删掉）
 
-把别的 Iridium 的 agent 加进频道，和加本机的一样：可以加多个，各有称呼和唤醒（kumo，2026-12-05）。
+别的 Iridium 的 agent 加进频道，和本机的 agent 是同一种成员：频道所在的 Iridium（下称 B）有它的会话，成员 ID 是 `agent:<会话ID>`，称呼、唤醒、标题、消息、上下文拼装全用本机 agent 那一套代码，不另写。跑 agent 的那台（下称 A）只做驱动：进程、权限规则、模型、用量、会话记录在 A。A 上不建频道，不存 B 的消息，不改写 @。
 
-- B 的频道加一个：`POST /v1/internal/channels/{id}/far {app, login, nick, wake}`。B 给那个应用建一个登录 `<共享的登录>~<6 位>[~all|~u<人的 8 位>]`（已批准，头像照原登录），写进频道的人，频道里记一条加入。移出：`DELETE /v1/internal/channels/{id}/far/{app}/{login}`，登录一并删掉。
-- A 收到带这种登录的事件时按 `~` 前的那个共享项对待，每个座位一个自己的镜像会话；`~all` 是任何成员发言都叫起，`~u…` 是那个人发言就叫起（A 在转给会话的话前面补一个对它的 @），不带就只认 @。
-- A 连上后 `POST /v1/internal/me/far` 告诉 B 自己认得座位；B 没收到的（旧版）加不了，回 409 `far_old`，网页写“对方版本过旧”。
-- 应用的 `shares` 是对方共享的登录（配对时定的），`far` 是它认不认得座位。成员列表里座位排在 agent 里；别的 Iridium 的登录不再作为“人”列出。
-- 入口：频道顶栏的 +，一页（`web/src/chat/channel/addpage.tsx`）：左边是来源（本机、每个 Link、Satori），右边是可加的和它的设置。
+接在驱动这一层（`agent.Driver`），不接在频道这一层：
+
+- B 的会话是一个普通的托管会话，agent 种类是 `link`（`internal/agent/far`，名字待改）。它的“进程”是本机的 `iridium link-agent <会话>`：标准输入收命令行，标准输出出事件行，由 hold 照常托管，所以重启接续、回放、排队都不用改。
+- 行的格式是 `internal/agent/wire`：一行一个 JSON。A→B 是 `agent.Event`（`{"t":"TextDelta","e":{…}}`，全部事件类型，含 `Record`：B 的会话记录靠它，不读磁盘）；B→A 是命令（`send`、`interrupt`、`answer`、`model`、`mode`）。
+- `link-agent` 进程连本机守护进程的 socket；守护进程把这个会话的行和 A 对接。A 在 Link 连上后另拨一条 WebSocket 到 B（`/v1/internal/link/agents`，带应用 TOKEN），一条连接上按会话 ID 分帧：`{s, open}`、`{s, line}`、`{s, close}`。
+- A 这边：收到 `open {共享的登录, 会话ID?, 称呼}` 就按那个共享项（角色或种类）新建或接上 A 自己的一个真会话，不放进任何频道；把它的 `agent.Event`（`session.Manager` 的 `OnEvent`）编码成行发给 B；B 来的命令调 `Send`、`Interrupt`、`Answer`。这些会话不进侧边栏，列在 Link 页那台 Iridium 下面（标题“会话”）。
+- 加入：B 的 `POST /v1/internal/channels/{id}/members {agent:"link", app, login, nick?, on?}`，和加本机 agent 同一条路由。移出也同。
+- 审批和提问：A 的 `AskOpen` 事件到 B，B 照本机 agent 画卡片，叫起它的人在 B 的频道里答，答案作为 `answer` 命令回 A。
+- 不兼容旧版：对方没有 `/v1/internal/link/agents` 时显示“对方版本过旧”。
+- 现有的镜像频道归档。v0.2.101 里临时给登录另造身份的做法（`internal/link/seat.go`、`internal/server/far.go`、`…/channels/{id}/far`、`me/far`）随这一版删除，不要再用。
+
+进度：`wire` 和 `far` 驱动已写；A 的对接、B 的守护进程对接和 WebSocket、`link-agent` 子命令、成员路由、网页添加页改走成员路由、Link 页的“会话”、连上之后改共享，未做。
