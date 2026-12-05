@@ -1,6 +1,7 @@
 package term
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -56,6 +57,7 @@ type Info struct {
 	Line     string // the command line it runs; "": a person's shell
 	Cwd      string
 	By       string // who opened it, as shown
+	Opener   string // who opened it: the gate ID of the login (or app) it was, or its agent's turn was for
 	Session  string // the agent's session that opened it; "": a person did
 	Channel  string // the channel it was opened from, or its agent was working for; "": none
 	Started  time.Time
@@ -77,8 +79,11 @@ type Terminal struct {
 	active time.Time // when it last wrote, or was last typed to
 	// ver grows with everything written and typed; seen is what each reader (an agent's session)
 	// last read it at: one that types must have read the screen as it is (Type).
-	ver    int64
-	seen   map[string]int64
+	ver  int64
+	seen map[string]int64
+	// typed: who pressed Enter in it and when, the last typedMax (WhoTyped): the CLI an agent runs
+	// in it is counted to whoever gave it its prompt (internal/cliusage).
+	typed  []Typing
 	change chan struct{} // closed at each change, and made anew
 	done   chan struct{} // closed at its end
 }
@@ -186,13 +191,68 @@ func (t *Terminal) Read(from int64) (p []byte, next int64, cut bool, more <-chan
 	return append([]byte(nil), t.raw[from-t.base:]...), end, cut, t.change
 }
 
-// Typed is a person's typing (or a page's): written to the program as it is. Agents' readings of
-// the screen are stale from now, whatever the program does with it.
-func (t *Terminal) Typed(p []byte) error {
+// Typing is one Enter typed into a terminal: who typed it, when, and whether by an agent (ir sh
+// <id> -- …) rather than by hand.
+type Typing struct {
+	Who   string // a gate ID: the login (or app) typing, or the one its agent's turn is for
+	At    time.Time
+	Agent bool
+}
+
+// typedMax: the most Enters a terminal remembers; typedSlack: how long after an Enter what it sent
+// may be written down with an earlier time (WhoTyped).
+const (
+	typedMax   = 256
+	typedSlack = 2 * time.Second
+)
+
+// noteLocked remembers who typed p if it has an Enter in it: a line given to the program. t.mu held.
+func (t *Terminal) noteLocked(who string, p []byte, agent bool) {
+	if who == "" || !bytes.ContainsAny(p, "\r\n") {
+		return
+	}
+	if len(t.typed) >= typedMax {
+		t.typed = append(t.typed[:0], t.typed[len(t.typed)-typedMax+1:]...)
+	}
+	t.typed = append(t.typed, Typing{Who: who, At: time.Now(), Agent: agent})
+}
+
+// WhoTyped is the last Enter typed into the terminal at or before at (give or take typedSlack:
+// a line is written down a moment after the Enter that sent it); false when none was.
+func (t *Terminal) WhoTyped(at time.Time) (Typing, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	limit := at.Add(typedSlack)
+	for i := len(t.typed) - 1; i >= 0; i-- {
+		if !t.typed[i].At.After(limit) {
+			return t.typed[i], true
+		}
+	}
+	return Typing{}, false
+}
+
+// Pid is the process of its program, where it runs on this computer; 0 elsewhere or before it starts.
+func (t *Terminal) Pid() int {
+	t.mu.Lock()
+	be := t.be
+	t.mu.Unlock()
+	if p, ok := be.(interface{ Pid() int }); ok {
+		return p.Pid()
+	}
+	return 0
+}
+
+// Typed is a person's typing (or a page's), by who (a gate ID; "" not known): written to the
+// program as it is. Agents' readings of the screen are stale from now, whatever the program does
+// with it.
+func (t *Terminal) Typed(p []byte, who string) error {
 	t.mu.Lock()
 	be, ended := t.be, t.ended
 	t.ver++
 	t.active = time.Now()
+	if !ended {
+		t.noteLocked(who, p, false)
+	}
 	t.mu.Unlock()
 	if ended || be == nil {
 		return ErrEnded
@@ -200,10 +260,11 @@ func (t *Terminal) Typed(p []byte) error {
 	return be.Write(p)
 }
 
-// Type is an agent's typing, as reader: done only if reader has read the screen as it is now
-// (Screen, or a Type that was done); else nothing is typed (ok false), the terminal having
-// changed since, by its program or by somebody else's typing: the caller reads it again first.
-func (t *Terminal) Type(reader string, p []byte) (ok bool, err error) {
+// Type is an agent's typing, as reader, for who (the gate ID its turn is for): done only if reader
+// has read the screen as it is now (Screen, or a Type that was done); else nothing is typed (ok
+// false), the terminal having changed since, by its program or by somebody else's typing: the
+// caller reads it again first.
+func (t *Terminal) Type(reader, who string, p []byte) (ok bool, err error) {
 	t.mu.Lock()
 	if t.ended || t.be == nil {
 		t.mu.Unlock()
@@ -218,6 +279,7 @@ func (t *Terminal) Type(reader string, p []byte) (ok bool, err error) {
 	// Its own typing leaves its reading good, and makes every other's stale.
 	t.ver++
 	t.seen[reader] = t.ver
+	t.noteLocked(who, p, true)
 	t.mu.Unlock()
 	return true, be.Write(p)
 }

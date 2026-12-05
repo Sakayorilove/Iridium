@@ -111,7 +111,7 @@ func (e *Executor) termOpen(c *wire.Conn, p wire.TermOpen) (any, error) {
 		return nil, &wire.Error{Code: wire.CodeExists, Message: p.Term}
 	}
 	e.mu.Unlock()
-	env := term.Env(startEnv(helloEnv(e.o.Env), e.o.Env), p.Agent)
+	env := term.Env(startEnv(helloEnv(e.o.Env), e.o.Env), p.Term, p.Agent)
 	cwd := p.Cwd
 	if cwd == "" {
 		if cwd = e.o.Home; cwd == "" {

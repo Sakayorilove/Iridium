@@ -1035,6 +1035,7 @@ export const en: Dict = {
   "usage.model": "Model",
   "usage.modelsOf": "{name}'s models",
   "usage.colHit": "Hits",
+  "usage.cli": "Terminal",
   "toast.undo": "Undo",
   "app.title": "Iridium app",
   "app.downloading": "Downloading",

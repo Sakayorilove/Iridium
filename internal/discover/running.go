@@ -110,11 +110,15 @@ func (x *Index) scanProcs() {
 		}
 	}
 	hosts := x.hostPIDs()
+	termPIDs, onCLI := x.cliHooks()
 	found := map[string]running{}
 	for pid, p := range all {
 		for _, s := range p.sessions {
 			r := running{pid: pid, start: p.st.Start, agent: api.Agent(p.agent), name: p.name, needs: p.needs}
 			env := launchEnv(x.o.Procs.Environ(pid))
+			if onCLI != nil {
+				r.term = termOf(pid, env, all, termPIDs)
+			}
 			own := env["IRIDIUM_SESSION"]
 			// A hosted Codex runs its thread under Iridium's id for the session.
 			mine := own != "" && own != s && x.aliasOf(own) == s
@@ -142,7 +146,16 @@ func (x *Index) scanProcs() {
 		}
 	}
 	x.mu.Lock()
-	defer x.mu.Unlock()
+	var clis []CLI
+	if onCLI != nil {
+		clis = x.clisLocked(found, all)
+	}
+	defer func() {
+		x.mu.Unlock()
+		if onCLI != nil {
+			onCLI(clis)
+		}
+	}()
 	for s, r := range found {
 		if old, ok := x.running[s]; !ok || old != r {
 			x.changed[s] = true

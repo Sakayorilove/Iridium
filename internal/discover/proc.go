@@ -181,13 +181,19 @@ func (p ProcFS) Files(pid int) []string {
 // their values are never logged.
 var launchVars = agents.SessionVars()
 
-// launchEnv picks launchVars out of env.
+// envTerm names the web terminal a process runs in (term.EnvTerm).
+const envTerm = "IRIDIUM_TERM"
+
+// launchEnv picks launchVars, and envTerm, out of env.
 func launchEnv(env []string) map[string]string {
 	out := map[string]string{}
 	for _, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || v == "" {
 			continue
+		}
+		if k == envTerm {
+			out[k] = v
 		}
 		for _, want := range launchVars {
 			if k == want {

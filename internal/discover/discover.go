@@ -109,6 +109,7 @@ type running struct {
 	ours     bool   // Iridium hosts it: IRIDIUM_SESSION is its own id; or a local executor's own process (Hub.LocalPIDs) holds it
 	name     string // Claude: the name the user gave it
 	needs    string // Claude: what it waits on you for in its terminal, if it does
+	term     string // the web terminal it runs in (IRIDIUM_TERM, else a terminal's process above it); "" none
 }
 
 type Index struct {
@@ -136,6 +137,11 @@ type Index struct {
 
 	aliasMu sync.Mutex
 	alias   func(hosted string) string
+
+	// The web terminals' CLI agents (SetCLI): the terminals' processes, and who is told of them.
+	cliMu    sync.Mutex
+	termPIDs func() map[int]string
+	onCLI    func([]CLI)
 
 	flatMu sync.Mutex
 	flat   map[string]bool // the folders of groups split (SplitWorkspace), as rootsOf last read them

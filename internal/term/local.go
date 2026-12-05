@@ -32,26 +32,31 @@ func Argv(env []string, line string) []string {
 	return []string{sh, "-l"}
 }
 
-// Env is env for a program in a terminal: TERM says what the terminal is; for an agent's command
-// line, nothing pages (a pager would wait for keys nobody types).
-func Env(env []string, agent bool) []string {
-	set := map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor"}
+// Env is env for a program in terminal id: TERM says what the terminal is, IRIDIUM_TERM which one
+// it is (a CLI agent run in it is counted to who typed to it, internal/cliusage); for an agent's
+// command line, nothing pages (a pager would wait for keys nobody types).
+func Env(env []string, id string, agent bool) []string {
+	set := map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor", EnvTerm: id}
 	if agent {
 		set["PAGER"], set["GIT_PAGER"], set["MANPAGER"] = "cat", "cat", "cat"
 	}
 	out := make([]string, 0, len(env)+len(set))
 	for _, kv := range env {
-		if k, _, _ := strings.Cut(kv, "="); set[k] == "" {
+		// One it inherited is not this terminal's.
+		if k, _, _ := strings.Cut(kv, "="); set[k] == "" && k != EnvTerm {
 			out = append(out, kv)
 		}
 	}
-	for _, k := range []string{"TERM", "COLORTERM", "PAGER", "GIT_PAGER", "MANPAGER"} {
+	for _, k := range []string{"TERM", "COLORTERM", EnvTerm, "PAGER", "GIT_PAGER", "MANPAGER"} {
 		if v := set[k]; v != "" {
 			out = append(out, k+"="+v)
 		}
 	}
 	return out
 }
+
+// EnvTerm names, in a terminal's environment, the terminal its programs run in.
+const EnvTerm = "IRIDIUM_TERM"
 
 type local struct {
 	p    *pty.PTY
@@ -127,6 +132,9 @@ func (l *local) Write(p []byte) error {
 }
 
 func (l *local) Resize(cols, rows int) error { return l.p.Resize(cols, rows) }
+
+// Pid is its program's process (Terminal.Pid).
+func (l *local) Pid() int { return l.p.Pid() }
 
 func (l *local) Stop() {
 	l.stop.Do(func() {

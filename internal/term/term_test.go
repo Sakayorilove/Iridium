@@ -20,7 +20,7 @@ func quick(t *testing.T) {
 func open(t *testing.T, r *Registry, line string) *Terminal {
 	t.Helper()
 	tm := r.Add(Info{ID: r.NewID(), Line: line}, AgentCols, AgentRows)
-	env := Env(os.Environ(), true)
+	env := Env(append(os.Environ(), EnvTerm+"=t-0000"), tm.ID, true)
 	if err := Local(tm, Argv(env, line), env, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -35,13 +35,13 @@ func read(tm *Terminal, reader string) (string, bool, Exit) {
 
 func TestCommandRunsToItsEnd(t *testing.T) {
 	quick(t)
-	tm := open(t, NewRegistry(), `printf 'a\nb\n'; test -t 1 && echo tty; echo "$PAGER $TERM"; exit 7`)
+	tm := open(t, NewRegistry(), `printf 'a\nb\n'; test -t 1 && echo tty; echo "$PAGER $TERM $IRIDIUM_TERM"; exit 7`)
 	tm.Settle(context.Background(), 0)
 	text, running, x := read(tm, "a")
 	if running || x.Code == nil || *x.Code != 7 {
 		t.Fatalf("running %v, exit %+v", running, x)
 	}
-	if text != "a\nb\ntty\ncat xterm-256color" {
+	if text != "a\nb\ntty\ncat xterm-256color "+tm.ID {
 		t.Fatalf("read %q", text)
 	}
 }
@@ -58,7 +58,7 @@ func TestPromptIsReadAndAnswered(t *testing.T) {
 	if !running || text != "name?" {
 		t.Fatalf("running %v, read %q", running, text)
 	}
-	if ok, err := tm.Type("a", []byte("kumo\r")); !ok || err != nil {
+	if ok, err := tm.Type("a", "a", []byte("kumo\r")); !ok || err != nil {
 		t.Fatalf("typing after reading: %v %v", ok, err)
 	}
 	tm.Settle(context.Background(), 0)
@@ -74,15 +74,15 @@ func TestTypingNeedsTheScreenRead(t *testing.T) {
 	quick(t)
 	tm := open(t, NewRegistry(), `printf '1? '; read a; printf '2? '; read b; echo "$a-$b"`)
 	tm.Settle(context.Background(), 0)
-	if ok, _ := tm.Type("agent", []byte("x\r")); ok {
+	if ok, _ := tm.Type("agent", "agent", []byte("x\r")); ok {
 		t.Fatal("typed without having read")
 	}
 	read(tm, "agent")
 	// A person types in between.
-	if err := tm.Typed([]byte("person\r")); err != nil {
+	if err := tm.Typed([]byte("person\r"), "person"); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := tm.Type("agent", []byte("y\r")); ok {
+	if ok, _ := tm.Type("agent", "agent", []byte("y\r")); ok {
 		t.Fatal("typed over what a person typed, unread")
 	}
 	tm.Settle(context.Background(), 0)
@@ -91,17 +91,17 @@ func TestTypingNeedsTheScreenRead(t *testing.T) {
 	}
 	// Another agent's typing makes it stale too.
 	read(tm, "other")
-	if ok, _ := tm.Type("agent", []byte("mine\r")); !ok {
+	if ok, _ := tm.Type("agent", "agent", []byte("mine\r")); !ok {
 		t.Fatal("typing after reading was refused")
 	}
-	if ok, _ := tm.Type("other", []byte("theirs\r")); ok {
+	if ok, _ := tm.Type("other", "other", []byte("theirs\r")); ok {
 		t.Fatal("typed after another agent typed, unread")
 	}
 	tm.Settle(context.Background(), 0)
 	if text, running, _ := read(tm, "agent"); running || !strings.HasSuffix(text, "person-mine") {
 		t.Fatalf("running %v, read %q", running, text)
 	}
-	if _, err := tm.Type("agent", []byte("z")); err != ErrEnded {
+	if _, err := tm.Type("agent", "agent", []byte("z")); err != ErrEnded {
 		t.Fatalf("typing into an ended terminal: %v", err)
 	}
 }
@@ -207,5 +207,41 @@ func TestKeys(t *testing.T) {
 	}
 	if _, ok := Key("hyper-x"); ok {
 		t.Fatal("no such key")
+	}
+}
+
+// Who pressed Enter, as a CLI run in the terminal is counted to them: the last Enter at or before
+// a time, by hand or by an agent; typing with no Enter is no one's.
+func TestWhoTyped(t *testing.T) {
+	quick(t)
+	tm := open(t, NewRegistry(), "cat")
+	if _, ok := tm.WhoTyped(time.Now()); ok {
+		t.Fatal("no one has typed")
+	}
+	before := time.Now()
+	if err := tm.Typed([]byte("abc"), "kumo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tm.WhoTyped(time.Now()); ok {
+		t.Fatal("typing with no Enter gave a line to no one")
+	}
+	_ = tm.Typed([]byte("\r"), "kumo")
+	mid := time.Now()
+	time.Sleep(10 * time.Millisecond)
+	read(tm, "agent")
+	if ok, err := tm.Type("agent", "neon", []byte("hi\r")); !ok || err != nil {
+		t.Fatalf("typed %v %v", ok, err)
+	}
+	if w, ok := tm.WhoTyped(time.Now()); !ok || w.Who != "neon" || !w.Agent {
+		t.Fatalf("now: %+v %v", w, ok)
+	}
+	if w, ok := tm.WhoTyped(mid.Add(-typedSlack)); !ok || w.Who != "kumo" || w.Agent {
+		t.Fatalf("a line written down a moment after its Enter: %+v %v", w, ok)
+	}
+	if _, ok := tm.WhoTyped(before.Add(-time.Hour)); ok {
+		t.Fatal("before any Enter")
+	}
+	if tm.Pid() == 0 {
+		t.Fatal("a local terminal has its program's process")
 	}
 }

@@ -420,6 +420,20 @@ body {
   display: grid;
   place-items: center;
 }
+/* A model's usage counted from a CLI run in a web terminal (usage.tsx ModelLine): a terminal at
+   its logo's corner, cut out of the ground as the lamp is. */
+.cli-mark {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--row-bg, var(--paper));
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+}
 .lamp > i {
   display: block;
   width: 6px;

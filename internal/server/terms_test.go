@@ -155,6 +155,9 @@ func TestTerminalAtTheHost(t *testing.T) {
 	if sc.Refused || sc.Running || sc.Exit == nil || *sc.Exit != 5 || !strings.HasSuffix(sc.Text, "hi kumo") {
 		t.Fatalf("typed and ended: %+v", sc)
 	}
+	if w, ok := l.s.terms.Get(id).WhoTyped(time.Now()); !ok || !w.Agent || w.Who != api.HostID {
+		t.Fatalf("the agent's Enter: %+v %v", w, ok)
+	}
 	p.until("hi kumo")
 	if x := p.told("exit"); x["exit"] != float64(5) {
 		t.Fatalf("the page was told %+v", x)
@@ -191,9 +194,19 @@ func TestTerminalShellAndStop(t *testing.T) {
 	l.want(403, "agent", "POST", "/v1/internal/terms", api.NewTerm{}, nil)
 	p, _ := dialTerm(t, l.base, tm.ID, nil)
 	p.told("hello")
-	p.typeIn("stty size; echo done-$((6*7))\r")
+	p.typeIn("stty size; echo done-$((6*7)) in-$IRIDIUM_TERM\r")
 	p.until("30 100")
-	p.until("done-42")
+	p.until("done-42 in-" + tm.ID)
+	// Who pressed Enter there (CLI 补发统计): the page's login, by hand; its process is the shell's.
+	if w, ok := l.s.terms.Get(tm.ID).WhoTyped(time.Now()); !ok || w.Who != api.HostID || w.Agent {
+		t.Fatalf("typed by %+v %v", w, ok)
+	}
+	if who := l.s.cliWho(tm.ID, time.Now()); who != api.HostID {
+		t.Fatalf("counted to %q", who)
+	}
+	if pids := l.s.termPIDs(); len(pids) != 1 || pids[l.s.terms.Get(tm.ID).Pid()] != tm.ID {
+		t.Fatalf("processes %v", pids)
+	}
 	if err := p.ws.Write(context.Background(), websocket.MessageText, []byte(`{"t":"resize","cols":90,"rows":20}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -382,8 +395,8 @@ func TestTerminalAtAComputer(t *testing.T) {
 
 	var sc api.TermScreen
 	sc = api.TermScreen{}
-	l.want(200, "socket", "POST", "/v1/internal/terms/run", api.TermRun{Computer: "pc", Line: `test -t 1 && echo "tty $PAGER"; printf 'go on? '; read a; exit 3`}, &sc)
-	if !sc.Running || sc.Text != "tty cat\ngo on?" {
+	l.want(200, "socket", "POST", "/v1/internal/terms/run", api.TermRun{Computer: "pc", Line: `test -t 1 && echo "tty $PAGER $IRIDIUM_TERM"; printf 'go on? '; read a; exit 3`}, &sc)
+	if !sc.Running || sc.Text != "tty cat "+sc.Term+"\ngo on?" {
 		t.Fatalf("at pc: %+v", sc)
 	}
 	id := sc.Term

@@ -499,6 +499,10 @@ var schema = []string{
 	);
 	CREATE INDEX calls_open ON calls (session) WHERE open = 1;
 	CREATE INDEX calls_turn ON calls (session, turn) WHERE turn != '';`,
+	// 66: CLI 补发统计 (docs/terminal-design.md 六): a CLI agent run in a web terminal, counted from
+	// its transcript (internal/cliusage), its rows told apart (source 'cli', the terminal), and
+	// how far each transcript is read.
+	cliUsageSchema,
 }
 
 // idleConns is how many connections to the database are kept open while unused.
@@ -971,14 +975,18 @@ type Usage struct {
 	CacheRead  int
 	CacheWrite int
 	CostUSD    *float64
+	// Source: "" a turn through Iridium (a hosted session's driver); SourceCLI, a CLI agent run in
+	// a web terminal (internal/cliusage), its Term that terminal.
+	Source string
+	Term   string
 }
 
 func (s *Store) AddUsage(u Usage) error {
 	if u.At == 0 {
 		u.At = now()
 	}
-	_, err := s.db.Exec(`INSERT INTO usage (at, terminal, via, session, machine, channel, agent, model, input, output, cache_read, cache_write, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.At, u.Terminal, u.Via, u.Session, u.Machine, u.Channel, u.Agent, u.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostUSD)
+	_, err := s.db.Exec(`INSERT INTO usage (at, terminal, via, session, machine, channel, agent, model, input, output, cache_read, cache_write, cost_usd, source, term) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.At, u.Terminal, u.Via, u.Session, u.Machine, u.Channel, u.Agent, u.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.CostUSD, u.Source, u.Term)
 	return err
 }
 
@@ -999,7 +1007,7 @@ func (s *Store) LastModel(session string) string {
 
 // UsageSince is every usage row since at (ms), oldest first.
 func (s *Store) UsageSince(at int64) ([]Usage, error) {
-	rows, err := s.db.Query(`SELECT at, terminal, via, session, IFNULL(machine, ''), channel, agent, model, input, output, cache_read, cache_write, cost_usd FROM usage WHERE at >= ? ORDER BY at, id`, at)
+	rows, err := s.db.Query(`SELECT at, terminal, via, session, IFNULL(machine, ''), channel, agent, model, input, output, cache_read, cache_write, cost_usd, source, term FROM usage WHERE at >= ? ORDER BY at, id`, at)
 	if err != nil {
 		return nil, err
 	}
@@ -1008,7 +1016,7 @@ func (s *Store) UsageSince(at int64) ([]Usage, error) {
 	for rows.Next() {
 		var u Usage
 		var cost sql.NullFloat64
-		if err := rows.Scan(&u.At, &u.Terminal, &u.Via, &u.Session, &u.Machine, &u.Channel, &u.Agent, &u.Model, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &cost); err != nil {
+		if err := rows.Scan(&u.At, &u.Terminal, &u.Via, &u.Session, &u.Machine, &u.Channel, &u.Agent, &u.Model, &u.Input, &u.Output, &u.CacheRead, &u.CacheWrite, &cost, &u.Source, &u.Term); err != nil {
 			return nil, err
 		}
 		if cost.Valid {
@@ -1025,6 +1033,7 @@ type UsageDay struct {
 	Terminal   string // "" when who began the turns is not known
 	Via        string // the app it came by (Usage.Via)
 	Machine    string // the computer it ran at (Usage.Machine)
+	Source     string // Usage.Source: "" through Iridium, SourceCLI
 	Agent      string
 	Model      string
 	Turns      int // rows: one per turn and model
@@ -1122,7 +1131,7 @@ func (s *Store) UsageByDay(at int64, terminals ...string) ([]UsageDay, error) {
 // summed; of narrows and groups them (UsageOf).
 func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of UsageOf, terminals ...string) ([]UsageDay, error) {
 	keep := of.Keep
-	q := `SELECT at, terminal, via, IFNULL(machine, ''), session, channel, agent, model, input, output, cache_read, cache_write, cost_usd FROM usage WHERE at >= ?`
+	q := `SELECT at, terminal, via, IFNULL(machine, ''), session, channel, agent, model, input, output, cache_read, cache_write, cost_usd, source FROM usage WHERE at >= ?`
 	args := []any{at}
 	if len(terminals) > 0 {
 		in := `(?` + strings.Repeat(`, ?`, len(terminals)-1) + `)`
@@ -1142,7 +1151,7 @@ func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of
 		return nil, err
 	}
 	defer rows.Close()
-	type key struct{ day, terminal, via, machine, agent, model string }
+	type key struct{ day, terminal, via, machine, source, agent, model string }
 	index := map[key]int{}
 	var out []UsageDay
 	for rows.Next() {
@@ -1151,7 +1160,7 @@ func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of
 		var in, o, cr, cw int64
 		var cost sql.NullFloat64
 		var session, channel string
-		if err := rows.Scan(&ms, &k.terminal, &k.via, &k.machine, &session, &channel, &k.agent, &k.model, &in, &o, &cr, &cw, &cost); err != nil {
+		if err := rows.Scan(&ms, &k.terminal, &k.via, &k.machine, &session, &channel, &k.agent, &k.model, &in, &o, &cr, &cw, &cost, &k.source); err != nil {
 			return nil, err
 		}
 		if keep != nil && !keep(k.machine) || of.Sessions != nil && !of.Sessions(session) {
@@ -1165,7 +1174,7 @@ func (s *Store) UsageBy(at int64, bucket func(time.Time) string, price Price, of
 		if !ok {
 			i = len(out)
 			index[k] = i
-			out = append(out, UsageDay{Day: k.day, Terminal: k.terminal, Via: k.via, Machine: k.machine, Agent: k.agent, Model: k.model})
+			out = append(out, UsageDay{Day: k.day, Terminal: k.terminal, Via: k.via, Machine: k.machine, Source: k.source, Agent: k.agent, Model: k.model})
 		}
 		d := &out[i]
 		d.Turns++

@@ -3224,6 +3224,11 @@ export interface UsageRow {
    * its model's maker's list price (models.dev); 0 when neither is known.
    */
   costUsd?: number /* float64 */;
+  /**
+   * CLI: a CLI agent run in a web terminal, counted from its transcript to whoever gave it its
+   * prompt (CLI 补发统计, docs/terminal-design.md 六); false, turns through Iridium.
+   */
+  cli?: boolean;
 }
 /**
  * UsageWho names who began turns in Usage: an app, a login (of ir_web, or another app's: App its
