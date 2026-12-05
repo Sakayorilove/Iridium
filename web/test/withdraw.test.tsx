@@ -5,7 +5,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { expect, test, vi } from "vitest";
+import { commandDone, QUEUE_LAG, type Sent } from "../src/chats";
+import { LazyRows } from "../src/chat/channel/lazyrows";
 import { waitingSeqs } from "../src/chat/channel/lib";
+import { ChannelLog } from "../src/chat/channel/log";
 import { Pending, YouBubble, type Withdraw } from "../src/chat/said";
 import { t } from "../src/i18n";
 
@@ -74,4 +77,49 @@ test("which messages of a channel wait: in any of its agents' queues, a command 
   // Taken by the last agent that had it: no longer.
   expect(waitingSeqs("c", [[q("a", "c", 5)], [], []])).toBe("5");
   expect(waitingSeqs("c", [[], undefined])).toBe("");
+});
+
+// A command sent from a channel's composer never becomes a message of it: its bubble goes once
+// done with (chats.ts commandDone), fading where it stood (log.ts leave, motion.css g-depart).
+test("a command's bubble is done with as its agent takes it, or as it is answered", () => {
+  const sent = (p: Partial<Sent> = {}): Sent => ({ key: "k", from: 0, text: "/compact", files: [], input: "i1", to: "s1", at: 1000, ...p });
+  // Not a command, not answered, failed: never.
+  expect(commandDone(sent({ to: undefined }), false, 9e9)).toBe(false);
+  expect(commandDone(sent({ at: undefined }), false, 9e9)).toBe(false);
+  expect(commandDone(sent({ failed: "no" }), false, 9e9)).toBe(false);
+  // Answered as run at once: done.
+  expect(commandDone(sent({ queued: false }), false, 1000)).toBe(true);
+  // Kept for the turn's end: not while it waits there, nor before the state has had time to show it.
+  const kept = sent({ queued: true });
+  expect(commandDone(kept, false, 1500)).toBe(false);
+  expect(commandDone(kept, true, 1600)).toBe(false);
+  expect(kept.waited).toBe(true);
+  // Gone from the queue once seen there (taken, or taken back elsewhere): done.
+  expect(commandDone(kept, false, 1700)).toBe(true);
+  // Never seen in the queue: done once QUEUE_LAG has gone by.
+  expect(commandDone(sent({ queued: true }), false, 1000 + QUEUE_LAG + 1)).toBe(true);
+});
+
+test("a leaving bubble: its row gives up its room at once and fades where it stood", () => {
+  const log = new ChannelLog("c");
+  const x: Sent = { key: "k", from: 0, text: "/compact", files: [], input: "i1", to: "s1", at: 1 };
+  log.send(x);
+  const v = log.version;
+  log.leave(x);
+  expect(x.leaving).toBe(true);
+  expect(log.version).toBeGreaterThan(v);
+  const m = mount();
+  const rows = [{ key: "a", text: "stays" }, { key: "b", text: "goes" }];
+  act(() =>
+    m.root.render(
+      <LazyRows owner={log} rows={rows} same={(p, q) => p === q} place={{ top: null }} className="row" leaving={(g) => g.key === "b"}>
+        {(g) => <p>{g.text}</p>}
+      </LazyRows>,
+    ),
+  );
+  const [a, b] = [...m.box.querySelectorAll(".row")];
+  expect(a!.classList.contains("g-depart")).toBe(false);
+  expect(b!.classList.contains("g-depart")).toBe(true);
+  expect(b!.getAttribute("aria-hidden")).toBe("true");
+  m.done();
 });

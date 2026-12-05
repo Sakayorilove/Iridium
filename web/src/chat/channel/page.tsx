@@ -13,10 +13,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Popover } from "@base-ui/react/popover";
 import { api, ApiError, sat } from "../../api/client";
 import type { Ask, Block, ChannelReads, Reader, SessionState as LiveSession, Session } from "../../api/types.gen";
-import { firstScreen, fresh, freshState, isWhole, stateAhead, type Sent } from "../../chats";
+import { commandDone, firstScreen, fresh, freshState, isWhole, QUEUE_LAG, stateAhead, type Sent } from "../../chats";
 import { LOCAL_ME, useApps, useMe, useManages, useWhoList, useWorkspaces } from "../../data";
 import { t, useLang } from "../../i18n";
-import { pushIn, pushing } from "../../motion";
+import { motion, pushIn, pushing } from "../../motion";
 import { openUsage, type UsageAt } from "../../route";
 import { useAhead } from "../../prefetch";
 import { recordAhead, showRecord } from "../recordopen";
@@ -234,6 +234,13 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     log.answered(x);
     changed();
   };
+  // A bubble that will never be a message going: it fades where it stood, then is let go.
+  const leave = (x: Sent) => {
+    if (x.leaving) return;
+    log.leave(x);
+    changed();
+    setTimeout(() => (log.unsend(x), changed()), motion.fade());
+  };
   const retry = async (x: Sent) => {
     x.failed = undefined;
     x.at = undefined;
@@ -321,6 +328,20 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
     const i = sessions.indexOf(session);
     return i >= 0 ? states[i] : undefined;
   };
+  // A command sent from here (Sent.to) never becomes a message: its bubble goes once it is done
+  // with (chats.ts commandDone), as its agent takes it from the queue or as it is answered. One
+  // answered as kept but not yet seen in the queue is looked at again once the state has had time.
+  useEffect(() => {
+    let again = Infinity;
+    for (const x of log.sent) {
+      if (!x.to || x.leaving) continue;
+      if (commandDone(x, !!x.input && !!stateAt(x.to)?.queue?.some((q) => q.id === x.input))) leave(x);
+      else if (x.queued && !x.waited && x.at !== undefined) again = Math.min(again, x.at + QUEUE_LAG - Date.now());
+    }
+    if (again === Infinity) return;
+    const t = setTimeout(changed, Math.max(0, again) + 50);
+    return () => clearTimeout(t);
+  });
   const bars = (session: string) => {
     const a = agents.find((x) => x.session === session);
     return a ? <AgentBars a={a} st={stateAt(session)} /> : null;
@@ -453,7 +474,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
         x.to && x.input
           ? {
               on: !!stateAt(x.to)?.queue?.some((q) => q.id === x.input),
-              press: () => api.takeBack(id, x.input!).then(() => (log.unsend(x), changed())),
+              press: () => api.takeBack(id, x.input!).then(() => leave(x)),
             }
           : undefined
       }
@@ -593,7 +614,7 @@ export function ChannelPage({ id, sheet = 0, bar, record }: { id: string; sheet?
             {/* What is picked: a plate under each run of it (pickplates.tsx). */}
             {picked && <PickPlates picked={picked} />}
             {!hold && (
-              <LazyRows owner={log} rows={groups} same={sameRow} place={entry.place} className="relative flex min-w-0 flex-col">
+              <LazyRows owner={log} rows={groups} same={sameRow} place={entry.place} leaving={goes} className="relative flex min-w-0 flex-col">
                 {(g) => (
                  <>
                   {g.mark !== undefined && <TimeMark at={g.mark} />}
@@ -884,6 +905,9 @@ function sameGroup(a: GroupProps, b: GroupProps): boolean {
   return true;
 }
 
+/** Whether a group is all going: bubbles leaving alone (log.ts leave), its whole row fades. */
+const goes = (g: Group<Sent>) => g.lines.length > 0 && g.lines.every((l) => !!l.sent?.leaving);
+
 /** Whether a group is what it was when its row's height was taken (lazyrows.tsx): its rows the
  *  same ones, under the same head and time. */
 const sameRow = (a: Group<Sent>, b: Group<Sent>) => a.key === b.key && a.author === b.author && a.bare === b.bare && a.mark === b.mark && a.lines.length === b.lines.length && a.lines.every((x, i) => x.key === b.lines[i]!.key && x.m === b.lines[i]!.m && x.sent === b.lines[i]!.sent);
@@ -897,7 +921,13 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
   if (!a || a.kind === "person")
     return (
       <Run className="flex flex-col gap-1.5">
-        {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} edit={edit} quoted={quoted} old={old} jump={jump} waits={!!waits?.has(l.m.n)} withdraw={withdraw} /> : l.sent ? <div key={l.key}>{pending?.(l.sent, i > 0 || !!g.bare)}</div> : null))}
+        {g.lines.map((l, i) => (l.m && l.m.author.kind === "person" ? <PersonLine key={l.key} m={l.m} a={l.m.author} bare={i > 0 || !!g.bare} channel={channel} who={who} call={call} may={may} quote={quote} edit={edit} quoted={quoted} old={old} jump={jump} waits={!!waits?.has(l.m.n)} withdraw={withdraw} /> : l.sent ? (
+            // Going (a command done with, or taken back): it fades where it stood, its room and the
+            // gap over it given up at once; the whole row does where it is all that goes (goes).
+            <div key={l.key} aria-hidden={(l.sent.leaving && !goes(g)) || undefined} className={l.sent.leaving && !goes(g) ? "g-depart [--depart-gap:0.375rem]" : undefined}>
+              {pending?.(l.sent, i > 0 || !!g.bare)}
+            </div>
+          ) : null))}
       </Run>
     );
   if (a.kind === "script") return <ScriptGroup msgs={msgs} bare={g.bare} channel={channel} agents={agents} quote={quote} quoted={quoted} old={old} jump={jump} />;

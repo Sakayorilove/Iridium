@@ -19,15 +19,16 @@ export const fresh = (at: number) => Date.now() - at < 3_000;
  *  number in its channel, once the server said it. queued: the server keeps it for the turn's end (a command) or the quota (a clock by
  *  its bubble); waited: seen in the session's queue; gone: answered, and nothing of it will come
  *  in the transcript (a command the agent ran itself); at: when it was answered. to: the agent's
- *  session a command said in a channel went to ("@nick /compact"), no message of the channel. */
-export type Sent = { key: string; made?: number; text: string; content?: string; files: { ref: string; name: string; type: string; size?: number; url?: string; w?: number; h?: number }[]; from: number; input?: string; failed?: string; queued?: boolean; waited?: boolean; left?: number; gone?: boolean; at?: number; mid?: boolean; seq?: number; quote?: number; place?: number; to?: string };
+ *  session a command said in a channel went to ("@nick /compact"), no message of the channel.
+ *  leaving: its bubble goes, fading where it stood (motion.css g-depart). */
+export type Sent = { key: string; made?: number; text: string; content?: string; files: { ref: string; name: string; type: string; size?: number; url?: string; w?: number; h?: number }[]; from: number; input?: string; failed?: string; queued?: boolean; waited?: boolean; left?: number; gone?: boolean; at?: number; mid?: boolean; seq?: number; quote?: number; place?: number; to?: string; leaving?: boolean };
 
 /** Where a block's transcript line begins: its at up to the dot. */
 export const lineOf = (b: { at: string }) => parseInt(b.at);
 
 /** How long one answered as queued may be missing from the session's queue before it counts as
  *  gone from it: its state comes on another stream than the answer. */
-const QUEUE_LAG = 3000;
+export const QUEUE_LAG = 3000;
 /** How long one that left the queue is shown as going with nothing of it in the transcript,
  *  before it counts as taken back (on another page). */
 const QUEUE_GONE = 20_000;
@@ -55,6 +56,18 @@ export function waiting(sent: Sent[], queue: { id: string; text: string }[], end
   // may still name what went since.
   for (const q of queue) if (ids.has(q.id) && !has?.(q.id)) out.push({ key: q.id, text: q.text, files: [], from: end, input: q.id, queued: true, waited: true, mid: true });
   return out.length === sent.length && out.every((x, i) => x === sent[i]) ? sent : out;
+}
+
+/** Whether a command sent from a channel's composer (Sent.to: no message of the channel comes of
+ *  it, so its bubble never becomes one) is done with, its bubble to go: answered as not kept (run
+ *  at once, or /clear), or kept for its agent's turn's end and since gone from that queue (taken,
+ *  or taken back elsewhere); one never seen there, once the queue's state has had QUEUE_LAG to
+ *  come. inQueue: its agent's queue has it now (marked waited). Failed or not answered: not done. */
+export function commandDone(x: Sent, inQueue: boolean, now = Date.now()): boolean {
+  if (!x.to || x.failed !== undefined || x.at === undefined) return false;
+  if (inQueue) return (x.waited = true), false;
+  if (!x.queued) return true;
+  return !!x.waited || now - x.at > QUEUE_LAG;
 }
 
 type Get = (id: string, q: { before?: number; after?: number }) => Promise<MessagePage>;
