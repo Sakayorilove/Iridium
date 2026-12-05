@@ -18,7 +18,7 @@ import { HERE } from "../choices";
 import { carries } from "../../stream";
 import { errText, toast } from "../../toast";
 import { change } from "../../pending";
-import { agentName, Avatar, cn, PeerFace, ServerFace, Tip, MenuPortal } from "../../ui";
+import { agentName, Avatar, cn, PeerFace, Tip, MenuPortal } from "../../ui";
 import { openEdit } from "./editing";
 import { Face, MemberFace } from "./face";
 import { ContextMark } from "../meters";
@@ -437,10 +437,12 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
       ))}
     </>
   );
-  // The Bots (and 网页) right after Iridium's own, then each Iridium linked that shares something
-  // here (kumo, 2026-12-05).
+  // The Bots right after Iridium's own, then each Iridium linked that shares something here
+  // (kumo, 2026-12-05). Iridium's own people (网页, this computer) are not here: every one of them
+  // sees every channel, a guest those of its groups, as the system has it, not as picked here
+  // (kumo, 2026-12-05).
   const peers = apps.filter((a) => a.type === "iridium" && farShared(a, d?.logins ?? []).length > 0);
-  const bots = apps.filter((a) => a.type !== "iridium");
+  const bots = apps.filter((a) => a.type !== "iridium" && !a.web && !a.host);
   // In the phone's layout no menu beside a row (kumo, 2026-11-25): pressed, what it would open is
   // the panel's next page, pushed in (Paged), 返回 at its head.
   return (
@@ -457,10 +459,9 @@ function InviteBody({ id, done }: { id: string; done: () => void }) {
                 face: <UsersRound size={14} />,
                 name: "Bot",
                 body: bots.map((a) => {
-                  // Ir-Web's logins are Iridium's own, through a browser: named and faced as it (kumo, 2026-12-03).
-                  const name = a.web ? "Iridium" : a.name;
+                  const name = a.name;
                   const now = hasApp(people, a.id) ? t("channel.everyone") : String(shown(a.id).filter((l) => isIn(a.id, l)).length || "");
-                  const icon = a.web ? <ServerFace size={16} /> : <Avatar src={a.avatar} name={a.name} size={16} type={a.type} host={!!a.host} />;
+                  const icon = <Avatar src={a.avatar} name={a.name} size={16} type={a.type} />;
                   return (
                     <Sub key={a.id} icon={icon} label={name} now={now} i={0} bare>
                       {loginRows(a.id)}

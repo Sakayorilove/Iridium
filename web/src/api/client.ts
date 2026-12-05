@@ -57,7 +57,7 @@ import type {
   GuildPatch,
 } from "./types.gen";
 import type { AuthenticatorCode, AuthenticatorSetup, BindPasskey, Device, Devices, PasskeyCeremony, Passkeys, PasskeyDevice, ShellOutput, ShellRun, ShellStarted } from "./types.gen";
-import type { Agent, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
+import type { Agent, AgentQuota, Quota, QuotaRefresh, SecretInfo, Secrets, SetSecret, Usage } from "./types.gen";
 import type { JoinCode, NewServerLink, ServerLink } from "./types.gen";
 import type { NewTerm, Term, TermScreen } from "./types.gen";
 import type { AgentChoices, Block, ChannelMembers, ChannelReads, Injection, ReadsDone, MemberPatch, NewMember } from "./types.gen";
@@ -587,6 +587,8 @@ export const api = {
   usage: (days: number, terminal?: string, by?: "hour" | "weekhour", machine?: string) => get<Usage>(`/v1/internal/usage?days=${days}${terminal ? `&app=${enc(terminal)}` : ""}${by ? `&by=${by}` : ""}${machine ? `&machine=${enc(machine)}` : ""}`),
   /** GET /v1/internal/quota: each agent's account as last read, its quota windows or its balance. */
   quota: () => get<Quota>("/v1/internal/quota"),
+  /** GET /v1/internal/sessions/{id}/quota: the account session id's agent runs under where it runs (another Iridium's, asked of it); refresh: read now first. */
+  sessionQuota: (id: string, refresh = false) => get<AgentQuota | null>(`/v1/internal/sessions/${encodeURIComponent(id)}/quota${refresh ? "?refresh=1" : ""}`),
   /** POST /v1/internal/quota/refresh: agent's quota read now, at most 20 s; the answer is all of it, as quota. */
   quotaRefresh: (agent: Agent) => write<Quota>("POST", "/v1/internal/quota/refresh", { agent } satisfies QuotaRefresh),
   confirms: () => get<Needs>("/v1/internal/needs"),

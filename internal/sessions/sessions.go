@@ -31,6 +31,9 @@ type Sessions interface {
 	// File is a file its record names (ref, as the page has it): what it is, and its bytes
 	// (at most MaxFile).
 	File(ctx context.Context, id, ref string) (api.FileRef, []byte, error)
+	// Quota is the account its agent runs under where it runs: its windows or balance as last
+	// read (refresh: read now first, at most 20 s); nil, none read.
+	Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error)
 
 	// Speaking to it, its queue, its turn.
 	SendAs(ctx context.Context, id, want, text, from string, steer bool, images ...agent.Image) (input string, queued bool, err error)

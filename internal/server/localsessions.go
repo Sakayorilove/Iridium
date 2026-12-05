@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/files"
@@ -51,3 +52,25 @@ func (l localSessions) File(ctx context.Context, id, ref string) (api.FileRef, [
 }
 
 var _ sessions.Sessions = localSessions{}
+
+// Quota is the account session id's agent runs under here: the one of its kind read last.
+func (l localSessions) Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error) {
+	st, err := l.State(id)
+	if err != nil {
+		return nil, err
+	}
+	if refresh {
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		if err := l.RefreshQuota(ctx, st.Agent); err != nil && ctx.Err() == nil {
+			l.s.logf("server: quota of %s: %v", st.Agent, err)
+		}
+		cancel()
+	}
+	var out *api.AgentQuota
+	for _, q := range l.Manager.Quota().Agents {
+		if q.Agent == st.Agent && (out == nil || q.At > out.At) {
+			out = &q
+		}
+	}
+	return out, nil
+}

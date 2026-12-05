@@ -198,6 +198,18 @@ func (s *Server) seesUsageOf(c caller, ch string) bool { return s.seesID(c, ch) 
 // quotaRefresh is POST /v1/internal/quota/refresh (api.QuotaRefresh): the quota of an agent read
 // now, for one who opened its bars (kumo, 2026-12-04: they were as old as the last process); the
 // answer is what GET /v1/internal/quota gives, after it.
+// sessionQuota is GET /v1/internal/sessions/{id}/quota?refresh: the account its agent runs under
+// where it runs (another Iridium's, for a session that one runs: docs/link.md "会话接口"); none
+// read, null.
+func (s *Server) sessionQuota(w http.ResponseWriter, r *http.Request) {
+	q, err := s.ss.Quota(r.Context(), r.PathValue("id"), r.URL.Query().Get("refresh") == "1")
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	reply(w, http.StatusOK, q)
+}
+
 func (s *Server) quotaRefresh(w http.ResponseWriter, r *http.Request) {
 	var req api.QuotaRefresh
 	if !readJSON(w, r, &req) {

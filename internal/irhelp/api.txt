@@ -181,6 +181,7 @@ POST internal/quota/refresh {agent} -> Quota  read that agent's quota now: throu
 POST internal/usage/reassign {from: [ids], to, opener?} -> {moved}  count the usage of from (ids as the rows have them: local, "" no source, Iridium, one removed) to app or login to (id|name|me); opener: a row whose session a login opened goes to that login; a person who manages only, not undone
 GET internal/quota - -> Quota  each agent's account as last read: quota windows (percent used, resetsAt) or balance; at: when read; live: a process of it runs  view=agents.agent,agents.account,agents.machine,agents.windows,agents.balance,agents.at  [more]
   What is read: claude (5-hour and weekly windows, and a model's own such as Fable's; account, plan), codex (its windows, by model), agy (a window per group of models), dsh (the DeepSeek balance, by currency); pi none. Read each minute through a running process of that agent, account and computer; none running, the last read stays and at says how old.
+GET internal/sessions/{id}/quota?refresh - -> AgentQuota  the account a session's agent runs under where it runs (another Iridium's, asked of it, for one that Iridium runs): as GET internal/quota has it, that agent's latest; refresh=1: read now first (20 s at most); null: none read
 
 # secrets
 GET internal/secrets - -> Secrets  no values; host only  view=secrets.name,secrets.note,secrets.scope

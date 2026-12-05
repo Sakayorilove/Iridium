@@ -363,13 +363,21 @@ export function QuotaDetail({ q, windows, live, toUsage }: { q: AgentQuota; wind
 /** compact: the phone's bars wherever it is (after an agent's model name, the user, 2026-11-13);
  *  pressed, the popover. Pointed at, pressed or opened, the quota is read again (refreshQuota):
  *  the popover opens with the last read at once, the new one gliding in. */
-export function QuotaBars({ agent, machine, live, using, open, onOpenChange, compact }: { agent: Agent; machine?: string; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean }) {
+export function QuotaBars({ agent, machine, session, live, using, open, onOpenChange, compact }: { agent: Agent; machine?: string; session?: string; live: boolean; using: (string | undefined)[]; open?: boolean; onOpenChange?: (o: boolean) => void; compact?: boolean }) {
   useLang();
   const phone = useMedia(PHONE) || !!compact;
   useMinute(); // "read 5 min ago" and the fading, again each minute
   const quota = useQuota();
+  // session: one another Iridium runs, its account that Iridium's, asked of it (docs/link.md "会话接口").
+  const qc = useQueryClient();
+  const farKey = ["quota", "session", session ?? ""];
+  const far = useQuery({ queryKey: farKey, queryFn: () => api.sessionQuota(session!), enabled: !!session && !!quota, staleTime: 30_000, refetchInterval: 60_000 }).data;
   // A non-guest's alone (useQuota): a guest reads none.
-  const refresh = () => quota && !machine && refreshQuota(agent);
+  const refresh = () => {
+    if (!quota) return;
+    if (session) void api.sessionQuota(session, true).then((q) => qc.setQueryData(farKey, q), () => {});
+    else if (!machine) refreshQuota(agent);
+  };
   // Opened from elsewhere (/usage), as pressed.
   useEffect(() => {
     if (open) refresh();
@@ -383,7 +391,7 @@ export function QuotaBars({ agent, machine, live, using, open, onOpenChange, com
   };
   const lp = useLongPress(() => toUsage());
   const hold = { ...lp, onPointerDown: (e: PointerEvent) => (refresh(), lp.onPointerDown(e)), onPointerEnter: refresh, onFocus: refresh, onContextMenu: (e: MouseEvent) => (e.preventDefault(), toUsage()) };
-  const q: AgentQuota | undefined = machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
+  const q: AgentQuota | undefined = session ? (far ?? undefined) : machine ? undefined : quota?.agents.filter((a) => a.agent === agent).sort((a, b) => b.at - a.at)[0];
   const windows = (q?.windows ?? []).filter((w) => windowFor(w, using)); // all shown: no setting hides one (the user, 2026-11-06)
   // dsh has no windows but money: its balance where the bars would be (the user, 2026-11-08).
   const balance = q?.balance ?? [];

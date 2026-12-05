@@ -598,7 +598,20 @@ func (s *Server) lookupAs(c caller, id, ref string) (string, error) {
 			return "", files.ErrNoRef
 		}
 	}
-	return s.files.Lookup(id, ref)
+	p, err := s.files.Lookup(id, ref)
+	if errors.Is(err, files.ErrNoRef) && s.ch != nil {
+		// A channel's message names a file by the channel, the file given to one of its agents
+		// (a picture sent there, uploaded into that agent's session): that agent's, here.
+		for _, a := range s.ch.Agents(id) {
+			if s.far.Far(a) != "" {
+				continue
+			}
+			if q, err2 := s.files.Lookup(a, ref); err2 == nil {
+				return q, nil
+			}
+		}
+	}
+	return p, err
 }
 
 // handed is, by session, the input its agent was handed last in the turn going on: told

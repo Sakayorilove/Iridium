@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/sessions"
 )
 
@@ -114,6 +116,13 @@ func (s *Server) openPending(rm *sessions.Remote) {
 		got, err := rm.Open(ctx, sessions.Open{Login: r.Login, Resume: id, Only: true})
 		cancel()
 		switch {
+		case errors.Is(err, session.ErrNotFound):
+			// None there to carry on: asked once, not again (its last state stays, offline).
+			r.Pending = false
+			if err := s.keepFar(id, r); err != nil {
+				s.logf("server: session %s: %v", id, err)
+			}
+			s.logf("server: session %s at app %s: none there; not asked again", id, rm.App)
 		case err != nil:
 			s.logf("server: session %s at app %s: not carried on there: %v", id, rm.App, err)
 		case got != id:

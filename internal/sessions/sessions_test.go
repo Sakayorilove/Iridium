@@ -87,6 +87,9 @@ func (f *fake) SendIfRunning(ctx context.Context, id, want string, line assemble
 func (f *fake) Interrupt(ctx context.Context, id string) error {
 	return &access.Denied{Reason: "not yours"}
 }
+func (f *fake) Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error) {
+	return &api.AgentQuota{Agent: api.AgentClaude, Account: "a", Live: refresh}, nil
+}
 func (f *fake) Watch(w func(session.Notice)) { f.watch = append(f.watch, w) }
 
 // none is this Iridium's own, with no session.
@@ -159,6 +162,10 @@ func TestRemote(t *testing.T) {
 	st, err := r.State(id)
 	if err != nil || st.Effort != "high" || st.Iridium != "appA" {
 		t.Fatalf("state: %+v %v", st, err)
+	}
+	// Its account's quota is where it runs.
+	if q, err := r.Quota(ctx, id, true); err != nil || q == nil || q.Account != "a" || !q.Live {
+		t.Fatalf("quota: %+v %v", q, err)
 	}
 	// Variadic and an Injection cross whole.
 	if in, q, err := r.SendAs(ctx, id, "i1", "hi", "x", false, agent.Image{MediaType: "image/png", Data: []byte{1}}); err != nil || in != "i1" || !q || local.images != 1 {

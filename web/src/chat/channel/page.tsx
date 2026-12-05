@@ -705,7 +705,7 @@ export function AgentBars({ a, st }: { a: AgentRow; st?: LiveSession }) {
   return (
     <span className="flex shrink-0 items-center">
       <ContextRing session={a.session} summary={st?.context} tokens={st?.tokens} compact />
-      <QuotaBars agent={a.agent} machine={st?.machine} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact />
+      <QuotaBars agent={a.agent} machine={st?.machine} session={st?.iridium ? a.session : undefined} live={st?.live ?? false} using={st ? [st.model, st.pick, modelView(st).name] : []} compact />
     </span>
   );
 }

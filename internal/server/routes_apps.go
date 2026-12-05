@@ -73,6 +73,7 @@ func (s *Server) appRoutes(mux *http.ServeMux) {
 	// carried (kumo, 2026-11-24).
 	mux.HandleFunc("GET /v1/internal/quota", s.manage(func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.m.Quota()) }))
 	mux.HandleFunc("POST /v1/internal/quota/refresh", s.manage(s.quotaRefresh))
+	mux.HandleFunc("GET /v1/internal/sessions/{id}/quota", s.manage(s.sessionQuota))
 	mux.HandleFunc("GET /v1/internal/public", s.manage(s.publicState))
 	// Opening or closing ir_web: a person's ir at the host only (decision 3), never a login of it.
 	mux.HandleFunc("PUT /v1/internal/public", func(w http.ResponseWriter, r *http.Request) {

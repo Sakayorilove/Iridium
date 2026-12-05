@@ -134,6 +134,10 @@ func (r *Router) InTurn(id string) (bool, bool)     { return r.at(id).InTurn(id)
 func (r *Router) AskKind(id, request string) string { return r.at(id).AskKind(id, request) }
 func (r *Router) IsCommand(id, text string) bool    { return r.at(id).IsCommand(id, text) }
 func (r *Router) RunsItself(id, text string) bool   { return r.at(id).RunsItself(id, text) }
+func (r *Router) Quota(ctx context.Context, id string, refresh bool) (*api.AgentQuota, error) {
+	return r.at(id).Quota(ctx, id, refresh)
+}
+
 func (r *Router) SessionPresets(ctx context.Context, id string) (api.Presets, error) {
 	return r.at(id).SessionPresets(ctx, id)
 }

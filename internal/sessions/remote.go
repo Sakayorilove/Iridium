@@ -390,6 +390,11 @@ func (r *Remote) RunsItself(id, text string) (ok bool) {
 	_ = r.call(bg, "RunsItself", []any{&ok}, id, text)
 	return
 }
+func (r *Remote) Quota(ctx context.Context, id string, refresh bool) (q *api.AgentQuota, err error) {
+	err = r.call(ctx, "Quota", []any{&q}, id, refresh)
+	return q, err
+}
+
 func (r *Remote) SessionPresets(ctx context.Context, id string) (p api.Presets, err error) {
 	err = r.call(ctx, "SessionPresets", []any{&p}, id)
 	return

@@ -15,6 +15,10 @@ import (
 // (machineid.Hash): the sessions that ran at that computer's executor, of a kind it shares (a
 // login named as the kind), become ones it runs; their next start asks it to carry each on.
 func (s *Server) reviveAt(app, machine string) {
+	ran := s.m.RanElsewhere()
+	if len(ran) == 0 { // all carried on, or none ever: nothing read, nothing asked
+		return
+	}
 	rows, err := s.st.Machines()
 	if err != nil {
 		s.logf("server: revive: %v", err)
@@ -35,7 +39,7 @@ func (s *Server) reviveAt(app, machine string) {
 		shared[l] = true
 	}
 	var done []string
-	for _, r := range s.m.RanElsewhere() {
+	for _, r := range ran {
 		if !there[r.Machine] || !shared[string(r.Agent)] {
 			continue
 		}
