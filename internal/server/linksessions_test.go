@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -234,5 +235,63 @@ func TestFarPending(t *testing.T) {
 	}
 	if !b.s.farPending.apps["west"] {
 		t.Fatal("not marked as kept")
+	}
+}
+
+// An agent run here for another Iridium (B), in a turn B called: its ir is B's, as an agent of
+// B's own is, in B's channels it is a member of; another Iridium's TOKEN names only its own.
+func TestFarAgentIr(t *testing.T) {
+	t.Parallel()
+	b, a := start(t), start(t)
+	rm := pairLink(t, a, b)
+	ch := b.create(200, "web", api.NewSession{Agent: api.AgentClaude, Cwd: b.work, Text: "first"})
+	b.waitReply("web", ch, "ok: first")
+	own := b.agentOf(ch)
+	var ms api.ChannelMembers
+	b.want(200, "web", "POST", "/v1/internal/channels/"+ch+"/members", api.NewMember{Agent: "link", App: rm.App, Login: "helper"}, &ms)
+	i := slices.IndexFunc(ms.Members, func(m api.ChannelMember) bool { return m.Iridium == rm.App })
+	if i < 0 {
+		t.Fatalf("members: %+v", ms.Members)
+	}
+	far, nick := ms.Members[i].Session, ms.Members[i].Nick
+	// Out of a turn of B's: here, where B's channel is none.
+	a.wantSat(422, "agent-in:"+far, "message.create", map[string]any{"channel_id": ch, "content": "lost"}, nil)
+	b.send("web", ch, api.Send{Text: "@" + nick + " HOLD"})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if c, ok := a.s.route.Working(far); ok && c.Ir != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("A keeps no call of B's for its turn")
+		}
+	}
+	var sent []map[string]any
+	a.wantSat(200, "agent-in:"+far, "message.create", map[string]any{"channel_id": ch, "content": "from its ir"}, &sent)
+	b.waitSaid("web", ch, "@"+nick, "from its ir")
+	// What it reads is B's channel too.
+	var page struct {
+		Data []struct {
+			Content string `json:"content"`
+		} `json:"data"`
+	}
+	a.wantSat(200, "agent-in:"+far, "message.list", map[string]any{"channel_id": ch}, &page)
+	if !slices.ContainsFunc(page.Data, func(m struct {
+		Content string `json:"content"`
+	}) bool {
+		return strings.Contains(m.Content, "from its ir")
+	}) {
+		t.Fatalf("read at A: %+v", page.Data)
+	}
+	// A's TOKEN at B names no session but one B keeps as A's.
+	hdr := http.Header{HeaderSession: {own}}
+	var tok string
+	for _, x := range a.s.links.Tokens() {
+		tok = x
+	}
+	if !strings.HasPrefix(tok, "ir_") {
+		t.Fatal("no TOKEN of A's for B")
+	}
+	if code := b.doWith(tok, "POST", "/v1/message.create", map[string]any{"channel_id": ch, "content": "forged"}, nil, hdr); code == 200 {
+		t.Fatal("A spoke as B's own agent")
 	}
 }

@@ -35,7 +35,8 @@ type Msg struct {
 	A  []json.RawMessage `json:"a,omitempty"`
 	R  []json.RawMessage `json:"r,omitempty"`
 	E  *Err              `json:"e,omitempty"`
-	// Hello (A to B, first): what A answers.
+	// Hello (A to B, first): what A answers. B to A, after its first Sub: what B takes of A
+	// beyond the calls (Takes; an Iridium before 0.2.110 says nothing).
 	Hello *Hello `json:"hello,omitempty"`
 	// Sub (B to A): the sessions B watches now, all of them (none: an empty list).
 	Sub *[]string `json:"sub,omitempty"`
@@ -51,7 +52,13 @@ type Msg struct {
 type Hello struct {
 	Methods []string `json:"methods"`
 	Version string   `json:"version,omitempty"`
+	// Takes (B's): what B takes of A beyond the calls: TakesIr.
+	Takes []string `json:"takes,omitempty"`
 }
+
+// TakesIr: B takes the ir of an agent A runs for it in a turn B called (route.Call.Ir), sent
+// on by A with A's TOKEN for B and the session B's (docs/route.md "接缝").
+const TakesIr = "ir"
 
 // Err is a call's error, by kind, that B makes its own of again (the same status on its pages as
 // for a session of its own).

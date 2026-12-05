@@ -32,6 +32,9 @@ type Remote struct {
 	OnDraft func(api.DraftEvent)
 	// OnConnect is told each time that Iridium connects, its hello had.
 	OnConnect func()
+	// Takes is what this Iridium takes of that one beyond the calls (Hello.Takes), told it as it
+	// connects.
+	Takes []string
 	// Here makes a state of that Iridium's this one's: what this one keeps of the session itself
 	// (its name, group, channels here), over that one's. nil: its Iridium alone.
 	Here func(st *api.SessionState)
@@ -82,6 +85,12 @@ func (r *Remote) Attach(ctx context.Context, c Conn) error {
 	}()
 	if err := c.Write(ctx, Msg{Sub: &watched}); err != nil {
 		return err
+	}
+	// After the Sub: an Iridium before 0.2.110 passes it by.
+	if len(r.Takes) > 0 {
+		if err := c.Write(ctx, Msg{Hello: &Hello{Takes: r.Takes}}); err != nil {
+			return err
+		}
 	}
 	if r.OnConnect != nil {
 		go r.OnConnect()

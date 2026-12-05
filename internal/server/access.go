@@ -77,6 +77,14 @@ var localIdentity = gate.HostIdentity
 func (s *Server) withAgent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := gate.FromContext(r.Context())
+		// An agent another Iridium runs for this one, its ir sent on from there (agentir.go):
+		// that Iridium's TOKEN, the session named.
+		if sid := r.Header.Get(HeaderSession); ok && id.Session == "" && sid != "" {
+			if c, ok := s.linkAgent(id, sid); ok {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(gate.NewContext(r.Context(), c.Identity), callerKey{}, c)))
+				return
+			}
+		}
 		if !ok || id.Session == "" {
 			next.ServeHTTP(w, r)
 			return

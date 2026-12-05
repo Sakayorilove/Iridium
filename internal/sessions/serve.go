@@ -59,6 +59,9 @@ type Peer interface {
 	From() string
 	// Ir names it as a session.Call's Ir: the link's ID here.
 	Ir() string
+	// Greeted: its hello, what it takes beyond the calls (Hello.Takes); Hello{} as it connects,
+	// till it says (an Iridium before 0.2.110 never does).
+	Greeted(h Hello)
 	// Alias is the session here that id, as it names it, is: id, or, for one it named by an ID
 	// of its own before 0.2.108, the one this Iridium made for it.
 	Alias(id string) string
@@ -127,6 +130,7 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 	if err := c.Write(ctx, Msg{Hello: &Hello{Methods: Methods(), Version: version}}); err != nil {
 		return err
 	}
+	p.Greeted(Hello{}) // till it says what it takes
 	var mu sync.Mutex
 	watched := map[string]string{} // here: as it names it
 	stopTap := feed.tap(func(n session.Notice) {
@@ -199,6 +203,8 @@ func Serve(ctx context.Context, c Conn, local Sessions, feed *Feed, h *hub.Hub, 
 			return err
 		}
 		switch {
+		case m.Hello != nil:
+			p.Greeted(*m.Hello)
 		case m.Sub != nil:
 			watch(*m.Sub)
 		case m.M != "":

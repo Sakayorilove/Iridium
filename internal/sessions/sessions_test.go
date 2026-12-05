@@ -99,7 +99,10 @@ type none struct{ fake }
 
 func (n *none) State(id string) (*api.SessionState, error) { return nil, session.ErrNotFound }
 
-type peer struct{ owns map[string]bool }
+type peer struct {
+	owns    map[string]bool
+	greeted chan Hello
+}
 
 func (p peer) Owns(id string) bool { return p.owns[id] }
 func (p peer) Open(ctx context.Context, o Open) (string, error) {
@@ -112,8 +115,13 @@ func (p peer) Choices(ctx context.Context, login string) (api.AgentChoices, erro
 	}
 	return api.AgentChoices{Models: []api.Model{{Value: "opus"}}, Efforts: []string{"high"}}, nil
 }
-func (p peer) From() string           { return "link" }
-func (p peer) Ir() string             { return "l1" }
+func (p peer) From() string { return "link" }
+func (p peer) Ir() string   { return "l1" }
+func (p peer) Greeted(h Hello) {
+	if p.greeted != nil {
+		p.greeted <- h
+	}
+}
 func (p peer) Alias(id string) string { return id }
 
 func TestRemote(t *testing.T) {
@@ -123,10 +131,12 @@ func TestRemote(t *testing.T) {
 	feed := NewFeed(local)
 	h := hub.New()
 	a, b := pipes()
-	go Serve(ctx, a, local, feed, h, peer{owns: map[string]bool{"s1": true}}, "test", t.Logf)
+	greeted := make(chan Hello, 4)
+	go Serve(ctx, a, local, feed, h, peer{owns: map[string]bool{"s1": true}, greeted: greeted}, "test", t.Logf)
 
 	r := NewRouter(&none{})
 	rm := r.Remote("appA")
+	rm.Takes = []string{TakesIr}
 	var mu sync.Mutex
 	var notices []session.Notice
 	states := map[string]json.RawMessage{}
@@ -140,6 +150,13 @@ func TestRemote(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
+	// What B takes, told A after nothing as it connects.
+	if h := <-greeted; len(h.Takes) != 0 {
+		t.Fatalf("greeted first: %+v", h)
+	}
+	if h := <-greeted; len(h.Takes) != 1 || h.Takes[0] != TakesIr {
+		t.Fatalf("greeted: %+v", h)
+	}
 	// Asked by ID: not that Iridium's before Put.
 	if _, err := r.State("s1"); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("not put: %v", err)

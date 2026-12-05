@@ -185,6 +185,8 @@ type Server struct {
 	stopList func()
 	// links: the server connections to other Iridiums (links.go, docs/link.md).
 	links *serverlink.Manager
+	// ir: where an agent's ir goes in a turn another Iridium called (agentir.go).
+	ir irAt
 
 	// The channels' voice (routes_voice.go); voiceNow is the state "voice": the members of each
 	// room with someone in it.
@@ -201,6 +203,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 		logf = log.Printf
 	}
 	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
+	s.ir = linkIr{s: s, takes: &sync.Map{}}
 	s.wireSessions()
 	s.files = newFiles(cfg, s.ss, logf)
 	h.Set("terms", 0)

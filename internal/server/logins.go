@@ -51,6 +51,14 @@ func (s *Server) withLogin(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Another Iridium's agent's ir, sent on from there: its session's login, not the app's
+		// (withAgent, linkAgent).
+		if sid := r.Header.Get(HeaderSession); sid != "" {
+			if _, ok := s.linkAgent(id, sid); ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		if !validLogin(login) {
 			refuse(w, http.StatusUnprocessableEntity, "bad_login", "a login's ID: 1 to 64 characters, no / and no control characters")
 			return

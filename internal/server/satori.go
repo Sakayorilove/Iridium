@@ -62,6 +62,10 @@ func (s *Server) withSatori(next http.Handler) http.Handler {
 			return
 		}
 		if s.sat != nil && (r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")) {
+			// An agent's ir in a turn another Iridium called: answered there (agentir.go).
+			if s.toCaller(w, r) {
+				return
+			}
 			s.sat.ServeHTTP(w, r)
 			return
 		}
