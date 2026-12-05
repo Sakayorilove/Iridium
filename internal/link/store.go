@@ -85,6 +85,9 @@ type Link struct {
 	// here in turn (none: linked all the same).
 	BackOwed bool            `json:"backOwed,omitempty"`
 	Back     []api.PairLogin `json:"back,omitempty"`
+	// Named: Name was given as the link was made (what B is called here), not B's host: pairing
+	// keeps it.
+	Named bool `json:"named,omitempty"`
 }
 
 // View is a link as a route gives it: never its TOKEN. OfferState, an offer and how its login
@@ -145,10 +148,11 @@ func Check(n NewLink) (Link, error) {
 		offered = append(offered, o)
 	}
 	name := strings.TrimSpace(n.Name)
-	if name == "" {
+	named := name != ""
+	if !named {
 		name = u.Hostname()
 	}
-	return Link{ID: newID(), Name: name, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered}, nil
+	return Link{ID: newID(), Name: name, Named: named, URL: u.String(), Token: tok, As: strings.TrimSpace(n.As), Offered: offered}, nil
 }
 
 // ValidLogin: id may be a login's ID at B (as B's own check).

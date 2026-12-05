@@ -7,7 +7,7 @@
 import { KeyRound, Link2, LockKeyhole, ShieldQuestion, Terminal as TermIcon } from "lucide-react";
 import { ConfirmIcon, confirmName, confirmTitle, isPair } from "./confirmname";
 import { useRef, useState, type ReactNode } from "react";
-import { useOffers } from "./offers";
+import { useLinkName, useOffers } from "./offers";
 import { api } from "./api/client";
 import type { Need } from "./api/types.gen";
 import type { Machine } from "./machines";
@@ -497,16 +497,20 @@ function PairCard({ c }: { c: Need }) {
   // chosen here (docs/link.md "双向"); nothing chosen, linked all the same.
   const back = c.pair?.type === "iridium" && !!c.pair.back;
   const { chosen, rows: offerRows } = useOffers();
+  // Another Iridium asking anew: what it is called here, chosen here (docs/link.md "名字"); none,
+  // the name it asked by.
+  const peer = !update && c.pair?.type === "iridium";
+  const named = useLinkName(c.name ?? "", "g-fade no-ring h-8 rounded-md bg-fill px-2.5 text-base placeholder:text-ink-3");
   const answer = async (allow: boolean) => {
     setBusy(allow ? "allow" : "deny");
     try {
-      const name = update && asNew ? newName.trim() : "";
+      const name = !allow ? "" : update ? (asNew ? newName.trim() : "") : peer ? named.name : "";
       const r = await api.answerConfirm(c.id, allow, allow ? { ...(name ? { name } : {}), ...(back ? { offered: chosen } : {}) } : undefined);
       setLeaving(true);
       if (r.state === "failed") toast(t("err.confirm"), { error: true, description: r.error });
       else toast(allow ? t("confirm.pairDone", { name: r.name ?? (name || c.name) ?? "" }) : t("toast.denied"));
     } catch (e) {
-      toast(t("err.confirm"), { error: true, description: errText(e) });
+      if (!(peer && named.refused(e))) toast(t("err.confirm"), { error: true, description: errText(e) });
     } finally {
       setBusy(null);
     }
@@ -544,6 +548,13 @@ function PairCard({ c }: { c: Need }) {
                 {asNew && (
                   <input autoFocus value={newName} maxLength={12} onChange={(e) => setNewName(e.target.value)} placeholder={t("term.name")} aria-label={t("term.name")} className="g-fade no-ring h-8 rounded-md bg-fill px-2.5 text-base placeholder:text-ink-3" />
                 )}
+              </>
+            )}
+            {peer && (
+              <>
+                <span className="text-[11px] leading-4 text-ink-4">{t("term.name")}</span>
+                {named.input}
+                {named.said}
               </>
             )}
             {m?.login && <p className="m-0 text-xs text-ink-3">{t("confirm.pairLogin", { login: m.login.name || m.login.id })}</p>}

@@ -32,7 +32,7 @@ import (
 // never an app. The TOKEN goes in and never out.
 func (s *Server) linkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, http.StatusOK, s.links.List())
+		reply(w, http.StatusOK, s.linkViews())
 	}))
 	mux.HandleFunc("POST /v1/internal/serverlinks", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		var req serverlink.NewLink
@@ -47,6 +47,14 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 			refuse(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
+		// A name given is what that Iridium is called here (its app's): refused as the gate
+		// refuses an app's name, before anything is made.
+		if l.Named {
+			if l.Name, err = s.peerName(l.Name, l.URL); err != nil {
+				s.gateDone(w, err)
+				return
+			}
+		}
 		if l.Token == "" {
 			// It pairs at B, by this Iridium's name there: the one given, else its own.
 			// Its own: who makes the link (kumo, 2026-12-05: an Iridium is named as a person is,
@@ -57,6 +65,14 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		if err != nil {
 			s.error(w, err)
 			return
+		}
+		// Linked again to the same address: that Iridium's app here, kept, takes the name given.
+		if info, ok := s.gate().Endpoint(v.App); l.Named && v.App != "" && ok && info.Name != l.Name {
+			if _, err := s.gate().UpdateProfile(v.App, gate.Profile{Name: &l.Name}); err != nil {
+				s.logf("server: link %s: its app's name: %v", v.ID, err)
+			} else {
+				s.terminalsChanged()
+			}
 		}
 		s.logf("server: %s linked this Iridium to %s (%s)", callerOf(r).Name, l.URL, l.ID)
 		reply(w, http.StatusOK, v)
@@ -85,6 +101,37 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 		}
 		reply(w, http.StatusOK, map[string]any{"ok": true})
 	}))
+}
+
+// linkViews are the links as listed: each by the name of its Iridium's app here, once it is one
+// (renamed here, docs/link.md "名字").
+func (s *Server) linkViews() []serverlink.View {
+	vs := s.links.List()
+	g := s.gate()
+	for i, v := range vs {
+		if info, ok := g.Endpoint(v.App); v.App != "" && ok {
+			vs[i].Name = info.Name
+		}
+	}
+	return vs
+}
+
+// peerName is name, given as a link to url is made, as what that Iridium is called here: one no
+// app has, or the one its own app here has (of a link to url already, or of none: Peer takes it
+// back). Else the gate's error.
+func (s *Server) peerName(name, url string) (string, error) {
+	g := s.gate()
+	n, err := g.CheckName(name)
+	if !errors.Is(err, gate.ErrNameTaken) {
+		return n, err
+	}
+	if info, ok := g.Find(name); ok && info.Kind == gate.KindChannel && info.Type == linkAppType {
+		vs := s.links.List()
+		if i := slices.IndexFunc(vs, func(v serverlink.View) bool { return v.App == info.ID }); i < 0 || vs[i].URL == url {
+			return info.Name, nil
+		}
+	}
+	return "", err
 }
 
 // serverNameKey keeps this Iridium's own name, if it was given one.
@@ -240,9 +287,6 @@ func (x linkLocal) Back(app, name string, logins []api.PairLogin) (string, strin
 	s.terminalsChanged()
 	return app, tok, nil
 }
-
-// Name is this Iridium's own name (ownName), as an app's name may be.
-func (x linkLocal) Name() string { return appName(x.s.ownName()) }
 
 func (x linkLocal) Face() []byte {
 	img, _, ok, err := x.s.st.Avatar(serverFaceKey)

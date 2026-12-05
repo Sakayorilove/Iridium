@@ -6,7 +6,7 @@
 
 - 一条连接：B 的地址、A 的应用在 B 的 TOKEN、提供哪些 agent（`offered`）。存在 A 的状态目录 `links.json`（0600）；TOKEN 不从任何接口给出，也不打印，A 显示的文字里按凭据打码（`[secret:LINK_<ID>]`）。
 - 路由：`GET`、`POST /v1/internal/serverlinks`，`POST /v1/internal/serverlinks/{id}/pair`，`DELETE /v1/internal/serverlinks/{id}`。只有主机或非访客的网页登录本人（同公网入口），agent 的 `ir` 和应用都不行。同一份列表也在 `GET /v1/internal/apps` 的 `links` 里（给能建的人），变了走 hub 的 `terminals`。
-- `POST {url, offered: [{login, role | agent, cwd?}], name?, as?, token?}`：每项是 A 的应用在 B 的一个登录（`login` 是它在 B 的 ID 和名字，不给时用角色名或 agent 种类），背后是 A 的一个角色（ID 或名字），没有角色就是一种 agent（`claude`、`codex`…）。不是某个会话：B 的频道成员要比 A 的任何一个会话活得久。
+- `POST {url, offered: [{login, role | agent, cwd?}], name?, as?, token?}`：`name` 是 B 在这里叫什么（见“名字”）。每项是 A 的应用在 B 的一个登录（`login` 是它在 B 的 ID 和名字，不给时用角色名或 agent 种类），背后是 A 的一个角色（ID 或名字），没有角色就是一种 agent（`claude`、`codex`…）。不是某个会话：B 的频道成员要比 A 的任何一个会话活得久。
 - 列表里每项带连接是否在线、每个登录在 B 的状态（`ok`、`pending` 等 B 的人批准）、配对的状态，和已有的镜像频道。删掉一条：断开、连同 TOKEN 忘掉；A 上建的频道和 B 的应用留着。
 
 ## 建立
@@ -16,7 +16,7 @@
 - 没成：`pairing` 是 `denied`（B 拒绝）、`expired`（10 分钟没人管）或 `refused`（B 不收，`error` 是原因，如名字不合法）。停在那里，`POST …/{id}/pair` 再申请一次（新的码）。B 连不上、待批太多时自己退避重试，`pairing: "asking"`。
 - B 上已有同名的应用（同一个 A 再配一次）：B 的人看到的是“更新”那张卡，允许后旧 TOKEN 作废。
 - 带 `token` 的照旧：B 上手工建一个应用（管理 → Link → 新建 → Bot），把 TOKEN 给 A；这时每个登录第一次说话（`login.get`）在 B 是新登录，`login_pending`，B 的人各批准一次。
-- 界面：A 的管理 → Link → 新建 → Iridium，填地址、勾要提供的 agent 种类（不列角色，kumo，2026-12-05；接口仍收 `role`）；这条连接是 Link 组里的一行（配对码、已连接、已拒绝…），B 在 A 上的那个应用不另占一行。
+- 界面：A 的管理 → Link → 新建 → Iridium，填地址、名字（可不填）、勾要提供的 agent 种类（不列角色，kumo，2026-12-05；接口仍收 `role`）；这条连接是 Link 组里的一行（配对码、已连接、已拒绝…），B 在 A 上的那个应用不另占一行。
 
 ## 双向
 
@@ -30,6 +30,16 @@
 - 不套娃：A 为 B 的频道建的镜像频道，B 连回来的那条连接听不到（`satoriBackend.Member`，`link.Manager.PeerOf`）。否则 B 会给“自己频道的镜像”再建镜像。
 - 页面上两边各是 Link 组里的一行，对方在这里的那个应用不另占一行。
 - 另一台 Iridium 的登录各按自己的名字叫（`@claude`），不套“应用只有一个登录时按应用名叫”那条（`shownNames`）：否则刚配对完只有一个登录时 `@claude` 叫不到它。
+
+## 名字
+
+对方在这里叫什么由这边定（kumo，2026-12-05）：
+
+- B 在 A 这里是一个应用，名字就是这个应用的名字。建 Link 时可填（`name`）；不填先是 B 的主机名，配对后用 B 自己的名字（`PairState.name`）。
+- A 在 B 那里同样：B 的人点允许时可填（`POST internal/needs/{id} {allow, name}`）；不填是 A 申请时的名字（`as`）。
+- 名字按应用名的规则查：不合法、已被别的应用占用，422 `bad_name`（`nameError` 说哪条），什么都不建。B 以前连过、留着的那个应用的名字不算占用。同地址重建时，留着的应用改成填的名字。
+- 之后在管理 → Link 的详情页改，就是改这个应用的名字；列表里的名字跟着它。
+- 连接不再把自己的名字推给对方（以前连上时 `PUT me/profile {name}`：撞名就 422，成功又会盖掉对方起的名字）。
 
 ## 头像
 
