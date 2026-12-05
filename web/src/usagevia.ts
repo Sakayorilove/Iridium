@@ -1,7 +1,8 @@
 // The usage's sources by what they came by (kumo, 2026-12-03: 来源里面应该可以有应用，应用里面套二级):
 // Iridium's own first (its face; under it each login of ir_web, the host), then each app another's
 // turns came by (a computer whose ir spoke as its owner, an app whose logins spoke: Satori's
-// users), under it whose they were. Pure, for the page (usage.tsx) and tests.
+// users; another Iridium linked, whose agents run here for it: its callers there), under it whose
+// they were. Pure, for the page (usage.tsx) and tests.
 import type { Usage } from "./api/types.gen";
 
 /** Between the app a row came by and whose it was, in a source's key. */
