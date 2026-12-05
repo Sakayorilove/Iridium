@@ -31,13 +31,14 @@ import (
 	"github.com/kumoSleeping/iridium/internal/cron"
 	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // scriptMemberPrefix begins the member a script of a channel speaks as: "script:<name>".
-const scriptMemberPrefix = "script:"
+const scriptMemberPrefix = relay.ScriptMember
 
 func scriptMember(name string) string { return scriptMemberPrefix + name }
 
@@ -283,7 +284,7 @@ func (s *Server) scriptTry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := s.satoriUser(c)
-	run := s.runScript(x, scriptJob{trigger: "hand", text: req.Text, member: readerOf(c), name: who.Name, lk: s.chain.of(ch, "")})
+	run := s.runScript(x, scriptJob{trigger: "hand", text: req.Text, member: readerOf(c), name: who.Name, lk: s.relay.Chain.Of(ch, "")})
 	reply(w, http.StatusOK, runOut(run))
 }
 
@@ -415,7 +416,7 @@ type scriptJob struct {
 	name    string
 	args    string
 	event   *channel.Event
-	lk      link
+	lk      relay.Link
 }
 
 // scriptRuns keeps one run of a script at a time, and at most one waiting behind it: the
@@ -424,7 +425,7 @@ type scriptRuns struct {
 	mu    sync.Mutex
 	busy  map[string]bool
 	next  map[string]*scriptJob
-	links map[string]link
+	links map[string]relay.Link
 	cron  map[string]time.Time // the minute each script's cron last fired
 }
 
@@ -523,7 +524,7 @@ func (s *Server) runScript(x store.Script, j scriptJob) store.ScriptRun {
 	k := scriptKey(x.Channel, x.Name)
 	s.scripts.mu.Lock()
 	if s.scripts.links == nil {
-		s.scripts.links = map[string]link{}
+		s.scripts.links = map[string]relay.Link{}
 	}
 	s.scripts.links[k] = j.lk
 	s.scripts.mu.Unlock()
@@ -623,7 +624,7 @@ func (s *Server) scriptCaller(x store.Script) caller {
 // scriptSay says text in x's channel as x, on the run at lk, answering quote (0: none), and
 // gives it to the agents it names (and that x may wake). cause: the run it is of; an agent the
 // message that ran it woke already is not woken again by it (one thing, once).
-func (s *Server) scriptSay(x store.Script, text string, lk link, quote int64, cause *scriptJob) (int64, error) {
+func (s *Server) scriptSay(x store.Script, text string, lk relay.Link, quote int64, cause *scriptJob) (int64, error) {
 	ch := x.Channel
 	st, err := s.ss.State(ch)
 	if err != nil {
@@ -633,16 +634,16 @@ func (s *Server) scriptSay(x store.Script, text string, lk link, quote int64, ca
 	// command said it is kept with it (Data.Script), and what it wakes is counted as the command's.
 	u := satori.User{ID: satori.NoteUser, Name: "Iridium"}
 	id := session.NewInputID()
-	seq := s.sat.Input(st.Session, id, text, u, lk.origin, channel.Data{Script: x.Name, Quote: quote})
+	seq := s.sat.Input(st.ID, id, text, u, lk.Origin, channel.Data{Script: x.Name, Quote: quote})
 	if seq == 0 {
 		return 0, errors.New("the channel did not take the message")
 	}
 	s.names(ch, seq, text, "")
-	list, _ := s.agentsOf(ch)
+	list, _ := s.relay.Agents(ch)
 	who := deliver.From{Member: scriptMember(x.Name), Quiet: true}
-	wake, _, _, limit := s.wakes(text, who, lk, list)
+	wake, _, _, limit := s.relay.Wakes(text, who, lk, list)
 	if limit != 0 {
-		s.stopped(ch, seq, limit, lk.origin)
+		s.relay.Stopped(ch, seq, limit, lk.Origin)
 		return seq, nil
 	}
 	if cause != nil && cause.seq > 0 && cause.member != "" && (cause.trigger == "message" || cause.trigger == "command") {
@@ -654,13 +655,13 @@ func (s *Server) scriptSay(x store.Script, text string, lk link, quote int64, ca
 	for _, t := range wake {
 		if _, err := s.using(c, t); err != nil {
 			nick := s.ch.Nick(t)
-			s.sat.Note(ch, fmt.Sprintf("未送达 #%d → @%s：命令「%s」无权叫起它", seq, nick, x.Name), lk.origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: nick})
+			s.sat.Note(ch, fmt.Sprintf("未送达 #%d → @%s：命令「%s」无权叫起它", seq, nick, x.Name), lk.Origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: nick})
 			continue
 		}
 		go func(t string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
-			if _, err := s.deliverTo(ctx, ch, t, seq, text, "", from, nil, s.chain.reach(who, lk), nil); err != nil {
+			if _, err := s.relay.Deliver(ctx, relay.Delivery{Channel: ch, To: t, Seq: seq, Said: text, From: from, Link: s.relay.Chain.Reach(who, lk)}); err != nil {
 				s.logf("server: script %s of %s: message %d to %s: %v", x.Name, ch, seq, t, err)
 			}
 		}(t)
@@ -694,7 +695,7 @@ func (s *Server) scriptSend(c caller, ch string, req api.Send) (api.SendReply, e
 	lk, ok := s.scripts.links[scriptKey(x.Channel, x.Name)]
 	s.scripts.mu.Unlock()
 	if !ok {
-		lk = s.chain.of(ch, "")
+		lk = s.relay.Chain.Of(ch, "")
 	}
 	seq, err := s.scriptSay(x, req.Text, lk, req.Quote, nil)
 	if err != nil {
@@ -708,7 +709,7 @@ func (s *Server) scriptSend(c caller, ch string, req api.Send) (api.SendReply, e
 // heard: a message said in channel ch (number seq, words text) by member (a login
 // "<app>/<login>", an agent "agent:<session>") under name, a person's or an agent's turn's last
 // words, standing at lk on the channel's run: the scripts it fires run.
-func (s *Server) heard(ch string, seq int64, text, member, name string, lk link) {
+func (s *Server) heard(ch string, seq int64, text, member, name string, lk relay.Link) {
 	if strings.HasPrefix(member, scriptMemberPrefix) {
 		return
 	}
@@ -716,7 +717,7 @@ func (s *Server) heard(ch string, seq int64, text, member, name string, lk link)
 	// turn of words alone counted idle too (deliver.MaxIdle), else a script and an agent waking
 	// each other never came to it.
 	if sess := sessionOfMember(member); sess != "" {
-		lk = s.chain.reach(deliver.From{Member: member, Session: sess}, lk)
+		lk = s.relay.Chain.Reach(deliver.From{Member: member, Session: sess}, lk)
 	}
 	xs, err := s.st.Scripts(ch)
 	if err != nil || len(xs) == 0 {
@@ -751,12 +752,12 @@ func (s *Server) heard(ch string, seq int64, text, member, name string, lk link)
 		}
 	}
 	// Past the limit, an agent's words set no script off: the channel says so.
-	if len(due) > 0 && passes(deliver.From{Member: member, Session: sessionOfMember(member)}) && (lk.hop >= deliver.MaxHops || lk.idle >= deliver.MaxIdle) {
+	if len(due) > 0 && relay.Passes(deliver.From{Member: member, Session: sessionOfMember(member)}) && (lk.Hop >= deliver.MaxHops || lk.Idle >= deliver.MaxIdle) {
 		limit := deliver.MaxHops
-		if lk.hop < deliver.MaxHops {
+		if lk.Hop < deliver.MaxHops {
 			limit = -deliver.MaxIdle
 		}
-		s.stopped(ch, seq, limit, lk.origin)
+		s.relay.Stopped(ch, seq, limit, lk.Origin)
 		return
 	}
 	for _, f := range due {
@@ -811,7 +812,7 @@ func (s *Server) eventHeard(ch string, seq int64, ev *channel.Event, text string
 			continue
 		}
 		if _, ok := eventFires(triggersOf(x), kinds); ok {
-			s.fire(x, scriptJob{trigger: "event", seq: seq, text: text, member: satori.NoteUser, name: "Iridium", event: ev, lk: s.chain.of(ch, "")})
+			s.fire(x, scriptJob{trigger: "event", seq: seq, text: text, member: satori.NoteUser, name: "Iridium", event: ev, lk: s.relay.Chain.Of(ch, "")})
 		}
 	}
 }
@@ -833,11 +834,11 @@ func (s *Server) sayCommand(c caller, from, ch string, req api.Send) (api.SendRe
 	if tag := s.m.SourceTag(from); tag != "" {
 		u.Name = tag
 	}
-	seq := s.sat.Input(st.Session, req.ID, req.Text, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c)})
+	seq := s.sat.Input(st.ID, req.ID, req.Text, u, c.ID(), channel.Data{Device: s.deviceOfCaller(c)})
 	if seq == 0 {
 		return api.SendReply{}, errors.New("the channel did not take the message")
 	}
-	lk := s.chain.person(ch, c.ID())
+	lk := s.relay.Chain.Person(ch, c.ID())
 	s.heard(ch, seq, req.Text, readerOf(c), u.Name, lk)
 	return api.SendReply{Input: req.ID, Seq: seq, Said: true}, nil
 }
@@ -893,7 +894,7 @@ func (s *Server) cronTick(at time.Time) {
 			if st, err := s.ss.State(x.Channel); err != nil || st.Archived {
 				break
 			}
-			s.fire(x, scriptJob{trigger: "cron", lk: s.chain.person(x.Channel, satori.NoteUser)})
+			s.fire(x, scriptJob{trigger: "cron", lk: s.relay.Chain.Person(x.Channel, satori.NoteUser)})
 			break
 		}
 	}

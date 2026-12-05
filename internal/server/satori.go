@@ -20,6 +20,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/files"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/pathsafe"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -475,13 +476,13 @@ func (b satoriBackend) Mask(text string) string { return b.s.MaskText(text) }
 func (b satoriBackend) LinkFiles(text string) []api.FileRef { return b.s.files.LinkFiles(text) }
 
 func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool) {
-	return b.s.relayOf(session, blk)
+	return b.s.relay.RelayOf(session, blk)
 }
 
 // Fault: decision 28, what is not there is 422 with its code; 404 is the routes'.
 func (b satoriBackend) Fault(err error) (int, string) {
 	switch {
-	case errors.As(err, new(*behindError)):
+	case errors.As(err, new(*relay.BehindError)):
 		return http.StatusConflict, "behind" // an agent's ir, before it read the channel
 	case errors.Is(err, session.ErrNotFound):
 		return http.StatusUnprocessableEntity, "no_such_session"

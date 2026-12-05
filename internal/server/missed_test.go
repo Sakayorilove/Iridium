@@ -36,13 +36,13 @@ func TestMissedReplySaid(t *testing.T) {
 	}
 	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1})
 	l.reopenCalls()
-	l.s.settleMissed()
+	l.s.relay.SettleMissed()
 	l.waitSaid("web", ch, "ok: #", "the answer")
 	l.noCalls(second)
 	// Looked for again (another call kept from before): the channel has those words.
 	l.s.route.Add(route.Call{Session: second, Channel: ch, Seq: 1})
 	l.reopenCalls()
-	l.s.settleMissed()
+	l.s.relay.SettleMissed()
 	l.noCalls(second)
 	time.Sleep(200 * time.Millisecond)
 	if n := count(); n != 1 {
@@ -54,12 +54,9 @@ func TestMissedReplySaid(t *testing.T) {
 // answers (the turn's end) run.
 func (l *live) settled(id string) {
 	l.t.Helper()
-	l.s.sat.Settled(5 * time.Second)
+	l.s.relay.Settled(5 * time.Second)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		l.s.answers.mu.Lock()
-		n := len(l.s.answers.of[id])
-		l.s.answers.mu.Unlock()
-		if n == 0 {
+		if !l.s.relay.Answering(id) {
 			return
 		}
 		if time.Now().After(deadline) {

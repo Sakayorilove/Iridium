@@ -35,6 +35,7 @@ import (
 	serverlink "github.com/kumoSleeping/iridium/internal/link"
 	"github.com/kumoSleeping/iridium/internal/pricing"
 	"github.com/kumoSleeping/iridium/internal/public"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/remote"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -75,10 +76,8 @@ type Server struct {
 	turns  origins    // whose turn each session runs (origin.go)
 	guests guestCache // who is not a guest, as read from the store (perms.go)
 	// watching: the open streams' WATCH by whose trust filters them, begun again as it changes.
-	watching watching
-	handed   handed // the input each agent was last handed, its turn going on (guest.go)
-	// stoppedBy: who stopped each session's turn, by name, till its calls are closed (closeCalls).
-	stoppedBy    sync.Map
+	watching     watching
+	handed       handed       // the input each agent was last handed, its turn going on (guest.go)
 	terminalsSeq atomic.Int64 // the "terminals" state's count (terminalsChanged)
 	// terms: the terminals (terms.go); termsSeq, the "terms" state's count; termsMu, one
 	// machine's terminals brought in line at a time (termsSync).
@@ -134,11 +133,12 @@ type Server struct {
 	bin     *joinscript.Binaries
 	binOnce sync.Once
 
-	files  *files.Service   // routes_files.go
-	sat    *satori.Service  // /v1/: Satori with ir (satori.go)
-	ch     *channel.Service // what is said in the channels (docs/channels.md)
-	chain  chains           // each channel's run of agents passing messages on (channels.go)
-	goneOn goOns            // the paused messages a person went on with (channels.go goOn)
+	files *files.Service   // routes_files.go
+	sat   *satori.Service  // /v1/: Satori with ir (satori.go)
+	ch    *channel.Service // what is said in the channels (docs/channels.md)
+	// relay: the middle layer (internal/relay): whom a channel's message wakes and what it is
+	// given, and where what an agent writes goes.
+	relay *relay.Relay
 
 	viewers viewers // who is looking at each channel now (channels.go)
 	dms     dms     // the channels that are two people's (channels.go)
@@ -148,10 +148,8 @@ type Server struct {
 	// joining: the sessions started for a channel and not in it yet, each with that channel
 	// (channelOf): listed as in it from the first.
 	joining sync.Map
-	answers answers // each agent's turns' starts and ends, and the calls they close, in order (channels.go)
 	recalls recalls // the channels a message was taken back in (reactions.go)
 	edits   recalls // the channels a message was changed in by its sender (reactions.go editedFor)
-	halts   halts   // why each session's last turn failed, as its agent told it (halts.go)
 	// channelsSeq: the state "channels", up by one at each change of a channel's members.
 	channelsSeq atomic.Int64
 	// scripts: the channels' scripts running and waiting (scripts.go); scriptsSeq, the state
@@ -229,19 +227,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.sat = satori.New(satoriBackend{s}, logf)
 	s.ch.OnPeople = s.sat.PeopleChanged
 	s.sat.Channels(s.ch)
-	// What an agent writes in a turn is written where the turn was called (docs/route.md).
-	s.sat.Routes(s.routeOf)
-	s.sat.Stretch(s.stretch)
-	s.sat.OnSaid(s.routeSaid)
-	s.sat.OnAsk(s.askCalls) // manual.go
-	// A turn's start and end in order, so that the calls it closes are closed one at a time.
-	s.sat.OnTurnStart(func(id, _ string) { s.answers.add(id, func() { s.turnBegan(id) }) })
-	s.sat.OnTurnEnd(func(id, turn, _ string, _ []string, background bool, failed string) {
-		s.answers.add(id, func() {
-			s.halts.fail(id, failed)
-			s.turnEnded(id, turn, background)
-		})
-	})
+	// The middle layer (docs/route.md "三层"): whom a channel's message wakes, what it is given,
+	// and on the way back what an agent writes, written where its turn was called.
+	s.relay = relay.New(relay.Deps{Log: s.ch, Sessions: s.ss, Route: s.route, Store: s.st, Events: s.sat, Host: relayHost{s}, Logf: logf})
 	m.SetChannelOf(s.channelOf)
 	m.SetSpawned(s.spawnedOf)
 	m.SetChannels(s.channelRows, s.channelRow)
@@ -261,14 +249,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	m.SetSelf(s.selfText)
 	m.SetMember(func(id, ch string) bool { return s.ch.In(ch, id) })
 	s.sat.Keep(satoriKeeper{s.st})
-	// The turn that takes each input known before what the agent writes is (route.Watch).
-	s.ss.Watch(func(n session.Notice) { s.route.Watch(n) })
-	s.ss.Watch(s.sat.Notice)
+	// The calls, what the agents write, their turns' ends (internal/relay).
+	s.ss.Watch(s.relay.Notice)
 	s.ss.Watch(s.faceFollows)
-	// Each agent turn's tools counted: turns of words alone passed on are paused (deliver.MaxIdle).
-	s.ss.Watch(s.chain.saw)
-	// A call held for its agent's background tasks is let go once they are over (calls.settle).
-	s.ss.Watch(s.tasksChanged)
 	// Which input each agent was handed last, as it is handed (guest.go handed).
 	s.ss.Watch(s.handed.notice)
 	// Whose turn each runs, kept across a restart while it goes on (origin.go).
@@ -277,7 +260,7 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s.stopList = lstop
 	go s.watchList(lctx)
 	go s.cronLoop(lctx)
-	go s.missedLoop(lctx)
+	go s.relay.Missed(lctx)
 	s.wireNeeds()
 	if err := s.openGate(); err != nil {
 		s.initErr = err
@@ -313,7 +296,7 @@ func (s *Server) Close() {
 		s.stopList()
 	}
 	s.links.Close()
-	s.answers.close()
+	s.relay.Close()
 	s.sat.Close()
 }
 
@@ -734,7 +717,7 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 	// 2026-11-16): called with nothing to say, it says nothing. The calls it was answering are
 	// closed as answered: nothing is said for it, no line that it said nothing.
 	if c := callerOf(r); c.session != "" && c.session == id {
-		unlock := s.chain.lock(id)
+		unlock := s.relay.Lock(id)
 		// Not one held for a background task: its report is yet to come (route.Router.Ended).
 		s.route.CloseAnswered(id)
 		unlock()
@@ -754,7 +737,7 @@ func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
 	marked := c.session != id && s.markStopped(c, id)
 	err := s.ss.Interrupt(ctx, id)
 	if err != nil && marked {
-		s.stoppedBy.Delete(id)
+		s.relay.Unmark(id)
 	}
 	s.done(w, err)
 }
@@ -789,7 +772,7 @@ func (s *Server) markStopped(c caller, id string) bool {
 	if st, err := s.ss.State(id); err != nil || st.Status == api.StatusIdle {
 		return false
 	}
-	s.stoppedBy.Store(id, stopperName(s, c.session, c))
+	s.relay.MarkStopped(id, stopperName(s, c.session, c))
 	return true
 }
 

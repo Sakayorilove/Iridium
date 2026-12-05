@@ -89,13 +89,9 @@ func TestRestartWithAskOpen(t *testing.T) {
 		}
 		return false
 	})
-	// What runs once the sessions are taken up (missedLoop), its answers done.
-	d.srv.settleMissed()
-	wait("its answers", func() bool {
-		d.srv.answers.mu.Lock()
-		defer d.srv.answers.mu.Unlock()
-		return len(d.srv.answers.of[agent]) == 0
-	})
+	// What runs once the sessions are taken up (relay.Missed), its answers done.
+	d.srv.relay.SettleMissed()
+	wait("its answers", func() bool { return !d.srv.relay.Answering(agent) })
 	silent := func() []string {
 		var out []string
 		ms, _ := d.srv.ch.Between(ch, 0, 0, 200)

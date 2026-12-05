@@ -142,11 +142,11 @@ func (s *Service) Sessions(l []api.Session) {
 
 // ---- a message sent ----
 
-// Input is what someone wrote to channel ss (its input id, its text): said in the channel, under
+// Input is what someone wrote to channel ch (its input id, its text): said in the channel, under
 // the number it returns, and sent as message-created, _data.kind "user", to the logins that see
 // it. What an agent sent with ir (of's Sent) is an agent's words as those of its turns are: kind
 // "said", told as "progress".
-func (s *Service) Input(ss api.Session, id, text string, from User, origin string, of ...channel.Data) int64 {
+func (s *Service) Input(ch, id, text string, from User, origin string, of ...channel.Data) int64 {
 	if id == "" {
 		return 0
 	}
@@ -155,10 +155,10 @@ func (s *Service) Input(ss api.Session, id, text string, from User, origin strin
 	if d.Sent {
 		kind, told = channel.KindSaid, "progress"
 	}
-	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ss.ID, Author: from.ID, Name: from.Name,
+	m, isNew, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: from.ID, Name: from.Name,
 		Kind: kind, Text: text, Ref: id, Origin: origin}, D: d})
 	if err != nil {
-		s.logf("satori: channel %s: %v", ss.ID, err)
+		s.logf("satori: channel %s: %v", ch, err)
 		return 0
 	}
 	if isNew {
@@ -169,7 +169,7 @@ func (s *Service) Input(ss api.Session, id, text string, from User, origin strin
 
 // Said is text, what session's agent wrote in its turn, said whole now in channel ch where it was
 // called (a reply written while nobody listened: server missed.go), with data d (Final for its
-// turn's last): told as "progress" or "reply", and to OnSaid as what an agent says live is.
+// turn's last): told as "progress" or "reply".
 func (s *Service) Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool) {
 	d.Session, d.Sent = session, false
 	m, _, err := s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session),

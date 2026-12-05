@@ -82,8 +82,8 @@ func TestRecall(t *testing.T) {
 	r, f := newActsRig(t)
 	r.channel("s1")
 	ss := r.f.sessions["s1"].Session
-	one := r.s.Input(ss, "in-1", "oops", User{ID: "u1", Name: "Alice"}, "app1")
-	two := r.s.Input(ss, "in-2", "fine", User{ID: "u1", Name: "Alice"}, "app1")
+	one := r.s.Input(ss.ID, "in-1", "oops", User{ID: "u1", Name: "Alice"}, "app1")
+	two := r.s.Input(ss.ID, "in-2", "fine", User{ID: "u1", Name: "Alice"}, "app1")
 	if one != 1 || two != 2 {
 		t.Fatalf("numbers %d %d", one, two)
 	}
@@ -143,7 +143,7 @@ func TestReactions(t *testing.T) {
 	r, f := newActsRig(t)
 	r.channel("s1")
 	ss := r.f.sessions["s1"].Session
-	r.s.Input(ss, "in-1", "ship it", User{ID: "u1", Name: "Alice"}, "app1")
+	r.s.Input(ss.ID, "in-1", "ship it", User{ID: "u1", Name: "Alice"}, "app1")
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good"})
 	w.want(OpReady, nil)

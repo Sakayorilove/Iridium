@@ -2,17 +2,13 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/access"
 	"github.com/kumoSleeping/iridium/internal/api"
-	"github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/session"
-	"github.com/kumoSleeping/iridium/internal/store"
 )
 
 // Manual approval asked for (session/manual.go; kumo, 2026-11-25): Claude whose auto mode denied a
@@ -72,23 +68,4 @@ func (s *Server) mayAnswerAsk(c caller, id, request string) error {
 		return s.mayAnswerAsGuest(c, id, request)
 	}
 	return s.mayAnswer(c, id)
-}
-
-// askCalls: ask a of session's agent was made message seq of channel ch. One for manual mode calls
-// the person as an @ does (ats.go): the one who last spoke there before it, else the host.
-func (s *Server) askCalls(ch string, seq int64, _ string, a api.Ask) {
-	if a.Kind != session.AskManual {
-		return
-	}
-	who := gate.HostID
-	if ms, err := s.ch.List(ch, seq, -1, 50); err == nil {
-		for i := len(ms) - 1; i >= 0; i-- {
-			m := ms[i]
-			if _, agent := store.SessionOfMember(m.Author); m.Kind == channel.KindUser && !agent && m.Author != "" {
-				who = m.Author
-				break
-			}
-		}
-	}
-	s.names(ch, seq, fmt.Sprintf(`<at id="%s"/>`, who), "")
 }

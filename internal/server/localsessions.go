@@ -65,7 +65,7 @@ func (l localSessions) SendAs(ctx context.Context, id, want, text string, call s
 	}
 	s := l.s
 	// As a channel's call here (deliverAs): its turn's end is not looked at between.
-	defer s.chain.lock(id)()
+	defer s.relay.Lock(id)()
 	c, err := s.route.Add(route.Call{Session: id, Input: want, Ir: call.Ir, Channel: call.Channel, Seq: call.Seq})
 	if err != nil {
 		s.logf("server: %s: keeping the call of %s from %s: %v", id, call.Channel, call.Ir, err)

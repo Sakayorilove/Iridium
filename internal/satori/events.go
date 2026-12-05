@@ -16,7 +16,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/session"
 )
 
 // Events (decisions 26, 30): what the agents say goes out as message-created (_data.kind
@@ -149,199 +148,70 @@ func (s *Service) render(e entry, app, login string) Event {
 	return ev
 }
 
-// Notice takes a session's notice (session.Manager.Watch). It does not wait.
-func (s *Service) Notice(n session.Notice) {
-	s.qmu.Lock()
-	s.queue = append(s.queue, noticed{n, time.Now()})
-	s.noticedN++
-	s.qmu.Unlock()
-	select {
-	case s.qwake <- struct{}{}:
-	default:
+// Asked writes ask a of session's agent in channel ch, one it is told in (internal/relay: each it
+// is in): one card, answered from any of them, closing in all. noted: the channel's message of it
+// is new, under number seq.
+func (s *Service) Asked(ch, session string, a api.Ask, origin string) (seq int64, noted bool) {
+	st, err := s.b.Session(session)
+	if err != nil {
+		return 0, false
+	}
+	m := s.askMessage(st.Session, a)
+	m.Channel, m.Guild = nil, nil
+	m.CreatedAt = time.Now().UnixMilli()
+	m.User = s.agentOf(session)
+	l, noted := s.noteIn(ch, session, channel.KindAsk, Plain(Parse(m.Content), nil), m.ID, origin)
+	if noted {
+		// What it asked, kept past its close: drawn as a line of the conversation then.
+		if r, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { d.Asked = s.askedOf(st.Session.ID, a) }); ok {
+			l = r
+		}
+	}
+	mc := m
+	s.emitTo(toWhole, false, s.channelSession(ch), "", Event{Type: "message-created", Message: &mc, User: mc.User}, nil, "ask", origin)
+	// To a page: the channel's own message of it, under its number, with the ask itself: the page
+	// puts it in place of its composer till it is over.
+	if noted || l.Seq != 0 {
+		lm := m
+		lm.ID = strconv.FormatInt(l.Seq, 10)
+		d := logData(l)
+		d.Ask = s.askData(a)
+		lm.Data = d
+		s.emitTo(toLive, false, s.channelSession(ch), "", Event{Type: "message-created", Message: &lm, User: lm.User}, nil, "ask", origin)
+	}
+	return l.Seq, noted
+}
+
+// AskOver closes ask request of session's agent in channels chs, where it was told.
+func (s *Service) AskOver(session, request string, chs []string) {
+	card := cardID(session, request)
+	s.forget(card)
+	for _, ch := range chs {
+		ss := s.channelSession(ch)
+		e, ok := s.out.message(ss.ID, card)
+		if !ok {
+			continue
+		}
+		m := *e.ev.Message
+		m.Content = closedContent(m.Content)
+		m.UpdatedAt = time.Now().UnixMilli()
+		s.emitTo(toWhole, false, ss, "", Event{Type: "message-updated", Message: &m, User: m.User}, nil, "ask", "")
+	}
+	// To a page: its message of the ask, over (no ask with it).
+	for _, ch := range chs {
+		l, ok := s.log.ByRef(ch, card)
+		if !ok {
+			continue
+		}
+		ss := s.channelSession(ch)
+		lm := Message{ID: strconv.FormatInt(l.Seq, 10), Content: s.logContent(l), User: s.authorOf(l, nil), CreatedAt: l.At, UpdatedAt: time.Now().UnixMilli(), Data: logData(l)}
+		s.emitTo(toLive, false, ss, "", Event{Type: "message-updated", Message: &lm, User: lm.User}, nil, "ask", "")
 	}
 }
 
-func (s *Service) work() {
-	defer close(s.done)
-	for {
-		s.qmu.Lock()
-		q := s.queue
-		s.queue = nil
-		s.qmu.Unlock()
-		for _, n := range q {
-			s.handle(n.Notice, n.at)
-		}
-		if len(q) > 0 {
-			s.qmu.Lock()
-			s.handledN += uint64(len(q))
-			close(s.caught)
-			s.caught = make(chan struct{})
-			s.qmu.Unlock()
-		}
-		select {
-		case <-s.stop:
-			return
-		case <-s.qwake:
-		}
-	}
-}
-
-// Settled waits, at most for wait, until the notices that came before it are handled: what a
-// turn that ended said is in the channels' log then (a reply read right after its turn's end was
-// only its first piece, or missing: TestSendJoinsTurn on a loaded box). Never from the notices'
-// own goroutine.
-func (s *Service) Settled(wait time.Duration) {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	s.qmu.Lock()
-	want := s.noticedN
-	for s.handledN < want {
-		caught := s.caught
-		s.qmu.Unlock()
-		select {
-		case <-caught:
-		case <-timer.C:
-			return
-		case <-s.done:
-			return
-		}
-		s.qmu.Lock()
-	}
-	s.qmu.Unlock()
-}
-
-// noticed is a notice and when it came.
-type noticed struct {
-	session.Notice
-	at time.Time
-}
-
-func (s *Service) handle(n session.Notice, at time.Time) {
-	s.mu.Lock()
-	held := s.held[n.Session]
-	origin := s.origin[n.Session]
-	s.mu.Unlock()
-	switch n.Kind {
-	case session.NoticeTurnStart:
-		s.mu.Lock()
-		delete(s.held, n.Session)
-		s.origin[n.Session] = n.From
-		s.mu.Unlock()
-		s.rest(n.Session, origin)
-		// Told the turn began first: the calls of before this process it does not answer are
-		// closed before this turn's first message is made.
-		if s.onBegan != nil {
-			s.onBegan(n.Session, n.Turn)
-		}
-		if s.log != nil {
-			s.greet(n.Session, s.turnOf(n.Session, n.Turn, n.From), n.From)
-		}
-	case session.NoticeTaken:
-		// Where it was called is known now, if it was not as its turn began.
-		s.mu.Lock()
-		st := s.live[n.Session]
-		s.mu.Unlock()
-		if st != nil && st.greet && st.turn == n.Turn {
-			s.greet(n.Session, st, origin)
-		}
-	case session.NoticeUserRecorded:
-		s.userRecorded(n.Session, s.turnOf(n.Session, n.Turn, origin), n.Before, n.After, origin)
-	case session.NoticeWriting:
-		s.writing(n.Session, s.turnOf(n.Session, n.Turn, origin), n.Text, origin)
-	case noticeWritten:
-		s.written(n.Session, origin)
-	case session.NoticeMessage:
-		s.say(n.Session, s.turnOf(n.Session, n.Turn, origin), n.Text, origin)
-	case session.NoticeTool:
-		// The channel's work lists transcript rows, not subcalls made inside a row's tool.
-		if n.ToolParent == "" {
-			st := s.turnOf(n.Session, n.Turn, origin)
-			s.flush(n.Session, "progress", origin)
-			s.step(n.Session, st, n.Tool, origin)
-		}
-	case session.NoticeTurnEnd:
-		// Its reply as the turn's end gives it, where it was not heard said (an agent that tells
-		// its last words only so).
-		if st := s.turnOf(n.Session, n.Turn, origin); n.Text != "" && !channel.Same(n.Text, held.m.Text) && (st.seq != 0 || !channel.Same(n.Text, st.last)) {
-			s.say(n.Session, st, n.Text, origin)
-		}
-		s.flush(n.Session, "reply", origin)
-		s.rest(n.Session, origin)
-		// Its turn failed (an API's error, as its agent told it): the channels it was called in
-		// are told by who called it there (server closeCalls), where it said nothing.
-		if s.onTurnEnd != nil {
-			s.onTurnEnd(n.Session, n.Turn, n.Text, n.Waiting, n.Background, n.Failed)
-		}
-	case session.NoticeEnded:
-		s.rest(n.Session, origin)
-		// Cut short: nothing was its reply.
-		if s.onTurnEnd != nil {
-			s.onTurnEnd(n.Session, n.Turn, "", n.Waiting, false, "")
-		}
-	case session.NoticeAsk:
-		st, err := s.b.Session(n.Session)
-		if err != nil || n.Ask == nil {
-			return
-		}
-		// Told in every channel it is in (docs/channels.md "提问"): one card, answered from any
-		// of them, closing in all.
-		m := s.askMessage(st.Session, *n.Ask)
-		m.Channel, m.Guild = nil, nil
-		m.CreatedAt = time.Now().UnixMilli()
-		m.User = s.agentOf(n.Session)
-		for _, ch := range s.askChannels(n.Session) {
-			l, noted := s.noteIn(ch, n.Session, channel.KindAsk, Plain(Parse(m.Content), nil), m.ID, n.From)
-			if noted {
-				// What it asked, kept past its close: drawn as a line of the conversation then.
-				if r, ok := s.log.Revise(ch, l.Seq, nil, func(d *channel.Data) { d.Asked = s.askedOf(st.Session.ID, *n.Ask) }); ok {
-					l = r
-				}
-			}
-			mc := m
-			s.emitTo(toWhole, false, s.channelSession(ch), "", Event{Type: "message-created", Message: &mc, User: mc.User}, nil, "ask", n.From)
-			// To a page: the channel's own message of it, under its number, with the ask itself:
-			// the page puts it in place of its composer till it is over.
-			if noted || l.Seq != 0 {
-				lm := m
-				lm.ID = strconv.FormatInt(l.Seq, 10)
-				d := logData(l)
-				d.Ask = s.askData(*n.Ask)
-				lm.Data = d
-				s.emitTo(toLive, false, s.channelSession(ch), "", Event{Type: "message-created", Message: &lm, User: lm.User}, nil, "ask", n.From)
-			}
-			if noted && s.onAsk != nil {
-				s.onAsk(ch, l.Seq, n.Session, *n.Ask)
-			}
-		}
-	case session.NoticeAskDone:
-		card := cardID(n.Session, n.RequestID)
-		s.forget(card)
-		for _, ch := range s.askChannels(n.Session) {
-			ss := s.channelSession(ch)
-			e, ok := s.out.message(ss.ID, card)
-			if !ok {
-				continue
-			}
-			m := *e.ev.Message
-			m.Content = closedContent(m.Content)
-			m.UpdatedAt = time.Now().UnixMilli()
-			s.emitTo(toWhole, false, ss, "", Event{Type: "message-updated", Message: &m, User: m.User}, nil, "ask", "")
-		}
-		// To a page: its message of the ask, over (no ask with it).
-		for _, ch := range s.askChannels(n.Session) {
-			l, ok := s.log.ByRef(ch, card)
-			if !ok {
-				continue
-			}
-			ss := s.channelSession(ch)
-			lm := Message{ID: strconv.FormatInt(l.Seq, 10), Content: s.logContent(l), User: s.authorOf(l, nil), CreatedAt: l.At, UpdatedAt: time.Now().UnixMilli(), Data: logData(l)}
-			s.emitTo(toLive, false, ss, "", Event{Type: "message-updated", Message: &lm, User: lm.User}, nil, "ask", "")
-		}
-	case session.NoticeError:
-		// Told where its asks are (kumo, 2026-11-15): each channel it is in, so those who called
-		// it see why it stopped.
-		s.tellError(n.Session, s.askChannels(n.Session), n.Text, origin)
-	}
+// Failed says session's agent's error text in channels chs, as its message of kind error.
+func (s *Service) Failed(chs []string, session, text, origin string) {
+	s.tellError(session, chs, text, origin)
 }
 
 // tellError says session's agent's error text in channels, as its message of kind error.

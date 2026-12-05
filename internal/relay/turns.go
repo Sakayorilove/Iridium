@@ -1,0 +1,476 @@
+package relay
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/route"
+	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/store"
+)
+
+// turnBegan: a turn of session's agent began. Its old calls (kept from before this process,
+// their input given by then) were for a turn that ended while nobody listened: what this turn
+// says is not their answer. Each is closed as one nothing was said for.
+func (r *Relay) turnBegan(id string) {
+	unlock := r.Chain.lock(id)
+	over := r.route.CloseOld(id)
+	unlock()
+	r.closeCalls(id, over)
+	r.halts.over(id)
+}
+
+// turnEnded: turn of session id's agent ended (also one cut short, its process gone). The calls
+// it took are over; the others, still queued or given after (a message steered in as the turn
+// ended, which the next turn takes), stay open for the turn that takes them. What it wrote was
+// written where it was called as it wrote it (docs/route.md); a call it said nothing for leaves
+// a line in its channel.
+//
+// Background tasks of its own that go on past the turn (a subagent, a command) keep the call it
+// took open (route.Router.Ended): the agent begins a turn itself as one ends, and what it writes
+// then is its answer too. background: tasks of its agent went on as it ended.
+func (r *Relay) turnEnded(id, turn string, background bool) {
+	running := r.tasksOf(id)
+	// Not while it is being given a message: that call is made once the message is its.
+	unlock := r.Chain.lock(id)
+	over, wait := r.route.Ended(id, turn, running, background)
+	unlock()
+	r.closeCalls(id, over)
+	if wait {
+		r.sweepLater(id)
+	}
+	// A call that waited for this turn (another channel's, deliverAs): its own turn now, whether
+	// this one ended by itself or was stopped. A stop pauses what waits in the queue; it was of
+	// this turn, not of the message that waited behind it.
+	if waiting := r.route.Queued(id); len(waiting) > 0 {
+		go func() {
+			if err := r.ss.Requeue(context.Background(), id, waiting); err != nil {
+				r.logf("relay: %s: the calls that waited for its turn: %v", id, err)
+			}
+		}()
+	}
+}
+
+// tasksOf are the background tasks of session id's agent that run now.
+func (r *Relay) tasksOf(id string) []string {
+	st, err := r.ss.State(id)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(st.Tasks))
+	for _, t := range st.Tasks {
+		out = append(out, t.ID)
+	}
+	return out
+}
+
+// tasksChanged: a session's background tasks changed (session.NoticeTasks). With a call held for
+// them, and none of its tasks left, the call is waited out. Not done here: the notice is told on
+// the session's own goroutine.
+func (r *Relay) tasksChanged(n session.Notice) {
+	if n.Kind != session.NoticeTasks || !r.route.Holds(n.Session) {
+		return
+	}
+	id := n.Session
+	r.answers.add(id, func() {
+		if r.route.Lapsed(id, r.tasksOf(id)) {
+			r.sweepLater(id)
+		}
+	})
+}
+
+// sweepLater has session id's held calls looked at once heldGrace is over (sweepHeld), in its
+// turn of answers.
+func (r *Relay) sweepLater(id string) {
+	time.AfterFunc(HeldGrace, func() { r.answers.add(id, func() { r.sweepHeld(id) }) })
+}
+
+// sweepHeld closes session id's held calls whose tasks are all over and that no turn of the
+// agent's own came for: one stopped, its process gone, one whose end the agent said nothing of.
+// With a turn going on, that turn's end settles them (turnEnded).
+func (r *Relay) sweepHeld(id string) {
+	st, err := r.ss.State(id)
+	if err == nil && (st.Status == api.StatusRunning || st.Status == api.StatusCompacting || st.Status == api.StatusStarting) {
+		return
+	}
+	running := r.tasksOf(id)
+	unlock := r.Chain.lock(id)
+	over := r.route.Sweep(id, running)
+	unlock()
+	r.closeCalls(id, over)
+}
+
+// routeOf is the channel what session id's agent writes in turn is written in:
+// that of the call the turn answers (route.Router.Of), where its agent is in it still; "" none.
+func (r *Relay) routeOf(id, turn string) string {
+	c, ok := r.route.Of(id, turn, func() []string { return r.tasksOf(id) })
+	// Another Iridium's call (c.Ir): that Iridium writes its words, in its channel.
+	if !ok || c.Ir != "" || !r.log.In(c.Channel, id) {
+		return ""
+	}
+	return c.Channel
+}
+
+// stretch is m, words session's agent says in its turn where it was called,
+// with the stretch of its record that led to them (channel.Data.From, To): from where it was
+// called, or last spoke there, to its record's end now. Its calls there have it spoke.
+func (r *Relay) stretch(m channel.Message, turn string) channel.Message {
+	id, ok := store.SessionOfMember(m.Author)
+	if !ok || m.Kind != channel.KindSaid || m.D.Sent {
+		return m
+	}
+	var to int64
+	if st, err := r.ss.State(id); err == nil {
+		to = st.End
+	}
+	from := r.route.Spoke(id, turn, m.Channel, to)
+	if got, ok := r.log.Revise(m.Channel, m.Seq, nil, func(d *channel.Data) { d.From, d.To = from, to }); ok {
+		return got
+	}
+	return m
+}
+
+// closeCalls closes calls over of session id, whose turn ended (turnEnded): each it said nothing
+// for is told in its channel; one whose turn was stopped (by a person, another agent) as stopped,
+// not as said nothing.
+func (r *Relay) closeCalls(id string, over []route.Call) {
+	done := map[string]bool{}
+	// Stopped by someone: said so, by whom, not as a silence (kumo, 2026-11-28).
+	var by any
+	stopped := false
+	if len(over) > 0 {
+		by, stopped = r.stoppedBy.LoadAndDelete(id)
+	}
+	for _, c := range over {
+		if c.Spoke || c.Ir != "" || done[c.Channel] || !r.log.In(c.Channel, id) {
+			continue
+		}
+		done[c.Channel] = true
+		nick := r.log.Nick(id)
+		// Its turn ended in an error (no balance left, a key refused): the channel is told why
+		// (kumo, 2026-11-15: not a bare 无回复), as its agent told it, or its record has it.
+		why, words := cmp.Or(errorWords(r.host.Mask(r.halts.why(id))), r.turnError(id)), ""
+		// Called by another agent and nothing to say: nothing is told either (kumo, 2026-11-16);
+		// only one a person called, one stopped, or one whose turn failed, leaves its line.
+		if !stopped && why == "" && (c.React || r.agentSaid(c.Channel, c.Seq)) {
+			continue
+		}
+		ev := channel.Event{Type: "silent", Member: store.AgentMember(id), Nick: nick, Seq: c.Seq, Reason: why}
+		switch {
+		case stopped:
+			ev.Reason, ev.By = "stopped", by.(string)
+			words = fmt.Sprintf("已被 %s 停止（#%d）", ev.By, c.Seq)
+		case why != "":
+			words = fmt.Sprintf("出错：%s（#%d）", why, c.Seq)
+		default:
+			words = fmt.Sprintf("无回复（#%d）", c.Seq)
+		}
+		r.out.Note(c.Channel, "@"+nick+" "+words, "", &ev)
+		// Started by another agent for this channel: that one is told too, unless it stopped it.
+		if sp := r.host.Spawned(id); sp != nil && sp.By != "" && sp.By != id && sp.Channel == c.Channel && !(stopped && ev.By == "@"+cmp.Or(r.log.Nick(sp.By), sp.By)) {
+			r.tellSilent(sp.By, id, nick, c)
+		}
+	}
+}
+
+// tellSilent tells session by, which started session id for c's channel, that id said nothing
+// there for c.
+func (r *Relay) tellSilent(by, id, nick string, c route.Call) {
+	in, err := assemble.ChannelSilent(nick, cmp.Or(r.host.ChannelName(c.Channel), c.Channel), c.Seq)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, _, err := r.ss.SendAs(ctx, by, session.NewInputID(), in.String(), session.FromTag(FromIridium), true); err != nil {
+		r.logf("relay: channel %s: telling %s that %s said nothing: %v", c.Channel, by, id, err)
+	}
+}
+
+// agentSaid: message seq of channel ch is an agent's words.
+func (r *Relay) agentSaid(ch string, seq int64) bool {
+	m, ok := r.log.Get(ch, seq)
+	if !ok {
+		return false
+	}
+	_, agent := store.SessionOfMember(m.Author)
+	return agent
+}
+
+// turnError is why session id's last turn ended in an error, in a few words: its process ended
+// badly (its state's error), or the turn's last block is the API's error. "" for none.
+func (r *Relay) turnError(id string) string {
+	if st, err := r.ss.State(id); err == nil && st.Status == api.StatusError && st.Error != "" {
+		return errorWords(r.host.Mask(st.Error))
+	}
+	p, err := r.ss.Messages(id, -1, -1)
+	if err != nil {
+		return ""
+	}
+	for i := len(p.Blocks) - 1; i >= 0; i-- {
+		b := p.Blocks[i]
+		switch {
+		case b.Kind == api.BlockKindSystem && b.Event == api.SystemEventAPIError:
+			return errorWords(r.host.Mask(b.Text))
+		case b.Kind == api.BlockKindUser, b.Kind == api.BlockKindAssistant && strings.TrimSpace(b.Text) != "":
+			return ""
+		}
+	}
+	return ""
+}
+
+// errorWords is an error said short: the usual ones by name (an API's 402, 401, 429), else its
+// first line, at most 80 characters.
+func errorWords(text string) string {
+	low := strings.ToLower(text)
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(low, w) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("402", "insufficient balance", "insufficient_quota", "余额不足", "credit balance"):
+		return "余额不足"
+	case has("401", "unauthorized", "invalid api key", "authentication", "invalid_api_key"):
+		return "认证失败"
+	case has("429", "rate limit", "too many requests", "rate_limit"):
+		return "请求太频繁"
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if r := []rune(line); len(r) > 80 {
+		line = string(r[:80]) + "…"
+	}
+	return line
+}
+
+// answers is, for each agent, what is done of its turns in order: its turn's start and end
+// closing calls (Notice), a missed reply said (missed), one at a time.
+type answers struct {
+	mu     sync.Mutex
+	of     map[string][]func()
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// close drops what waits and waits a little for what is being done (Relay.Close).
+func (a *answers) close() {
+	a.mu.Lock()
+	a.closed = true
+	for k := range a.of {
+		a.of[k] = a.of[k][:min(1, len(a.of[k]))] // the one being done, if any
+	}
+	a.mu.Unlock()
+	done := make(chan struct{})
+	go func() { a.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// Answering: what is done of session's turns is not all done yet.
+func (r *Relay) Answering(session string) bool {
+	r.answers.mu.Lock()
+	defer r.answers.mu.Unlock()
+	return len(r.answers.of[session]) > 0
+}
+
+// add queues do for session's agent; the first queued starts the one that does them.
+func (a *answers) add(session string, do func()) {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	if a.of == nil {
+		a.of = map[string][]func(){}
+	}
+	a.of[session] = append(a.of[session], do)
+	first := len(a.of[session]) == 1
+	if first {
+		a.wg.Add(1)
+	}
+	a.mu.Unlock()
+	if first {
+		go a.run(session)
+	}
+}
+
+// run does what is queued for session's agent, in order, until none is left. The queue is gone
+// as the last is done, under the same lock: an add that finds none starts the next run, and is
+// never taken by this one too (it let go of an emptied queue before it left once; the add between
+// started a second run, both did the same one, and the second sliced an empty queue: a panic).
+func (a *answers) run(session string) {
+	defer a.wg.Done()
+	for {
+		a.mu.Lock()
+		do := a.of[session][0]
+		a.mu.Unlock()
+		do()
+		a.mu.Lock()
+		rest := a.of[session][1:]
+		if len(rest) == 0 {
+			delete(a.of, session)
+			a.mu.Unlock()
+			return
+		}
+		a.of[session] = rest
+		a.mu.Unlock()
+	}
+}
+
+// halts are why each session's last turn failed, as its agent told it (session.Notice.Failed:
+// every agent but Claude, whose record has it): kept till its next turn begins. (Who stopped a
+// turn is stoppedBy.)
+type halts struct {
+	mu sync.Mutex
+	// failed: session: why its turn failed, as its agent told it.
+	failed map[string]string
+}
+
+// fail: session id's turn just over failed, why ("" it did not).
+func (h *halts) fail(id, why string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if why == "" {
+		delete(h.failed, id)
+		return
+	}
+	if h.failed == nil {
+		h.failed = map[string]string{}
+	}
+	h.failed[id] = why
+}
+
+// why is why session id's last turn failed, as its agent told it; "" it did not, or it is not told.
+func (h *halts) why(id string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.failed[id]
+}
+
+// over: session id's next turn began.
+func (h *halts) over(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.failed, id)
+}
+
+// A turn that ended while no daemon listened (kumo, 2026-11-25: an update as an agent wrote its
+// last words): the output it was read from is replayed into the record with no notice, so its
+// end closed no call and its last words were written nowhere. The agent had answered; the
+// channel it was called in never had it.
+//
+// Once the sessions are taken up, each one at rest that still has a call from before this process
+// (route.Router.Olds) has the last thing its record has it say since it was called said there as
+// its reply, unless the channel has those words of it already, and the call closed.
+
+// MissedAfter is how long after it starts the daemon looks for them: the sessions taken up, what
+// they wrote meanwhile read.
+var MissedAfter = 10 * time.Second
+
+// Missed waits missedAfter (or till ctx ends), then says the replies missed (SettleMissed).
+func (r *Relay) Missed(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(MissedAfter):
+	}
+	r.SettleMissed()
+}
+
+func (r *Relay) SettleMissed() {
+	for _, id := range r.route.Olds() {
+		st, err := r.ss.State(id)
+		// At work still: its turn goes on, and writes its words where it was called as it writes
+		// them. Waiting on an ask it raised too: its turn is not over, the person's answer goes on
+		// with it, and its end closes the call (it was told 「无回复」 with its question open, and
+		// the reply after the answer said nowhere).
+		if err != nil || st.Status == api.StatusRunning || st.Status == api.StatusCompacting || st.Status == api.StatusStarting ||
+			st.Status == api.StatusWaiting || len(st.Asks) > 0 {
+			continue
+		}
+		// Held for tasks that are over: as any call whose turn ended meanwhile. With one running
+		// still, it stays held for the turn that reports it.
+		r.route.Stale(id, r.tasksOf(id))
+		r.answers.add(id, func() { r.missed(id) })
+	}
+}
+
+// missed says session id's missed reply where it was called, and closes its old calls; in its
+// turn of answers.
+func (r *Relay) missed(id string) {
+	unlock := r.Chain.lock(id)
+	c, ok := r.route.Missed(id)
+	unlock()
+	if ok && c.Ir == "" && r.log.In(c.Channel, id) {
+		if text, to, ok := r.LastSaidSince(id, c.Line); ok && !r.saidThere(c.Channel, id, text) {
+			r.logf("relay: channel %s: %s's reply to #%d, written while nobody listened, said now", c.Channel, id, c.Seq)
+			from := r.route.Spoke(id, "", c.Channel, to)
+			// As a reply heard live is (routeSaid): said there, given to whom it names. Queued
+			// after this, before the calls close.
+			if m, ok := r.out.Said(c.Channel, id, text, "", channel.Data{Final: true, From: from, To: to}); ok {
+				r.routeSaid(m)
+			}
+		}
+	}
+	r.answers.add(id, func() {
+		unlock := r.Chain.lock(id)
+		over := r.route.CloseOld(id)
+		unlock()
+		r.closeCalls(id, over)
+	})
+}
+
+// LastSaidSince is the last words session's agent wrote in its record from line from on, whole,
+// and how far the record goes now.
+func (r *Relay) LastSaidSince(session string, from int64) (text string, to int64, ok bool) {
+	off := from
+	for {
+		p, err := r.ss.Messages(session, -1, off)
+		if err != nil {
+			return "", 0, false
+		}
+		for _, b := range p.Blocks {
+			if b.Kind != api.BlockKindAssistant || strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			text, ok = b.Text, true
+			if b.Length > len([]rune(b.Text)) {
+				if full, err := r.ss.Full(session, b.At); err == nil {
+					text = full
+				}
+			}
+		}
+		to = max(to, p.End)
+		if p.End <= off || len(p.Blocks) == 0 {
+			return text, to, ok
+		}
+		off = p.End
+	}
+}
+
+// saidThere: channel ch has text as words of session's agent among its latest.
+func (r *Relay) saidThere(ch, session, text string) bool {
+	rows, err := r.log.List(ch, 0, -1, 30)
+	if err != nil {
+		return true // not known: not said twice
+	}
+	me := store.AgentMember(session)
+	for _, m := range rows {
+		if !m.Gone && m.Kind == channel.KindSaid && m.Author == me && channel.Same(m.Text, text) {
+			return true
+		}
+	}
+	return false
+}

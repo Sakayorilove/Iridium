@@ -115,7 +115,7 @@ func TestWordsWhereCalled(t *testing.T) {
 			t.Fatalf("the rows' last words: the channel made for it %q, the other %q", last[room], last[ch])
 		}
 	}
-	if text, _, ok := l.s.lastSaidSince(second, 0); !ok || !strings.HasPrefix(text, alone) {
+	if text, _, ok := l.s.relay.LastSaidSince(second, 0); !ok || !strings.HasPrefix(text, alone) {
 		t.Errorf("the last it said, as the catch-up reads it: %q %v", text, ok)
 	}
 }

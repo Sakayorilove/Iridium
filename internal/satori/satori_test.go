@@ -320,15 +320,14 @@ func logFor(t *testing.T, s *Service, f *fake) {
 }
 
 type rig struct {
-	t      *testing.T
-	f      *fake
-	s      *Service
-	srv    *httptest.Server
-	routes sync.Map // session: the channel its turns write in (called)
+	t   *testing.T
+	f   *fake
+	s   *Service
+	srv *httptest.Server
 }
 
-// called has session id's turns write in channel ch (docs/route.md; the server's routes), id one
-// of its members: a channel of the fake's, before messages said in it first.
+// called makes session id one of channel ch's members: a channel of the fake's, before messages
+// said in it first.
 func (r *rig) called(id, ch string, before int) {
 	r.t.Helper()
 	if r.f.sessions[id] == nil {
@@ -345,7 +344,6 @@ func (r *rig) called(id, ch string, before int) {
 	if _, err := r.s.log.Join(ch, id, nil, "", func(string) string { return "Claude" }); err != nil {
 		r.t.Fatal(err)
 	}
-	r.routes.Store(id, ch)
 }
 
 // channel makes channel ch, in the list and in the log.
@@ -364,12 +362,6 @@ func newRig(t *testing.T) *rig {
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() { srv.Close(); s.Close() })
 	r := &rig{t: t, f: f, s: s, srv: srv}
-	s.Routes(func(id, _ string) string {
-		if ch, ok := r.routes.Load(id); ok {
-			return ch.(string)
-		}
-		return ""
-	})
 	return r
 }
 
@@ -739,12 +731,9 @@ func TestEventsAndResume(t *testing.T) {
 	w.send(OpIdentify, Identify{Token: "ir_good"})
 	w.want(OpReady, nil)
 
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeTurnStart, From: "app1"})
-	time.Sleep(100 * time.Millisecond)
-	r.f.addBlock("s1", api.Block{Kind: api.BlockKindAssistant, Text: "said"}) // the block 20.0, message 3
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeMessage, Text: "said"})
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeTool, Tool: "Bash"})
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeTurnEnd, Text: "done SECRET"})
+	// What its turn says, as internal/relay writes it: message 3 on its way, 4 its last.
+	r.s.Said("c1", "s1", "said", "app1", channel.Data{})
+	r.s.Said("c1", "s1", "done SECRET", "app1", channel.Data{Final: true})
 	var evs []Event
 	for range 4 {
 		var ev Event
@@ -762,7 +751,7 @@ func TestEventsAndResume(t *testing.T) {
 
 	// Gone, then back with the last sn it had: what came since, and nothing again.
 	w.c.CloseNow()
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeTurnEnd, Text: "later"})
+	r.s.Said("c1", "s1", "later", "", channel.Data{Final: true})
 	time.Sleep(100 * time.Millisecond)
 	w = r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good", SN: evs[3].SN})
@@ -792,8 +781,8 @@ func TestEventsAndResume(t *testing.T) {
 	r.f.mu.Lock()
 	r.f.hidden["c1"] = true // a channel the logins do not see: nothing of it
 	r.f.mu.Unlock()
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeError, Text: "unseen"})
-	r.s.Notice(session.Notice{Session: "s2", Kind: session.NoticeError, Text: "boom"})
+	r.s.Failed([]string{"c1"}, "s1", "unseen", "")
+	r.s.Failed([]string{"c2"}, "s2", "boom", "")
 	w2.want(OpEvent, &ev)
 	if ev.XData.Kind != "error" || ev.Message.Content != "boom" {
 		t.Errorf("error: %+v", ev)
@@ -810,7 +799,7 @@ func TestAskButtons(t *testing.T) {
 	w := r.dial(nil)
 	w.send(OpIdentify, Identify{Token: "ir_good"})
 	w.want(OpReady, nil)
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeAsk, Ask: &ask})
+	r.s.Asked("c1", "s1", ask, "")
 	var ev Event
 	w.want(OpEvent, &ev)
 	w.want(OpEvent, nil)
@@ -844,7 +833,7 @@ func TestAskButtons(t *testing.T) {
 		t.Fatalf("interaction/button: %+v", ev)
 	}
 	w.want(OpEvent, nil)
-	r.s.Notice(session.Notice{Session: "s1", Kind: session.NoticeAskDone, RequestID: "r1"})
+	r.s.AskOver("s1", "r1", []string{"c1"})
 	w.want(OpEvent, &ev)
 	if ev.Type != "message-updated" || ev.Message.ID != card || strings.Contains(ev.Message.Content, "<button") || !strings.Contains(ev.Message.Content, "已结束") {
 		t.Fatalf("message-updated: %+v", ev.Message)

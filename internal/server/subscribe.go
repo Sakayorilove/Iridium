@@ -15,9 +15,8 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/cron"
 	"github.com/kumoSleeping/iridium/internal/deliver"
-	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
-	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
 
@@ -89,10 +88,10 @@ func eventFires(on []api.Trigger, kinds []string) (texts []api.Trigger, ok bool)
 // told of ev: the agents subscribed to an event of its kinds are woken, not the one it is about.
 // What an agent's doing set off goes on its run, and counts toward the agents in a row.
 func (s *Server) eventWakes(ch string, seq int64, ev *channel.Event, text string, kinds []string) {
-	list, _ := s.agentsOf(ch)
-	who, lk := deliver.From{Member: satori.NoteUser}, s.chain.of(ch, "")
+	list, _ := s.relay.Agents(ch)
+	who, lk := deliver.From{Member: satori.NoteUser}, s.relay.Chain.Of(ch, "")
 	if id, ok := store.SessionOfMember(ev.Member); ok {
-		who, lk = deliver.From{Member: ev.Member, Session: id}, s.chain.of(ch, id)
+		who, lk = deliver.From{Member: ev.Member, Session: id}, s.relay.Chain.Of(ch, id)
 	}
 	stopped := false
 	for _, a := range list {
@@ -103,23 +102,23 @@ func (s *Server) eventWakes(ch string, seq int64, ev *channel.Event, text string
 		if !ok {
 			continue
 		}
-		if passes(who) && lk.hop >= deliver.MaxHops {
+		if relay.Passes(who) && lk.Hop >= deliver.MaxHops {
 			if !stopped {
-				s.stopped(ch, seq, deliver.MaxHops, lk.origin)
+				s.relay.Stopped(ch, seq, deliver.MaxHops, lk.Origin)
 				stopped = true
 			}
 			continue
 		}
-		go s.wakeFor(ch, a.Session, seq, text+s.onText(texts), s.chain.reach(who, lk))
+		go s.wakeFor(ch, a.Session, seq, text+s.onText(texts), s.relay.Chain.Reach(who, lk))
 	}
 }
 
 // wakeFor gives words to agent to in channel ch, as message seq of it: Iridium's, for a
 // subscription.
-func (s *Server) wakeFor(ch, to string, seq int64, words string, lk link) {
+func (s *Server) wakeFor(ch, to string, seq int64, words string, lk relay.Link) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if _, err := s.deliverTo(ctx, ch, to, seq, words, "", session.From(gate.HostID, "Iridium"), nil, lk, nil); err != nil {
+	if _, err := s.relay.Deliver(ctx, relay.Delivery{Channel: ch, To: to, Seq: seq, Said: words, From: relay.FromIridium, Link: lk}); err != nil {
 		s.logf("server: channel %s: a subscription of %s: %v", ch, to, err)
 	}
 }
@@ -142,7 +141,7 @@ func (s *Server) cronAgents(at time.Time) {
 				}
 			}
 		}
-		if !due || !s.counts(m.Channel, m.Session) {
+		if !due || !s.relay.Counts(m.Session) {
 			continue
 		}
 		k := m.Channel + "\x00" + m.Member
@@ -164,7 +163,7 @@ func (s *Server) cronAgents(at time.Time) {
 		if seq == 0 {
 			continue
 		}
-		go s.wakeFor(m.Channel, m.Session, seq, text+s.onText(texts), s.chain.person(m.Channel, satori.NoteUser))
+		go s.wakeFor(m.Channel, m.Session, seq, text+s.onText(texts), s.relay.Chain.Person(m.Channel, satori.NoteUser))
 	}
 }
 

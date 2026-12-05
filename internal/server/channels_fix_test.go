@@ -12,7 +12,6 @@ import (
 
 	"github.com/kumoSleeping/iridium/internal/api"
 	"github.com/kumoSleeping/iridium/internal/channel"
-	"github.com/kumoSleeping/iridium/internal/deliver"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/route"
 	"github.com/kumoSleeping/iridium/internal/satori"
@@ -90,9 +89,7 @@ func (l *live) running(id string) {
 
 // reopenCalls reads the calls from the store as a new process does.
 func (l *live) reopenCalls() {
-	r := route.New(l.s.st)
-	r.Home, r.Logf = l.s.homeOf, l.t.Logf
-	l.s.route = r
+	l.s.route.Reopen()
 }
 
 // noCalls waits until session id's agent has no call open.
@@ -327,46 +324,6 @@ func TestInterruptPeerByNick(t *testing.T) {
 	}
 }
 
-// The count of agents passing a message on is a channel's, begun anew by a person speaking in
-// it: nothing of one channel's run counts in another, nor outlives its run.
-func TestChainsByChannel(t *testing.T) {
-	var c chains
-	lk := c.person("ch1", "me")
-	c.pass("ch1", "a", link{epoch: lk.epoch, hop: 3})
-	if got := c.of("ch1", "a"); got.hop != 3 || got.origin != "me" {
-		t.Errorf("as passed: %+v", got)
-	}
-	c.pass("ch1", "a", link{epoch: lk.epoch, hop: 1})
-	if got := c.of("ch1", "a"); got.hop != 3 {
-		t.Errorf("a shorter line shortened the count: %+v", got)
-	}
-	if got := c.of("ch2", "a"); got.hop != 0 {
-		t.Errorf("one channel's count in another: %+v", got)
-	}
-	next := c.person("ch1", "you")
-	if got := c.of("ch1", "a"); got.hop != 0 || got.origin != "you" || got.epoch != next.epoch {
-		t.Errorf("after a person spoke: %+v", got)
-	}
-	// Turns of words alone count as idle, one with a tool called begins that anew.
-	from := deliver.From{Session: "a"}
-	if got := c.reach(from, link{hop: 2, idle: 2}); got.hop != 3 || got.idle != 3 {
-		t.Errorf("words alone: %+v", got)
-	}
-	c.saw(session.Notice{Kind: session.NoticeTool, Session: "a"})
-	if got := c.reach(from, link{hop: 2, idle: 2}); got.hop != 3 || got.idle != 0 {
-		t.Errorf("a tool called: %+v", got)
-	}
-	c.saw(session.Notice{Kind: session.NoticeTurnStart, Session: "a"})
-	if got := c.reach(from, link{hop: 2, idle: 2}); got.idle != 3 {
-		t.Errorf("a new turn, no tool yet: %+v", got)
-	}
-	// What was on its way as the person spoke belongs to the run that is over.
-	c.pass("ch1", "a", link{epoch: lk.epoch, hop: 4})
-	if got := c.of("ch1", "a"); got.hop != 0 {
-		t.Errorf("a pass of the run before counted: %+v", got)
-	}
-}
-
 // An agent's place in a channel moves as far as what it was given, no further: what its ir was
 // refused with is not lost, and what is said while its turn runs is not marked read by the
 // reply said for it.
@@ -561,7 +518,7 @@ func TestChannelArchivedAgentPassedOver(t *testing.T) {
 	l, ch, second := two(t)
 	first := l.memberIDs(ch)[0]
 	l.wantSat(200, "web", "channel.delete", map[string]any{"channel_id": second}, nil)
-	if list, _ := l.s.agentsOf(ch); len(list) != 1 || list[0].Session != first {
+	if list, _ := l.s.relay.Agents(ch); len(list) != 1 || list[0].Session != first {
 		t.Fatalf("the agents messages go to: %+v", list)
 	}
 	code, r := l.send("web", ch, api.Send{Text: "@claude2 are you there"})
@@ -572,8 +529,8 @@ func TestChannelArchivedAgentPassedOver(t *testing.T) {
 	if p := l.page("web", second); len(p.Blocks) != 0 {
 		t.Errorf("an archived agent was given: %+v", p.Blocks)
 	}
-	if !l.s.counts(ch, first) || l.s.counts(ch, second) {
-		t.Errorf("which count: the first %v, the archived %v", l.s.counts(ch, first), l.s.counts(ch, second))
+	if !l.s.relay.Counts(first) || l.s.relay.Counts(second) {
+		t.Errorf("which count: the first %v, the archived %v", l.s.relay.Counts(first), l.s.relay.Counts(second))
 	}
 	_ = r
 }
@@ -922,7 +879,7 @@ func TestChannelTurnFailedTold(t *testing.T) {
 			t.Fatal("its call is bound to no turn")
 		}
 	}
-	l.s.sat.Notice(session.Notice{Session: second, Turn: c.Turn, Kind: session.NoticeTurnEnd, Failed: "401 Unauthorized: invalid api key"})
+	l.s.relay.Notice(session.Notice{Session: second, Turn: c.Turn, Kind: session.NoticeTurnEnd, Failed: "401 Unauthorized: invalid api key"})
 	l.waitSaid("web", ch, "iridium", "@claude2 出错：认证失败")
 }
 

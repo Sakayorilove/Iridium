@@ -1,0 +1,322 @@
+package relay
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kumoSleeping/iridium/internal/agent"
+	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/channel"
+	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
+	"github.com/kumoSleeping/iridium/internal/gate"
+	"github.com/kumoSleeping/iridium/internal/route"
+	"github.com/kumoSleeping/iridium/internal/satori"
+	"github.com/kumoSleeping/iridium/internal/session"
+	"github.com/kumoSleeping/iridium/internal/sessions"
+	"github.com/kumoSleeping/iridium/internal/store"
+)
+
+// The relay between fakes of its seams: the sessions (fakeSessions: states, records, what each is
+// given), Satori's events (told: each told, in order), the rest of Iridium (fakeHost); the
+// channels' log and the calls over a store of their own.
+
+// sent is what an agent was given: its input's words and the call they came with.
+type sent struct {
+	id, input, text string
+	call            session.Call
+	steer           bool
+}
+
+type fakeSessions struct {
+	sessions.Sessions // what the relay does not ask is not there
+	mu                sync.Mutex
+	states            map[string]*api.SessionState
+	blocks            map[string][]api.Block
+	sent              []sent
+	fail              map[string]error // a session SendAs refuses
+}
+
+func (f *fakeSessions) State(id string) (*api.SessionState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, ok := f.states[id]
+	if !ok {
+		return nil, session.ErrNotFound
+	}
+	c := *st
+	return &c, nil
+}
+
+func (f *fakeSessions) Messages(id string, before, after int64) (api.MessagePage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if after > 0 {
+		return api.MessagePage{End: after}, nil
+	}
+	return api.MessagePage{Blocks: slices.Clone(f.blocks[id]), End: int64(len(f.blocks[id]) * 10)}, nil
+}
+
+func (f *fakeSessions) Full(id, at string) (string, error) { return "", nil }
+
+func (f *fakeSessions) SendAs(_ context.Context, id, want, text string, call session.Call, steer bool, _ ...agent.Image) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.fail[id]; err != nil {
+		return "", false, err
+	}
+	f.sent = append(f.sent, sent{id: id, input: want, text: text, call: call, steer: steer})
+	return want, false, nil
+}
+
+func (f *fakeSessions) SendIfRunning(context.Context, string, string, assemble.Injection) (bool, error) {
+	return false, nil
+}
+
+func (f *fakeSessions) Requeue(context.Context, string, []string) error { return nil }
+
+// given is what session id was given, in order.
+func (f *fakeSessions) given(id string) []sent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []sent
+	for _, s := range f.sent {
+		if s.id == id {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// told is one thing told out (Events), in order: what (Live's typ, "whole", "gone", "note",
+// "input", "said", "asked", "askover", "failed"), the message.
+type told struct {
+	what string
+	kind string
+	m    channel.Message
+}
+
+// fakeEvents writes into the log as package satori does and keeps what was told.
+type fakeEvents struct {
+	log *channel.Service
+	mu  sync.Mutex
+	all []told
+}
+
+func (e *fakeEvents) add(what, kind string, m channel.Message) {
+	e.mu.Lock()
+	e.all = append(e.all, told{what, kind, m})
+	e.mu.Unlock()
+}
+
+func (e *fakeEvents) Note(ch, text, origin string, ev *channel.Event) int64 {
+	m, _, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: satori.NoteUser, Kind: channel.KindNote, Text: text, Origin: origin}, D: channel.Data{Event: ev}})
+	if err != nil {
+		return 0
+	}
+	e.add("note", "", m)
+	return m.Seq
+}
+
+func (e *fakeEvents) Input(ch, id, text string, from satori.User, origin string, of ...channel.Data) int64 {
+	d := append(of, channel.Data{})[0]
+	kind := channel.KindUser
+	if d.Sent {
+		kind = channel.KindSaid
+	}
+	m, _, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: from.ID, Name: from.Name, Kind: kind, Text: text, Ref: id, Origin: origin}, D: d})
+	if err != nil {
+		return 0
+	}
+	e.add("input", "", m)
+	return m.Seq
+}
+
+func (e *fakeEvents) Said(ch, session, text, origin string, d channel.Data) (channel.Message, bool) {
+	d.Session = session
+	m, _, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: channel.KindSaid, Text: text, Origin: origin}, D: d})
+	if err != nil {
+		return channel.Message{}, false
+	}
+	e.add("said", "", m)
+	return m, true
+}
+
+func (e *fakeEvents) Live(typ string, m channel.Message, _ bool, _ string) { e.add(typ, "", m) }
+func (e *fakeEvents) Whole(m channel.Message, kind, _ string)              { e.add("whole", kind, m) }
+func (e *fakeEvents) Gone(m channel.Message, _ string)                     { e.add("gone", "", m) }
+
+func (e *fakeEvents) Asked(ch, session string, a api.Ask, origin string) (int64, bool) {
+	m, isNew, err := e.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: store.AgentMember(session), Kind: channel.KindAsk, Text: a.Tool, Ref: "ask:" + session + ":" + a.RequestID, Origin: origin}})
+	if err != nil {
+		return 0, false
+	}
+	e.add("asked", "", m)
+	return m.Seq, isNew
+}
+
+func (e *fakeEvents) AskOver(session, request string, chs []string) {
+	for _, ch := range chs {
+		e.add("askover", request, channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch}})
+	}
+}
+
+func (e *fakeEvents) Failed(chs []string, session, text, origin string) {
+	for _, ch := range chs {
+		e.add("failed", text, channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Text: text}})
+	}
+}
+
+// since is what was told from the n-th on.
+func (e *fakeEvents) since(n int) []told {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.all[min(n, len(e.all)):])
+}
+
+func (e *fakeEvents) count() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.all)
+}
+
+// fakeHost is the rest of Iridium: every agent with ir, no hints, names as given.
+type fakeHost struct {
+	mu    sync.Mutex
+	names []string // "<ch> <seq> <text>" each Names
+	heard []string // "<ch> <seq> <member>" each Heard
+}
+
+func (h *fakeHost) HasIR(string) bool                                      { return true }
+func (h *fakeHost) TakeHints(string) (assemble.Injection, bool)            { return assemble.Injection{}, false }
+func (h *fakeHost) TitleDue(string) bool                                   { return false }
+func (h *fakeHost) TitleGiven(string)                                      {}
+func (h *fakeHost) ChannelName(ch string) string                           { return "room " + ch }
+func (h *fakeHost) Title(ch string) string                                 { return ch }
+func (h *fakeHost) Mask(text string) string                                { return text }
+func (h *fakeHost) EndpointName(id string) string                          { return id }
+func (h *fakeHost) Far(string) (string, bool)                              { return "", false }
+func (h *fakeHost) OwnName() string                                        { return "here" }
+func (h *fakeHost) TriggerWords([]api.Trigger) string                      { return "" }
+func (h *fakeHost) OnText([]api.Trigger) string                            { return "" }
+func (h *fakeHost) ProfileChanges(string, string) []assemble.ProfileChange { return nil }
+func (h *fakeHost) Recalled(string, string, int64) []int64                 { return nil }
+func (h *fakeHost) Edited(string, string, int64) []assemble.Edited         { return nil }
+func (h *fakeHost) Terms(string, string, *gate.Identity) []assemble.ChannelTerm {
+	return nil
+}
+func (h *fakeHost) TermsEnded([]string, []string) []string  { return nil }
+func (h *fakeHost) NoteInput(string, string, gate.Identity) {}
+func (h *fakeHost) UnnoteInput(string)                      {}
+func (h *fakeHost) SaidOrigin(string) (gate.Identity, bool) { return gate.Identity{}, false }
+func (h *fakeHost) Unnames(string, int64, []string)         {}
+func (h *fakeHost) Spawned(string) *api.Spawned             { return nil }
+func (h *fakeHost) TellIn(string, string) bool              { return true }
+func (h *fakeHost) ReadsChanged(string)                     {}
+func (h *fakeHost) Heard(ch string, seq int64, _, member, _ string, _ Link) {
+	h.mu.Lock()
+	h.heard = append(h.heard, fmt.Sprintf("%s %d %s", ch, seq, member))
+	h.mu.Unlock()
+}
+
+func (h *fakeHost) Names(ch string, seq int64, text, _ string) []string {
+	h.mu.Lock()
+	h.names = append(h.names, fmt.Sprintf("%s %d %s", ch, seq, text))
+	h.mu.Unlock()
+	return nil
+}
+
+type rig struct {
+	t   *testing.T
+	st  *store.Store
+	log *channel.Service
+	ss  *fakeSessions
+	ev  *fakeEvents
+	h   *fakeHost
+	rt  *route.Router
+	r   *Relay
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "iridium.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss := &fakeSessions{states: map[string]*api.SessionState{}, blocks: map[string][]api.Block{}, fail: map[string]error{}}
+	log := channel.New(st, ss, t.Logf)
+	g := &rig{t: t, st: st, log: log, ss: ss, ev: &fakeEvents{log: log}, h: &fakeHost{}, rt: route.New(st)}
+	g.r = New(Deps{Log: log, Sessions: ss, Route: g.rt, Store: st, Events: g.ev, Host: g.h, Logf: t.Logf})
+	t.Cleanup(func() { g.r.Close(); st.Close() })
+	return g
+}
+
+// session makes session id, its record of n blocks.
+func (g *rig) session(id string, n int) {
+	g.ss.mu.Lock()
+	defer g.ss.mu.Unlock()
+	g.ss.states[id] = &api.SessionState{Session: api.Session{ID: id, Agent: api.AgentClaude}, End: int64(n * 10)}
+	for i := range n {
+		g.ss.blocks[id] = append(g.ss.blocks[id], api.Block{At: fmt.Sprintf("%d.0", i*10), Kind: api.BlockKindUser, Text: fmt.Sprintf("m%d", i)})
+	}
+}
+
+// channel makes channel ch with before messages of a person, and agents (sessions) in it, each
+// by its nick (the session's id).
+func (g *rig) channel(ch string, before int, agents ...string) {
+	g.t.Helper()
+	if err := g.log.Create(store.Channel{ID: ch, Cwd: "/w/" + ch}); err != nil {
+		g.t.Fatal(err)
+	}
+	for i := range before {
+		if _, _, err := g.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: ch, Author: "u1", Kind: channel.KindUser, Text: fmt.Sprintf("m%d", i)}}); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+	for _, a := range agents {
+		if _, ok := g.ss.states[a]; !ok {
+			g.session(a, 0)
+		}
+		if _, err := g.log.Join(ch, a, nil, a, func(string) string { return "Claude" }); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+}
+
+// called has turn of session id answer a call of channel ch (its message seq): the call made, the
+// input taken by that turn.
+func (g *rig) called(id, turn, ch string, seq int64) {
+	g.t.Helper()
+	in := session.NewInputID()
+	if _, err := g.rt.Add(route.Call{Session: id, Input: in, Channel: ch, Seq: seq}); err != nil {
+		g.t.Fatal(err)
+	}
+	g.r.Notice(session.Notice{Session: id, Kind: session.NoticeTaken, Turn: turn, Text: in})
+}
+
+// notice tells the relay n of session id in turn, and waits till it is handled.
+func (g *rig) notice(id, turn string, n session.Notice) {
+	n.Session, n.Turn = id, turn
+	g.r.Notice(n)
+	g.r.Settled(3 * time.Second)
+}
+
+// wait waits till ok, at most 3 s.
+func (g *rig) wait(what string, ok func() bool) {
+	g.t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			g.t.Fatalf("waiting for %s", what)
+		}
+	}
+}
+
+// person is a person's post in channel ch.
+func person(ch, text string) Post {
+	return Post{Channel: ch, Text: text, Given: text, From: session.From("ir_web", "Alice"), User: satori.User{ID: "u1", Name: "Alice"},
+		Member: "ir_web/u1", By: "ir_web/u1", Origin: gate.Identity{App: "ir_web", Login: "u1"}, May: func(string) error { return nil }}
+}

@@ -60,9 +60,19 @@ const kept = 16
 // New is a Router of the calls st keeps open: those whose input their agent had been given by
 // now are old (the turn that took them may have ended while nobody listened).
 func New(st Store) *Router {
-	r := &Router{st: st, open: map[string][]Call{}, took: map[string][]string{}, pending: map[string]string{},
-		begun: map[string][]string{}, old: map[int64]bool{}, idle: map[int64]bool{}, now: map[string]string{}}
-	cs, err := st.OpenCalls()
+	r := &Router{st: st}
+	r.Reopen()
+	return r
+}
+
+// Reopen forgets what this process knows of the calls and reads the open ones from the Store, as
+// a new process does: each is old (Olds) unless held for its tasks.
+func (r *Router) Reopen() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.open, r.took, r.pending = map[string][]Call{}, map[string][]string{}, map[string]string{}
+	r.begun, r.old, r.idle, r.now = map[string][]string{}, map[int64]bool{}, map[int64]bool{}, map[string]string{}
+	cs, err := r.st.OpenCalls()
 	if err != nil {
 		r.logf("route: the calls: %v", err)
 	}
@@ -73,7 +83,6 @@ func New(st Store) *Router {
 		}
 		r.open[c.Session] = append(r.open[c.Session], c)
 	}
-	return r
 }
 
 func (r *Router) logf(f string, a ...any) {

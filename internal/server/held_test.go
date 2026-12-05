@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/route"
 )
 
 // A call held for its tasks is waited out for three seconds in tests, not half a minute: long
 // enough that a machine busy with every test at once does not let one go before its turn began.
-func init() { heldGrace = 3 * time.Second }
+func init() { relay.HeldGrace = 3 * time.Second }
 
 // held are session id's calls held for background tasks.
 func (l *live) held(id string) []route.Call {
@@ -95,7 +96,7 @@ func TestBackgroundSilentFirstTurn(t *testing.T) {
 		t.Fatalf("send: %d", code)
 	}
 	task := l.waitHeld(second, 1)
-	time.Sleep(heldGrace + 500*time.Millisecond)
+	time.Sleep(relay.HeldGrace + 500*time.Millisecond)
 	if n := l.count(ch, "无回复（#"); n != 0 {
 		t.Fatalf("told it said nothing while its task ran:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
@@ -206,7 +207,7 @@ func TestBackgroundTaskStoppedNoReport(t *testing.T) {
 	}
 	task := l.waitHeld(second, 1)
 	l.stopTask(second, task)
-	time.Sleep(heldGrace / 2)
+	time.Sleep(relay.HeldGrace / 2)
 	if len(l.held(second)) != 1 {
 		t.Fatal("closed before it was waited out")
 	}
@@ -264,7 +265,7 @@ func TestHeldCallAcrossRestart(t *testing.T) {
 	if n := l.count(ch, "the report"); n != 0 {
 		t.Fatalf("said in the channel before it was looked for:\n%s", strings.Join(l.said("web", ch), "\n"))
 	}
-	l.s.settleMissed()
+	l.s.relay.SettleMissed()
 	// Its answer begins with the number its words had where they were said ("ok: #1 …").
 	l.waitSaid("web", ch, "ok: #", "the report")
 	l.noCalls(second)
@@ -273,7 +274,7 @@ func TestHeldCallAcrossRestart(t *testing.T) {
 		t.Fatalf("send: %d", code)
 	}
 	task := l.waitHeld(second, 1)
-	l.s.settleMissed()
+	l.s.relay.SettleMissed()
 	time.Sleep(300 * time.Millisecond)
 	if got := l.waitHeld(second, 1); got != task {
 		t.Fatalf("held for %q, want %q", got, task)

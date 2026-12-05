@@ -28,6 +28,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/folder"
 	"github.com/kumoSleeping/iridium/internal/gate"
 	"github.com/kumoSleeping/iridium/internal/place"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
 )
@@ -705,13 +706,13 @@ func (s *Server) selfChannels(id string, limit int) []api.MeChannel {
 			if m, ok := s.ch.Get(ch, seq); ok {
 				mc.At, mc.Last = m.At, head(m.Text, 60)
 			}
-			_, by := s.agentsOf(ch)
+			_, by := s.relay.Agents(ch)
 			around, _ := s.ch.Between(ch, max(0, seq-12), seq+6, 40)
 			for _, m := range around {
 				if m.Author == me || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 					continue
 				}
-				if w := whoOf(m, by); !slices.Contains(mc.With, w) && len(mc.With) < 4 {
+				if w := relay.WhoOf(m, by); !slices.Contains(mc.With, w) && len(mc.With) < 4 {
 					mc.With = append(mc.With, w)
 				}
 			}
@@ -925,13 +926,13 @@ func (s *Server) recall(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		_, by := s.agentsOf(ch)
+		_, by := s.relay.Agents(ch)
 		name := s.channelName(ch)
 		for _, m := range ms {
 			if m.Gone || (m.Kind != channel.KindUser && m.Kind != channel.KindSaid) {
 				continue
 			}
-			hits = append(hits, api.RecallHit{Kind: "message", Channel: ch, Name: name, Seq: m.Seq, Who: whoOf(m, by), At: m.At, Head: head(s.MaskText(m.Text), 120),
+			hits = append(hits, api.RecallHit{Kind: "message", Channel: ch, Name: name, Seq: m.Seq, Who: relay.WhoOf(m, by), At: m.At, Head: head(s.MaskText(m.Text), 120),
 				Get: fmt.Sprintf("ir api message.get channel_id=%s message_id=%d", ch, m.Seq)})
 		}
 	}

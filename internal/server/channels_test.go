@@ -851,7 +851,7 @@ func TestChannelSendCheckAndRecv(t *testing.T) {
 	// Told in its own session, not in the channel: its answer is in its record.
 	l.waitSaid("web", first, "kid, which you started, was called in the channel")
 	// Stopped by someone: said so, and by whom (kumo, 2026-11-28).
-	l.s.stoppedBy.Store(kid, "kumo")
+	l.s.relay.MarkStopped(kid, "kumo")
 	l.send("web", ch, api.Send{Text: "@kid again (say nothing)"})
 	l.waitSaid("web", ch, "iridium", "@kid 已被 kumo 停止")
 }
@@ -1187,18 +1187,6 @@ func TestChannelInviteWithWords(t *testing.T) {
 	}
 }
 
-// What an agent is given of earlier messages names their files, no paths (kumo, 2026-11-16).
-func TestFileNames(t *testing.T) {
-	t.Parallel()
-	got := fileNames("look at these\n\n[附件] `/home/u/a.png`\n[文件] `/w/report.pdf`", []api.FileRef{{Name: "a.png", Path: "/home/u/a.png"}, {Name: "c.txt", Path: "/x/c.txt"}})
-	if want := "look at these\n（附件：a.png、report.pdf、c.txt）"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if got := fileNames("plain words", nil); got != "plain words" {
-		t.Errorf("no files: %q", got)
-	}
-}
-
 // turnsOf are the injections that are a channel's messages (not the system prompt, other lines).
 func turnsOf(ins []api.Injection) []api.Injection {
 	var out []api.Injection
@@ -1498,7 +1486,7 @@ func TestMidTurnSteerSplitsWorkBelowUserMessage(t *testing.T) {
 	if _, err := l.s.route.Add(route.Call{Session: worker, Turn: turn, Channel: ch, Seq: 1, Input: "in-turn-1"}); err != nil {
 		t.Fatal(err)
 	}
-	note := func(n session.Notice) { n.Session, n.Turn = worker, turn; l.s.sat.Notice(n) }
+	note := func(n session.Notice) { n.Session, n.Turn = worker, turn; l.s.relay.Notice(n) }
 	note(session.Notice{Kind: session.NoticeTurnStart})
 	note(session.Notice{Kind: session.NoticeWriting, Text: "Working on it."})
 	note(session.Notice{Kind: session.NoticeMessage, Text: "Working on it."})

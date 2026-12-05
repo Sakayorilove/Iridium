@@ -190,77 +190,19 @@ type RecordGuard interface {
 	MayReadRecord(c Caller, session string) bool
 }
 
-// Service serves /v1/ and turns the sessions' notices into events.
+// Service serves /v1/ and tells what is written in the channels as events.
 type Service struct {
 	names namedCache // Named, a moment kept (mentions.go)
 	b     Backend
 	logf  func(string, ...any)
 	out   *outbox
 
-	qmu   sync.Mutex
-	queue []noticed
-	qwake chan struct{}
-	// noticedN, handledN: how many notices came and were handled; caught is closed (and made anew)
-	// as more are handled (Settled).
-	noticedN, handledN uint64
-	caught             chan struct{}
-	stop               chan struct{}
-	done               chan struct{}
-	once               sync.Once
-
 	ch  channels
 	log *channel.Service // what was said in the channels (Channels)
-	// onSaid is told each message an agent said, as it is sent out (OnSaid).
-	onSaid    func(channel.Message)
-	onTurnEnd func(session, turn, reply string, waiting []string, background bool, failed string)
-	onBegan   func(session, turn string)
-	onAsk     func(ch string, seq int64, session string, a api.Ask)
-	// route: the channel what an agent writes in a turn is written in (Routes); stretch: an
-	// agent's words with the stretch of its record that led to them, as they are said (Stretch).
-	route   func(session, turn string) string
-	stretch func(m channel.Message, turn string) channel.Message
 
-	mu     sync.Mutex
-	held   map[string]held             // session: the agent's last message this turn, not sent yet
-	origin map[string]string           // session: who began its turn
-	picks  map[string]map[int][]string // an ask's card: the options pressed so far, by group
-	words  map[string]map[int]string   // an ask's card: own words so far, by group
-	live   map[string]*saying          // session: what its agent is at in its turn (live.go); the worker's
-
-}
-
-// held is an agent's last message of its turn, not told whole yet, and the turn.
-type held struct {
-	m    channel.Message
-	turn string
-}
-
-// OnSaid has f told each thing an agent says in a channel, after the event of it is kept; f
-// must not wait.
-func (s *Service) OnSaid(f func(channel.Message)) { s.onSaid = f }
-
-// Routes has f say where what session's agent writes in turn is written (docs/route.md): a
-// channel, "" none (its record's alone). Asked on the notices' own goroutine.
-func (s *Service) Routes(f func(session, turn string) string) { s.route = f }
-
-// Stretch has f given each thing an agent says in its turn as it is said whole, before it is
-// told: f gives it back with the stretch of its record that led to it (channel.Data.From, To).
-func (s *Service) Stretch(f func(m channel.Message, turn string) channel.Message) { s.stretch = f }
-
-// OnTurnStart has f told each turn of a session that begins, in order with what its agent says.
-func (s *Service) OnTurnStart(f func(session, turn string)) { s.onBegan = f }
-
-// OnAsk has f told each ask of a session's agent as its message is made in a channel it is told
-// in (each it is in): the channel, the message's number. f must not wait.
-func (s *Service) OnAsk(f func(ch string, seq int64, session string, a api.Ask)) { s.onAsk = f }
-
-// OnTurnEnd has f told each turn of a session that ends, after its reply was said: the
-// session, the reply's words ("" if it said none), and the inputs that still wait in its queue
-// (session.Notice.Waiting), and whether background tasks of its agent went on as it ended
-// (session.Notice.Background), and why it failed (session.Notice.Failed, "" it did not). A turn
-// cut short by its process ending is told too, with no reply.
-func (s *Service) OnTurnEnd(f func(session, turn, reply string, waiting []string, background bool, failed string)) {
-	s.onTurnEnd = f
+	mu    sync.Mutex
+	picks map[string]map[int][]string // an ask's card: the options pressed so far, by group
+	words map[string]map[int]string   // an ask's card: own words so far, by group
 }
 
 // Note writes a line of Iridium's own into channel ch and tells those who see it (_data.kind
@@ -278,27 +220,18 @@ func (s *Service) Note(ch, text, origin string, ev *channel.Event) int64 {
 const NoteUser = "iridium"
 
 // Channels gives the service the channels' log: what message.list reads and the events are of.
-func (s *Service) Channels(l *channel.Service) {
-	s.log = l
-	l.SettleLive()
-}
+func (s *Service) Channels(l *channel.Service) { s.log = l }
 
-// New starts the service; feed it the sessions' notices with Notice, Close it at the end.
+// New starts the service.
 func New(b Backend, logf func(string, ...any)) *Service {
 	if logf == nil {
 		logf = log.Printf
 	}
-	s := &Service{b: b, logf: logf, out: newOutbox(logf), qwake: make(chan struct{}, 1), caught: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}),
-		held: map[string]held{}, origin: map[string]string{}, picks: map[string]map[int][]string{}, words: map[string]map[int]string{}, live: map[string]*saying{}}
-	go s.work()
-	return s
+	return &Service{b: b, logf: logf, out: newOutbox(logf), picks: map[string]map[int][]string{}, words: map[string]map[int]string{}}
 }
 
 // Close stops the service.
-func (s *Service) Close() {
-	s.once.Do(func() { close(s.stop) })
-	<-s.done
-}
+func (s *Service) Close() {}
 
 // Error is a refusal: its status, code and why.
 type Error struct {

@@ -345,36 +345,11 @@ func (s *Service) tell(m channel.Message, kind, origin string) {
 	msg := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.logContent(m), User: s.authorOf(m, nil), CreatedAt: m.At, Data: logData(m)}
 	msg.Content += activityElement(m.D.Activity, false)
 	s.emitOf(st.Session, fileOwner(m), Event{Type: "message-created", Message: &msg, User: msg.User}, s.logFiles(m), kind, origin)
-	// What an agent said in its turn; what it sent with ir went to whom it names as it was sent.
-	if s.onSaid != nil && m.Kind == channel.KindSaid && !m.D.Sent {
-		s.onSaid(m)
-	}
 }
 
-// flush tells what session's agent said last, as kind (reply: the last of its turn).
-func (s *Service) flush(session, kind, origin string) {
-	s.mu.Lock()
-	h, ok := s.held[session]
-	delete(s.held, session)
-	s.mu.Unlock()
-	m := h.m
-	if !ok || m.Seq == 0 {
-		return
-	}
-	if kind == "reply" {
-		m = s.log.Final(m)
-	} else if cur, ok := s.log.Get(m.Channel, m.Seq); ok {
-		m = cur
-	}
-	if s.stretch != nil {
-		m = s.stretch(m, h.turn)
-	}
-	s.tellSaid(m, kind, origin)
-}
-
-// tellSaid is tell for what an agent said in its turn: whole, to the connections that take
-// messages whole; to those that take them live (they have it since it began) as it is now.
-func (s *Service) tellSaid(m channel.Message, kind, origin string) {
+// Whole tells m, what an agent said in its turn, whole: to the connections that take messages
+// whole as made; to those that take them live (they have it since it began) as it is now.
+func (s *Service) Whole(m channel.Message, kind, origin string) {
 	st, err := s.b.Session(m.Channel)
 	if err != nil {
 		return
@@ -386,9 +361,6 @@ func (s *Service) tellSaid(m channel.Message, kind, origin string) {
 	live.Content += activityElement(m.D.Activity, false) + workElement(m.D.Work)
 	live.UpdatedAt = time.Now().UnixMilli()
 	s.emitTo(toLive, false, st.Session, fileOwner(m), Event{Type: "message-updated", Message: &live, User: live.User}, s.logFiles(m), kind, origin)
-	if s.onSaid != nil && m.Kind == channel.KindSaid && !m.D.Sent {
-		s.onSaid(m)
-	}
 }
 
 // noteIn writes a line that is not words into channel ch, one session's agent is in: an ask (ref
@@ -432,7 +404,7 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 		}
 		return nil, errNoMessage(req.MessageID)
 	}
-	s.Settled(settleWait)
+	s.settled()
 	m, ok := s.logged(st.ID, req.MessageID)
 	if !ok {
 		return nil, errNoMessage(req.MessageID)
@@ -443,8 +415,21 @@ func (s *Service) messageGet(_ context.Context, c Caller, body []byte) (any, err
 }
 
 // settleWait is how long message.list and message.get wait for the notices before them
-// (Settled): what a turn just ended said is read whole.
+// (Settler): what a turn just ended said is read whole.
 const settleWait = 2 * time.Second
+
+// Settler is a Backend that writes what the agents say from their notices: Settled waits, at
+// most for wait, till the notices before it are written (internal/relay).
+type Settler interface {
+	Settled(wait time.Duration)
+}
+
+// settled waits for what was said before to be written (Settler), at most settleWait.
+func (s *Service) settled() {
+	if st, ok := s.b.(Settler); ok {
+		st.Settled(settleWait)
+	}
+}
 
 // ListLimit is how many messages a page of message.list holds when none is asked; ListMax, at most.
 const (
@@ -473,7 +458,7 @@ func (s *Service) messageList(_ context.Context, c Caller, body []byte) (any, er
 	if err != nil {
 		return nil, err
 	}
-	s.Settled(settleWait)
+	s.settled()
 	if q := strings.TrimSpace(req.Data.Q); q != "" {
 		// Iridium's own: the messages that have these words, the latest of them; not paged.
 		found, err := s.log.Search(st.ID, q, min(max(int(req.Limit), 0), ListMax))

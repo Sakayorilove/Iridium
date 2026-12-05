@@ -13,6 +13,7 @@ import (
 	"github.com/kumoSleeping/iridium/internal/channel"
 	"github.com/kumoSleeping/iridium/internal/ctx/assemble"
 	"github.com/kumoSleeping/iridium/internal/deliver"
+	"github.com/kumoSleeping/iridium/internal/relay"
 	"github.com/kumoSleeping/iridium/internal/satori"
 	"github.com/kumoSleeping/iridium/internal/session"
 	"github.com/kumoSleeping/iridium/internal/store"
@@ -74,7 +75,7 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 	if !ok {
 		return
 	}
-	list, _ := s.agentsOf(ch)
+	list, _ := s.relay.Agents(ch)
 	from := deliver.From{Member: readerOf(c)}
 	if id, agent := store.SessionOfMember(who.ID); agent {
 		from = deliver.From{Member: who.ID, Session: id}
@@ -85,9 +86,9 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 	if len(targets) == 0 {
 		return
 	}
-	lk := s.chain.of(ch, from.Session)
-	lk.origin = cmp.Or(lk.origin, c.ID())
-	if passes(from) && (lk.hop >= deliver.MaxHops || lk.idle >= deliver.MaxIdle) {
+	lk := s.relay.Chain.Of(ch, from.Session)
+	lk.Origin = cmp.Or(lk.Origin, c.ID())
+	if relay.Passes(from) && (lk.Hop >= deliver.MaxHops || lk.Idle >= deliver.MaxIdle) {
 		return
 	}
 	r := assemble.Reaction{Seq: seq, Who: cmp.Or(who.Name, who.ID), Emoji: emoji, Text: m.Text}
@@ -96,14 +97,14 @@ func (s *Server) giveReaction(c caller, who satori.User, ch string, seq int64, e
 	// The turn it begins is the reacting one's doing (origin.go).
 	o := s.originFor(c, c.session)
 	for _, t := range targets {
-		if from.Session == "" && !passes(from) {
+		if from.Session == "" && !relay.Passes(from) {
 			// A person wakes only the agents it may use.
 			if s.wakeCheck(c, ch, t) != nil {
 				continue
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		_, err := s.deliverAs(ctx, ch, t, seq, m.Text, "", sender, nil, s.chain.reach(from, lk), &r, &o)
+		_, err := s.relay.Deliver(ctx, relay.Delivery{Channel: ch, To: t, Seq: seq, Said: m.Text, From: sender, Link: s.relay.Chain.Reach(from, lk), React: &r, Origin: &o})
 		cancel()
 		if err != nil {
 			s.logf("server: channel %s: a reaction to %d to %s: %v", ch, seq, t, err)
