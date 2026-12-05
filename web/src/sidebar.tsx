@@ -151,8 +151,6 @@ function Divider({ width, setWidth }: { width: number; setWidth: (w: number) => 
 
 /** The favorites' key in the open-or-folded record, and the lane of their row's drop (none of its kind). */
 const FAV = "fav";
-/** The key of 会话: the sessions in no channel (tree.ts Tree.sessions). */
-export const SESSIONS = "sessions";
 const FAV_HEAD = "fav-head";
 
 export function Sidebar(p: Props) {
@@ -171,14 +169,14 @@ export function Sidebar(p: Props) {
   // light the launcher's.
   // A session in a channel (tree.ts member) is not a row either: theirs light the channel's.
   const hungAt = new Map([...[...p.tree.hung].flatMap(([at, ss]) => ss.map((s) => [s.id, at] as const)), ...p.tree.member]);
-  const listed = new Set([...p.tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s.id] : folderSessions(r.f).map((s) => s.id)))), ...p.tree.sessions.map((s) => s.id), ...hungAt.keys()]);
+  const listed = new Set([...p.tree.workspaces.flatMap((w) => w.rows.flatMap((r) => (r.kind === "session" ? [r.s.id] : folderSessions(r.f).map((s) => s.id)))), ...hungAt.keys()]);
   const asked = new Set(p.confirms.flatMap((c) => (c.session && listed.has(c.session) ? [hungAt.get(c.session) ?? c.session] : [])));
   for (const [at, ss] of p.tree.hung) if (ss.some((s) => lampOf(s) === "waiting")) asked.add(at);
   const loose = p.confirms.filter((c) => !c.session || !listed.has(c.session));
   const last = p.tree.top.at(-1);
   // Open, or a guest's rows given one by one (always shown).
   const shown = (w: WsNode) => (p.expanded(w.key) || (!full && w.id === 0)) && w.rows.length > 0;
-  const lastOpen = p.tree.sessions.length ? p.expanded(SESSIONS) : last ? shown(last) : loose.length > 0;
+  const lastOpen = last ? shown(last) : loose.length > 0;
   // A folder, or a group's root, with many sessions: the first few and a row for the rest (tree.ts
   // foldRest), opened by hand; one open, pinned, at work or waiting on you shown wherever it is.
   const stays = (s: Session) => !!s.pinned || s.id === p.selected || asked.has(s.id) || BUSY.has(lampOf(s)) || lampOf(s) === "waiting";
@@ -253,8 +251,7 @@ export function Sidebar(p: Props) {
     [cross, mixed],
   );
   const favOpen = p.expanded(FAV);
-  const sessOpen = p.expanded(SESSIONS);
-  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), `${sessOpen}:${sessOpen ? foldShape(p.tree.sessions, SESSIONS) : p.tree.sessions.length}`, archOpen, p.tree.archived.length, archShown].join("|");
+  const shape = [favs.length ? `${favOpen}:${favOpen ? favs.map((s) => s.id).join(",") : ""}` : "", loose.map((c) => c.id).join(","), ...p.tree.workspaces.map((w) => `${w.key}:${p.expanded(w.key)}:${foldShape(roots(w), w.key)}:${allFolders(tops(w)).map((f) => `${f.key}${p.expanded(f.key)}${foldShape(f.sessions, f.key)}`).join(",")}`), archOpen, p.tree.archived.length, archShown].join("|");
   useMoves(list, true)(shape);
   // Dragged to a new place (reorder.ts): the sessions beside each other, by the key of their
   // group's root or folder, and the groups, as last drawn. The page shows the new order at once.
@@ -640,14 +637,6 @@ export function Sidebar(p: Props) {
           </div>
         )}
         {p.tree.top.map(group)}
-        {/* 会话: the sessions in no channel (found in a terminal, taken out of every channel; kumo,
-            2026-12-06), at the foot, folded; one pressed, its record in a window over the page. */}
-        {p.tree.sessions.length > 0 && (
-          <div className={last && shown(last) ? "mt-4" : "mt-1"} role="group">
-            <Row depth={0} flip={`w:${SESSIONS}`} head expanded={sessOpen} onClick={() => (sessOpen && p.foldBack([SESSIONS]), p.toggle(SESSIONS))} icon={<FolderMark open={sessOpen} />} label={<span className="text-ink-2">{t("nav.sessions")}</span>} end={<Count n={p.tree.sessions.length} faint />} />
-            {sessOpen && folded(p.tree.sessions, SESSIONS, 0, (s) => row(s, 0))}
-          </div>
-        )}
         {p.tree.archived.length > 0 && (
           <div className={lastOpen ? "mt-4" : "mt-1"} role="group">
             <Row depth={0} flip="archive" head expanded={p.expanded("archive")} onClick={() => p.toggle("archive")} icon={<TrashLid open={p.expanded("archive")} />} label={<span className="text-ink-2">{t("nav.archive")}</span>} end={<Count n={p.tree.archived.length} faint />} />
