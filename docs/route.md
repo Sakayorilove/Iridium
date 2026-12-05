@@ -174,7 +174,6 @@ type Records interface { // 读会话：block.*、卡片、队列、列表的行
 	Sessions(ctx) ([]api.Session, error); Session(id string) (*api.SessionState, error)
 	Sees(c Caller, id string) bool; SeesListed(c Caller, ss api.Session) bool
 	Messages(id string, before, after int64) (api.MessagePage, error); Full(id, at string) (string, error)
-	EditQueued(c Caller, id, input string, text *string) error
 	Answer(ctx, c Caller, a api.CardAnswer) error
 	Press(ctx, c Caller, sid, from, id string) (app string, err error)
 }
@@ -200,6 +199,7 @@ func (r *Relay) Settled(wait time.Duration)
 func (r *Relay) Missed(ctx)                                   // 重启后补说
 func (r *Relay) GoOn(ch string, seq int64, by, name string) error
 func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may func(string) error) (int, error)
+func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) // "@nick /compact"
 // 还有 Agents、Wakes、Stopped、Counts、RelayOf、Lock、MarkStopped、Chain（接力计数）
 
 // 3. 驱动层：sessions.Sessions → agent.Driver，不变。
@@ -216,7 +216,7 @@ func (r *Relay) EditGiven(ch string, seq int64, old string, text *string, may fu
 | `server/channels.go`（3294 行）、`missed.go`、`halts.go`、`satori/live.go` 的回合部分 | `internal/relay`；`channels.go` 剩 1884 行 |
 | `route.New` 读开着的叫起 | 同；另有 `Router.Reopen()`（测试模拟重启） |
 
-仍收会话 ID 的 Satori 方法：`message.create` 只收人给会话的 `/` 命令（网页成员菜单的 `/compact`、`ir chat` 的 `/compact`；没有别的路由）；`message.update`、`message.delete` 改、撤会话队列里的输入（网页不用，没有别的路由）。`upload.create` 只收频道（网页传给会话走 `POST internal/sessions/{id}/uploads`）。`Records` 的行里频道是 `api.Session.Channel`。
+Satori 只收频道（2026-12-06）：`message.*`、`upload.create`、`channel.get`、`channel.update`、`channel.delete` 对会话 ID 422 `no_such_channel`。给 agent 的命令在频道里说：`@称呼 /compact`（`relay.Command` 认出，`command` 交给那个 agent，不说进频道；`channels.md`“叫起谁”）。排队的输入跟着频道里那条改、撤（`relay.EditGiven`）。仍按会话 ID 的只有：`internal/block.*`（会话的记录）、提问的卡片和按钮、agent 用户（`agent:<会话>`）。网页传给会话走 `POST internal/sessions/{id}/uploads`。`Records` 的行里频道是 `api.Session.Channel`。
 
 ## 网页
 

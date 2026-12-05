@@ -13,7 +13,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 
 ## 请求
 
-会话列表是 `GET /v1/internal/sessions`（`Session[]`，频道是其中 `channel` 为真的行；2026-12-06 起 `channel.list` 只列频道）。频道的开、改、归档，读记录（`block.list`），排队消息的修改和撤回，回答提问，走 Satori（`docs/satori.md`：`channel.create`、`channel.list`、`message.list`、`message.get`、`message.create`、`channel.update`、`message.update`、`message.delete`、`/v1/internal/button`）；会话的改名、归档、置顶、颜色、位置、拖出来走 `PATCH /v1/internal/sessions/{id}`（2026-12-06，之前是对会话 ID 的 `channel.update`、`channel.delete`）。
+会话列表是 `GET /v1/internal/sessions`（`Session[]`，频道是其中 `channel` 为真的行；2026-12-06 起 `channel.list` 只列频道）。频道的开、改、归档，读记录（`block.list`），频道消息的修改和撤回（排队的副本跟着），回答提问，走 Satori（`docs/satori.md`：`channel.create`、`channel.list`、`message.list`、`message.get`、`message.create`、`channel.update`、`message.update`、`message.delete`、`/v1/internal/button`）；会话的改名、归档、置顶、颜色、位置、拖出来走 `PATCH /v1/internal/sessions/{id}`（2026-12-06，之前是对会话 ID 的 `channel.update`、`channel.delete`）。
 
 | 请求 | 正文 → 回答 | 说明 |
 |---|---|---|
@@ -182,7 +182,7 @@ Iridium 自己的接口都在 `/v1/internal/` 下：Satori 规范的 internal �
 | `POST /v1/internal/sessions/{id}/queue/{input}/steer` | → `{ok}` | 这一条马上发，并进正在跑的回合（没有就开新回合） |
 | `POST /v1/internal/sessions/{id}/continue` | → `{ok}` | 放开暂停的队列：没有回合在跑就马上发，否则等这个回合结束 |
 
-改这一条、删这一条：Satori 的 `message.update {channel_id, message_id, content | _data.text}`、`message.delete {channel_id, message_id}`，`message_id` 是 `message.create` 回的 ID；不在队列里（已发、已删）422 `no_such_message`。插话、继续仍是上面两条（网页不再用）。
+改这一条、删这一条：经频道里叫它的那条，Satori 的 `message.update`、`message.delete`（`channel_id` 是频道，`message_id` 是编号），还在队列里的副本跟着改、撤（2026-12-06：不再收会话 ID 加输入 ID）。频道里给 agent 的命令（`@称呼 /compact`）不是频道的消息，在队列里只能插话。插话、继续仍是上面两条（网页不再用）。
 
 ## 命令
 

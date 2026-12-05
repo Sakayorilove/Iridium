@@ -35,7 +35,7 @@ describe("api", () => {
     await api.send("s1", "hi", ["r1"]);
     await api.answer("s1", { card: "ask:s1:q", option: "always" });
     await api.answer("s1", { card: "ask:s1:r", choices: ["0.1"], words: ["", "mine"] });
-    await api.unqueue("s1", "in 1");
+    await api.command("c1", "agent:s1", "/compact");
     await api.patch("s1", { name: "n", pinned: true, detach: true }, false);
     await api.patch("c1", { name: "n", pinned: true }, true);
     await api.markFolder("/w/a", { color: "red" });
@@ -47,7 +47,7 @@ describe("api", () => {
       ["POST", "/v1/message.create", { channel_id: "s1", content: "hi", _data: { attachments: ["r1"] } }],
       ["POST", "/v1/internal/button", { id: "ask:s1:q", option: "always" }],
       ["POST", "/v1/internal/button", { id: "ask:s1:r", choices: ["0.1"], words: ["", "mine"] }],
-      ["POST", "/v1/message.delete", { channel_id: "s1", message_id: "in 1" }],
+      ["POST", "/v1/message.create", { channel_id: "c1", content: '<at id="agent:s1"/> /compact', _data: {} }],
       ["PATCH", "/v1/internal/sessions/s1", { name: "n", pinned: true, detach: true }],
       ["POST", "/v1/channel.update", { channel_id: "c1", data: { name: "n" }, _data: { pinned: true } }],
       ["POST", "/v1/channel.update", { channel_id: "folder:/w/a", _data: { color: "red" } }],

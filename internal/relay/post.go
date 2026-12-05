@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/kumoSleeping/iridium/internal/agent"
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -204,6 +205,49 @@ func (r *Relay) Post(ctx context.Context, p Post) (api.SendReply, error) {
 		r.out.Note(ch, fmt.Sprintf("未送达 #%d → @%s", seq, by[t].Nick), lk.Origin, &channel.Event{Type: "undelivered", Seq: seq, Nick: by[t].Nick})
 	}
 	return out, nil
+}
+
+// Command is the command text gives one agent of channel ch, if it is one (docs/channels.md
+// "叫起谁"): "@nick /<command>", the mention of exactly one of its agents and then the command, by
+// a person (person); or "/<command>" alone where the channel has one agent. A command is /clear
+// or one of the agent's own (its driver's: sessions.IsCommand). to: the agent's session; cmd: the
+// command, the mention left out. It is not said in the channel, and wakes no one else: it goes
+// to that agent alone. Several agents named, or words before the command: no command.
+func (r *Relay) Command(ch, text string, person bool) (to, cmd string, ok bool) {
+	text = strings.TrimSpace(satori.AtWords(text, r.log.Nick))
+	agents := r.log.Agents(ch)
+	switch {
+	case strings.HasPrefix(text, "/"):
+		if len(agents) != 1 {
+			return "", "", false
+		}
+		to, cmd = agents[0], text
+	case strings.HasPrefix(text, "@") && person:
+		at := strings.IndexFunc(text, unicode.IsSpace)
+		if at < 0 {
+			return "", "", false
+		}
+		nick, rest := text[1:at], strings.TrimSpace(text[at:])
+		if !strings.HasPrefix(rest, "/") {
+			return "", "", false
+		}
+		for _, a := range agents {
+			if n := r.log.Nick(a); n != "" && strings.EqualFold(n, nick) {
+				to, cmd = a, rest
+			}
+		}
+		if to == "" {
+			return "", "", false
+		}
+	default:
+		return "", "", false
+	}
+	return to, cmd, r.IsCommand(to, cmd)
+}
+
+// IsCommand: text is /clear or a command of session id's agent, which goes straight to it.
+func (r *Relay) IsCommand(id, text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), "/") && (session.IsClear(text) || r.ss.IsCommand(id, text))
 }
 
 // goOns are the messages a person went on with (GoOn), by channel and number: once each.

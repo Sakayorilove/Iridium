@@ -398,9 +398,8 @@ func TestChannelRecvAfterRefusal(t *testing.T) {
 }
 
 // A session cleared goes on as a new one: that one is in the channels the old was in, under
-// its nick; the old one, in the archive, is in none and is given nothing. Cleared where it is
-// the one agent: the channel made for what a person says to it alone (among several, /clear is
-// words).
+// its nick; the old one, in the archive, is in none and is given nothing. Cleared among several
+// by "@nick /clear" (docs/channels.md "命令"): the command its alone, not said there.
 func TestChannelClearKeepsMembership(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
@@ -439,14 +438,17 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 	before := fmt.Sprintf("ok: #%d: @claude2 before", br.Seq)
 	l.waitSaid("web", ch, " @claude2 ", before)
 	l.idle(second)
-	// Its own command, given to the session itself: no channel is made for it, and the answer
-	// names the session it goes on in.
-	code, r := l.send("web", second, api.Send{Text: "/clear"})
-	if code != 200 || !r.Command {
+	// Given to the session itself: no channel, none.
+	if code, _ := l.send("web", second, api.Send{Text: "/clear"}); code != 422 {
+		t.Fatalf("a command to a session: %d", code)
+	}
+	// Its own command, named in the channel: not said there, and the answer names the channel.
+	code, r := l.send("web", ch, api.Send{Text: "@claude2 /clear"})
+	if code != 200 || !r.Command || r.Said || r.Seq != 0 || r.Session != ch {
 		t.Fatalf("clear: %d %+v", code, r)
 	}
 	next := called(ch, "claude2")
-	if next == "" || next == second || r.Session != next {
+	if next == "" || next == second {
 		t.Fatalf("@claude2 after the clear is %q (the old session %s, the answer %+v): %+v", next, second, r, agents(ch))
 	}
 	// Its words from before are the member's as it is now: the new session's, under its nick.
@@ -488,8 +490,8 @@ func TestChannelClearKeepsMembership(t *testing.T) {
 
 	// The channel's first agent cleared: the channel stays, the new session in it under its nick.
 	l.idle(first)
-	code, r = l.send("web", first, api.Send{Text: "/clear"})
-	if code != 200 || !r.Command || r.Session == "" || r.Session == ch || r.Session == first {
+	code, r = l.send("web", ch, api.Send{Text: "@claude /clear"})
+	if code != 200 || !r.Command || r.Session != ch {
 		t.Fatalf("clear of the channel's first: %d %+v", code, r)
 	}
 	if in, now := agents(ch), called(ch, "claude"); now == "" || now == first || in[next] != "claude2" || len(in) != 2 {
@@ -562,7 +564,10 @@ func TestChannelJoinRolledBack(t *testing.T) {
 }
 
 // Among several agents words that merely begin with a slash are said in the channel and reach
-// whom they name. A command goes to the agent alone where the channel has one agent.
+// whom they name. A command goes to the agent alone where the channel has one agent; among
+// several, "@nick /command" by a person goes to that one alone (docs/channels.md "命令"): not
+// said in the channel, given to its driver, not to the others. Several named, or an agent's
+// words: said, as any.
 func TestChannelSlashWords(t *testing.T) {
 	t.Parallel()
 	l, ch, second := two(t)
@@ -575,6 +580,43 @@ func TestChannelSlashWords(t *testing.T) {
 	for text, want := range map[string]bool{"/clear": true, "/compact now": true, "/home/x": false, "/ what": false, "/nosuchcommand": false, "plain": false} {
 		if got := l.s.m.IsCommand(first, text); got != want {
 			t.Errorf("IsCommand(%q) = %v", text, got)
+		}
+	}
+	// "@claude2 /compact now": its alone, the mention left out.
+	l.idle(second)
+	if code, r = l.send("web", ch, api.Send{Text: "@claude2 /compact now"}); code != 200 || r.Said || r.Seq != 0 || r.Input == "" {
+		t.Fatalf("a command named: %d %+v", code, r)
+	}
+	l.waitSaid("web", second, " user /compact now")
+	// By its <at> element, as the page's menu says it.
+	l.idle(second)
+	var ms []struct {
+		Data api.SendReply `json:"_data"`
+	}
+	if code := l.sat("web", "message.create", map[string]any{"channel_id": ch, "content": `<at id="agent:` + second + `"/> /compact again`}, &ms); code != 200 || len(ms) != 1 || ms[0].Data.Said || ms[0].Data.Input == "" {
+		t.Fatalf("a command by <at>: %d %+v", code, ms)
+	}
+	l.waitSaid("web", second, " user /compact again")
+	// Several named, or an agent's words: words of the channel.
+	if code, r = l.send("web", ch, api.Send{Text: "@claude @claude2 /compact"}); code != 200 || !r.Said || r.Seq == 0 {
+		t.Fatalf("a command to two: %d %+v", code, r)
+	}
+	l.waitSaid("web", first, fmt.Sprintf("ok: #%d: @claude @claude2 /compact", r.Seq))
+	// (Behind at first, 409: given what it missed, then it says it.)
+	if code, r = l.send("agent-in:"+first, ch, api.Send{Text: "@claude2 /compact"}); code == 409 {
+		code, r = l.send("agent-in:"+first, ch, api.Send{Text: "@claude2 /compact"})
+	}
+	if code != 200 || !r.Said || r.Seq == 0 {
+		t.Fatalf("an agent's command: %d %+v", code, r)
+	}
+	for _, m := range l.said("web", first) {
+		if strings.Contains(m, "user /compact") {
+			t.Errorf("the other agent was given the command: %s", m)
+		}
+	}
+	for _, m := range l.said("web", ch) {
+		if strings.Contains(m, "/compact now") || strings.Contains(m, "/compact again") {
+			t.Errorf("the command was said in the channel: %s", m)
 		}
 	}
 	// A command is the agent's still in a channel of one: not said there, given to it.

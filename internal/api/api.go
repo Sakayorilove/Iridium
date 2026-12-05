@@ -518,6 +518,9 @@ type SendReply struct {
 	Unseen string `json:"unseen,omitempty"`
 	// Session: /clear went on in this session, the old one left as it was (no input then).
 	Session string `json:"session,omitempty"`
+	// To: the agent's session a command went to ("@nick /compact" in a channel: docs/channels.md
+	// "叫起谁"), its input there; not said in the channel.
+	To string `json:"to,omitempty"`
 	// Command: the agent runs it as a command of its own (Codex's, pi's /compact): no words of
 	// it come in the transcript.
 	Command bool `json:"command,omitempty"`

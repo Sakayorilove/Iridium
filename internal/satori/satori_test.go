@@ -41,7 +41,8 @@ type fake struct {
 	created  []api.NewSession
 	patches  []api.SessionPatch
 	marks    map[string]api.FolderMark
-	edits    []string // "<session> <input> <text>", "-" for a drop
+	edits    []string        // "<channel> <seq> <text>", "-" for a drop (EditGiven)
+	waiting  map[string]bool // "<channel> <seq>": still waiting in a queue
 }
 
 func newFake() *fake {
@@ -179,20 +180,23 @@ func (f *fake) MarkFolder(_ Caller, path string, p api.FolderPatch) error {
 	return nil
 }
 
-func (f *fake) EditGiven(Caller, string, int64, string, *string) (int, error) { return 0, nil }
-
-func (f *fake) Settled(time.Duration) {}
-
-func (f *fake) EditQueued(_ Caller, id, input string, text *string) error {
+// EditGiven changes message seq of channel ch where it waits (f.waiting: "<ch> <seq>"), as one
+// queue had it.
+func (f *fake) EditGiven(_ Caller, ch string, seq int64, _ string, text *string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !f.waiting[fmt.Sprint(ch, " ", seq)] {
+		return 0, nil
+	}
 	t := "-"
 	if text != nil {
 		t = *text
 	}
-	f.edits = append(f.edits, id+" "+input+" "+t)
-	return nil
+	f.edits = append(f.edits, fmt.Sprint(ch, " ", seq, " ", t))
+	return 1, nil
 }
+
+func (f *fake) Settled(time.Duration) {}
 
 // Create starts session "new<n>" in req.Cwd, its launcher req.Caller.
 func (f *fake) Create(_ context.Context, _ Caller, req api.NewSession) (string, error) {
@@ -586,9 +590,13 @@ func TestResources(t *testing.T) {
 
 	// Sent as the login; a file of this login's in this session is an attachment.
 	var sent []Message
-	r.as("u1", "message.create", map[string]string{"channel_id": "s1", "content": `hi &amp; <img src="internal:app1/u1/files/s1/r9"/><img src="internal:app1/u2/files/s1/r8"/>`}, &sent)
-	if len(sent) != 1 || sent[0].ID != "in1" || len(r.f.sent) != 1 || r.f.sent[0] != "u1: hi & internal:app1/u2/files/s1/r8 r9" {
+	r.as("u1", "message.create", map[string]string{"channel_id": "c1", "content": `hi &amp; <img src="internal:app1/u1/files/c1/r9"/><img src="internal:app1/u2/files/c1/r8"/>`}, &sent)
+	if len(sent) != 1 || sent[0].ID != "in1" || len(r.f.sent) != 1 || r.f.sent[0] != "u1: hi & internal:app1/u2/files/c1/r8 r9" {
 		t.Errorf("message.create: %+v %q", sent, r.f.sent)
+	}
+	// A session is no channel: not even a command is said to it (docs/channels.md "叫起谁").
+	if status, e := r.as("u1", "message.create", map[string]string{"channel_id": "s1", "content": "/compact"}, nil); status != 422 || e.Code != "no_such_channel" || len(r.f.sent) != 1 {
+		t.Errorf("message.create to a session: %d %+v", status, e)
 	}
 }
 
@@ -862,7 +870,7 @@ func TestAskButtons(t *testing.T) {
 	// An input button's text begins a message: the answer, in words.
 	sent := len(r.f.sent)
 	var out []Message
-	if status, e := r.as("u1", "message.create", map[string]string{"channel_id": "s1", "content": card + "#deny not that"}, &out); status != 200 || len(out) != 0 {
+	if status, e := r.as("u1", "message.create", map[string]string{"channel_id": "c1", "content": card + "#deny not that"}, &out); status != 200 || len(out) != 0 {
 		t.Fatalf("typed: %d %+v", status, e)
 	}
 	if a := r.f.answers[len(r.f.answers)-1]; a.Option != "deny" || a.Message != "not that" || len(r.f.sent) != sent {
@@ -891,7 +899,7 @@ func TestAskButtons(t *testing.T) {
 // message.create: <message> elements each a message of its own; a data: URL stored as an upload.
 func TestCreateSplitAndDataURL(t *testing.T) {
 	r := newRig(t)
-	r.f.addSession("s1", 0)
+	r.channel("s1")
 	var out []Message
 	content := `<message>one</message><message>two <img src="data:image/png;base64,aGk=" title="a.png"/></message>`
 	if status, e := r.as("u1", "message.create", map[string]string{"channel_id": "s1", "content": content}, &out); status != 200 || len(out) != 2 {
@@ -1012,8 +1020,8 @@ func TestChannelCreate(t *testing.T) {
 }
 
 // The folders channels are in are category channels, their parent; a folder's marks and a
-// channel's place change by channel.update, a session's not (it is no channel); a message waiting
-// in the queue changes and goes by message.update and message.delete.
+// channel's place change by channel.update, a session's not (it is no channel); a message of a
+// channel still waiting in a queue changes by message.update; a session's queue is no channel's.
 func TestFoldersPlacesAndQueue(t *testing.T) {
 	r := newRig(t)
 	r.f.addSession("a", 0)
@@ -1021,6 +1029,7 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 	r.f.mu.Lock()
 	r.f.sessions["b"].Launcher = "a"
 	r.f.sessions["a"].Queue = []api.Queued{{ID: "in1", Text: "later"}}
+	r.f.waiting = map[string]bool{"c 1": true}
 	r.f.mu.Unlock()
 	r.channel("c")
 	var cl List[Channel]
@@ -1063,22 +1072,35 @@ func TestFoldersPlacesAndQueue(t *testing.T) {
 		!*r.f.patches[0].Pinned || *r.f.patches[0].Order != 5 {
 		t.Errorf("pinned, put: %+v", r.f.patches)
 	}
+	// Two of another's words in the channel: the first still waits in a queue, the second not.
+	for _, text := range []string{"later", "now"} {
+		if _, _, err := r.s.log.Say(channel.Message{ChannelMessage: store.ChannelMessage{Channel: "c", Author: "u2", Kind: channel.KindUser, Text: text}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		method string
 		body   map[string]any
 		code   int
+		err    string
 	}{
-		{"message.update", map[string]any{"channel_id": "a", "message_id": "in1", "content": "sooner &amp; better"}, 200},
-		{"message.update", map[string]any{"channel_id": "a", "message_id": "in1", "content": " "}, 400},
-		{"message.update", map[string]any{"channel_id": "a", "message_id": "gone", "content": "x"}, 422},
-		{"message.delete", map[string]any{"channel_id": "a", "message_id": "in1"}, 200},
+		{"message.update", map[string]any{"channel_id": "c", "message_id": "1", "content": "sooner &amp; better"}, 200, ""},
+		{"message.update", map[string]any{"channel_id": "c", "message_id": "1", "content": " "}, 400, "bad_request"},
+		{"message.update", map[string]any{"channel_id": "c", "message_id": "2", "content": "x"}, 422, "no_such_message"},
+		{"message.update", map[string]any{"channel_id": "c", "message_id": "9", "content": "x"}, 422, "no_such_message"},
+		// A session's queue is no channel's: changed or taken back through the channel's message.
+		{"message.update", map[string]any{"channel_id": "a", "message_id": "in1", "content": "x"}, 422, "no_such_channel"},
+		{"message.delete", map[string]any{"channel_id": "a", "message_id": "in1"}, 422, "no_such_channel"},
 	} {
-		if code, _ := r.call("app1", "app1", "u1", c.method, c.body, nil); code != c.code {
-			t.Errorf("%s %v: %d, want %d", c.method, c.body, code, c.code)
+		if code, e := r.call("app1", "app1", "u1", c.method, c.body, nil); code != c.code || e.Code != c.err {
+			t.Errorf("%s %v: %d %s, want %d %s", c.method, c.body, code, e.Code, c.code, c.err)
 		}
 	}
-	if !slices.Equal(r.f.edits, []string{"a in1 sooner & better", "a in1 -"}) {
+	if !slices.Equal(r.f.edits, []string{"c 1 sooner & better"}) {
 		t.Errorf("edits: %q", r.f.edits)
+	}
+	if m, _ := r.s.log.Get("c", 1); m.Text != "sooner & better" {
+		t.Errorf("the channel's message: %q", m.Text)
 	}
 }
 

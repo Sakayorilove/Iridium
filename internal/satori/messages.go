@@ -365,11 +365,12 @@ func cutAfter(bs []api.Block, limit int) (int, bool) {
 	return 0, false
 }
 
-// messageCreate sends a message to a session: its text, files uploaded to it (<img>/<file> by
+// messageCreate says a message in a channel: its text, files uploaded to it (<img>/<file> by
 // their internal: URL, or data: URLs, stored as uploads), the rest by what it says. A message that
 // begins with an input button's text answers that ask instead. <message> elements at the top
 // are each a message of its own, sent in turn (what lies between them too); a merged forward
-// (<message forward>) is part of the one it is in.
+// (<message forward>) is part of the one it is in. A session's id is none (422 no_such_channel):
+// a command goes to an agent as "@nick /<command>" in a channel it is in (docs/channels.md "叫起谁").
 func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string   `json:"channel_id"`
@@ -396,7 +397,7 @@ func (s *Service) messageCreate(ctx context.Context, c Caller, body []byte) (any
 		}
 		req.Content, req.Data.Text = Escape(*t), nil
 	}
-	st, err := s.session(c, req.ChannelID)
+	st, err := s.channel(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -685,9 +686,9 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, raw string)
 	s.b.ServeFile(w, r, p)
 }
 
-// messageUpdate changes the words of a message sent: a person's own, said in a channel, for
-// everyone (amend, kumo 2026-12-01: 编辑); else one while it waits in the queue (message.create's
-// id), which once the agent took it stays as it is (422 no_such_message).
+// messageUpdate changes the words of a message said in a channel: a person's own, for everyone
+// (amend, kumo 2026-12-01: 编辑); else one still waiting for the agents it was given to
+// (queued). A session's id is none (422 no_such_channel).
 func (s *Service) messageUpdate(ctx context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
@@ -707,22 +708,22 @@ func (s *Service) messageUpdate(ctx context.Context, c Caller, body []byte) (any
 	if strings.TrimSpace(text) == "" {
 		return nil, bad("content: words")
 	}
-	if done, err := s.amend(c, req.ChannelID, req.MessageID, text); done || err != nil {
+	st, err := s.channel(c, req.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	if done, err := s.amend(c, st, req.MessageID, text); done || err != nil {
 		return struct{}{}, err
 	}
-	return s.queued(c, req.ChannelID, req.MessageID, &text)
+	return s.queued(c, st, req.MessageID, text)
 }
 
-// amend changes the words of message id of channel, said by c itself (a person's words), for
+// amend changes the words of message id of channel st, said by c itself (a person's words), for
 // everyone: where it still waits for an agent too; marked edited; message-updated told with it
 // whole. Not c's own words in a channel's log: not done, nothing said (queued goes on).
-func (s *Service) amend(c Caller, channel, id, text string) (bool, error) {
+func (s *Service) amend(c Caller, st *api.SessionState, id, text string) (bool, error) {
 	acts, ok := s.b.(Acts)
 	if !ok || s.log == nil || id == "" {
-		return false, nil
-	}
-	st, err := s.channel(c, channel)
-	if err != nil {
 		return false, nil
 	}
 	m, logged := s.logged(st.ID, id)
@@ -737,11 +738,6 @@ func (s *Service) amend(c Caller, channel, id, text string) (bool, error) {
 		return true, nil
 	}
 	// Where it still waits for an agent: the words it will be given.
-	if m.Ref != "" && slices.ContainsFunc(st.Queue, func(q api.Queued) bool { return q.ID == m.Ref }) {
-		if err := s.b.EditQueued(c, st.ID, m.Ref, &text); err != nil {
-			s.logf("satori: channel %s: editing %d: %v", st.ID, m.Seq, err)
-		}
-	}
 	if _, err := s.b.EditGiven(c, st.ID, m.Seq, m.Text, &text); err != nil {
 		s.logf("satori: channel %s: editing %d: %v", st.ID, m.Seq, err)
 	}
@@ -759,9 +755,9 @@ func (s *Service) amend(c Caller, channel, id, text string) (bool, error) {
 	return true, nil
 }
 
-// messageDelete takes a message back: one said in a channel (by its number, or the input it was
-// sent as) for everyone (recall, docs/channels.md "撤回"); one that is no message of a channel
-// yet, from the queue it waits in.
+// messageDelete takes back a message said in a channel (by its number, or the input it was sent
+// as) for everyone (recall, docs/channels.md "撤回"): what still waits for an agent of it is
+// withdrawn. A session's id is none (422 no_such_channel).
 func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, error) {
 	var req struct {
 		ChannelID string `json:"channel_id"`
@@ -770,20 +766,20 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 	if err := decode(body, &req); err != nil {
 		return nil, err
 	}
-	acts, ok := s.b.(Acts)
-	if !ok || s.log == nil || req.MessageID == "" {
-		return s.queued(c, req.ChannelID, req.MessageID, nil)
+	if req.MessageID == "" {
+		return nil, bad("message_id")
 	}
-	st, err := s.session(c, req.ChannelID)
+	st, err := s.channel(c, req.ChannelID)
 	if err != nil {
 		return nil, err
 	}
-	if !st.Channel {
-		return s.queued(c, req.ChannelID, req.MessageID, nil) // a session's queue
+	acts, ok := s.b.(Acts)
+	if !ok || s.log == nil {
+		return nil, errNoMessage(req.MessageID)
 	}
 	m, logged := s.logged(st.ID, req.MessageID)
 	if !logged {
-		return s.queued(c, req.ChannelID, req.MessageID, nil)
+		return nil, errNoMessage(req.MessageID)
 	}
 	if err := s.recall(c, st, m, acts); err != nil {
 		return nil, err
@@ -791,46 +787,29 @@ func (s *Service) messageDelete(_ context.Context, c Caller, body []byte) (any, 
 	return struct{}{}, nil
 }
 
-func (s *Service) queued(c Caller, channel, id string, text *string) (any, error) {
+// queued changes message id of channel st (by its number, or the input it was sent as) where it
+// still waits in the queues of the agents it was given to, each under an input of its own
+// (EditGiven): one not waiting anywhere is 422 no_such_message.
+func (s *Service) queued(c Caller, st *api.SessionState, id, text string) (any, error) {
 	if id == "" {
 		return nil, bad("message_id")
 	}
-	st, err := s.session(c, channel)
+	if s.log == nil {
+		return nil, errNoMessage(id)
+	}
+	m, logged := s.logged(st.ID, id)
+	if !logged || m.Kind != channel_.KindUser && !m.D.Sent {
+		return nil, errNoMessage(id)
+	}
+	n, err := s.b.EditGiven(c, st.ID, m.Seq, m.Text, &text)
 	if err != nil {
 		return nil, err
 	}
-	// By its number: the input it is.
-	ch := st.ID
-	m, logged := s.logged(ch, id)
-	if logged && m.Kind == channel_.KindUser && m.Ref != "" {
-		id = m.Ref
+	if n == 0 {
+		return nil, refuse(http.StatusUnprocessableEntity, "no_such_message", "not waiting in a queue: "+id)
 	}
-	if slices.ContainsFunc(st.Queue, func(q api.Queued) bool { return q.ID == id }) {
-		if err := s.b.EditQueued(c, st.ID, id, text); err != nil {
-			return nil, err
-		}
-	} else {
-		// Said in a channel and given to the agents it woke, each under an input of its own:
-		// changed where it still waits.
-		n := 0
-		if logged && (m.Kind == channel_.KindUser || m.D.Sent) {
-			if n, err = s.b.EditGiven(c, ch, m.Seq, m.Text, text); err != nil {
-				return nil, err
-			}
-		}
-		if n == 0 {
-			return nil, refuse(http.StatusUnprocessableEntity, "no_such_message", "not waiting in the queue: "+id)
-		}
-	}
-	if logged {
-		if text != nil {
-			err = s.log.Edit(ch, m.Seq, *text)
-		} else {
-			err = s.log.Drop(ch, m.Seq)
-		}
-		if err != nil {
-			s.logf("satori: channel %s: message %d: %v", ch, m.Seq, err)
-		}
+	if err := s.log.Edit(st.ID, m.Seq, text); err != nil {
+		s.logf("satori: channel %s: message %d: %v", st.ID, m.Seq, err)
 	}
 	return struct{}{}, nil
 }

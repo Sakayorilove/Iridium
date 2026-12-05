@@ -536,13 +536,16 @@ func TestSpokenToSession(t *testing.T) {
 	}
 	said(ch, found, "ok: #", "hello again")
 
-	// Its own command goes to it in no channel: cleared, the session it goes on in is the
-	// channel's member in its place.
-	code, r := sendAt(t, c, d.base, found, api.Send{Text: "/clear"})
-	if code != 200 || !r.Command || r.Session == "" || r.Session == found || r.Session == ch {
+	// Its own command goes to it in no channel of its own: none (422); named in the channel, it
+	// is its alone. Cleared, the session it goes on in is the channel's member in its place.
+	if code, _ := sendAt(t, c, d.base, found, api.Send{Text: "/clear"}); code != 422 {
+		t.Fatalf("a command to the session: %d", code)
+	}
+	code, r := sendAt(t, c, d.base, ch, api.Send{Text: "@old /clear"})
+	if code != 200 || !r.Command || r.Session != ch {
 		t.Fatalf("cleared: %d %+v", code, r)
 	}
-	if a := agentAt(t, c, d.base, ch); a != r.Session {
-		t.Errorf("the channel's agent after the clear is %s, not %s", a, r.Session)
+	if a := agentAt(t, c, d.base, ch); a == "" || a == found {
+		t.Errorf("the channel's agent after the clear is %q (the old session %s)", a, found)
 	}
 }

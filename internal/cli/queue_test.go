@@ -83,4 +83,12 @@ func TestSendJoinsTurn(t *testing.T) {
 	if r := ir("api", "message.list", "channel_id="+ch); !strings.Contains(r.out, ": @"+nick+" seven HOLD") {
 		t.Errorf("message.list: %+v", r)
 	}
+	// A person's command named in the channel: its agent's alone, not said there; --wait waits
+	// on that agent's turn and prints its reply (a compaction has none, not the one before it).
+	if r := person(t, "api", "message.create", "channel_id="+ch, "_data.text=@"+nick+" /compact", "--wait"); r.code != 0 || strings.Contains(r.out, "eight") {
+		t.Errorf("a command: %+v", r)
+	}
+	if r := ir("api", "message.list", "channel_id="+ch); strings.Contains(r.out, "@"+nick+" /compact") {
+		t.Errorf("the command was said in the channel: %+v", r)
+	}
 }

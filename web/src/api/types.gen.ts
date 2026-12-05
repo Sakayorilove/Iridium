@@ -645,6 +645,11 @@ export interface SendReply {
    */
   session?: string;
   /**
+   * To: the agent's session a command went to ("@nick /compact" in a channel: docs/channels.md
+   * "叫起谁"), its input there; not said in the channel.
+   */
+  to?: string;
+  /**
    * Command: the agent runs it as a command of its own (Codex's, pi's /compact): no words of
    * it come in the transcript.
    */

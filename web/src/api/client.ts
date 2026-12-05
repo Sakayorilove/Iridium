@@ -386,6 +386,9 @@ export const api = {
     const ch = await sat<{ id: string }>("channel.create", { ...(workspace ? { guild_id: String(workspace) } : {}), ...(Object.keys(data).length ? { data } : {}), _data: start });
     return { id: ch.id };
   },
+  /** A command (/compact) to one agent of channel ch, member its member ("agent:<session>"):
+   *  "@nick /compact" said there, its alone (docs/channels.md "叫起谁"). */
+  command: (ch: string, member: string, command: string): Promise<SendReply> => api.send(ch, command, undefined, undefined, undefined, `<at id="${escapeSatori(member)}"/> ${escapeSatori(command)}`),
   /** A message: it joins a running turn (queued in the reply: a command).
    *  attachments: upload refs. input: its id, chosen here (a UUID): the transcript's block has it
    *  as it comes, before the answer; lost on the way, the send goes again under it, never twice.
@@ -505,9 +508,7 @@ export const api = {
   uploadDone: (up: string, sha256: string) => write<Upload>("POST", `/v1/internal/uploads/${enc(up)}/complete`, { sha256 } satisfies CompleteUpload),
   uploadCancel: (up: string) => write<{ ok: boolean }>("DELETE", `/v1/internal/uploads/${enc(up)}`),
 
-  // --- the queue, the session's settings ---
-  /** A message waiting in the queue changed or taken back: Satori's message.update, message.delete. */
-  unqueue: (id: string, input: string) => sat<object>("message.delete", { channel_id: id, message_id: input }),
+  // --- the session's settings ---
   mode: (id: string, mode: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/mode`, { mode } satisfies SetMode),
   model: (id: string, model: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/model`, { model } satisfies SetModel),
   effort: (id: string, effort: string) => writeAgain<{ ok: boolean }>("PUT", `${S(id)}/effort`, { effort }),

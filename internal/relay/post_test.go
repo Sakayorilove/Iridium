@@ -125,3 +125,36 @@ func TestStoppedCall(t *testing.T) {
 	})
 	g.wait("its call closed", func() bool { calls, _ := g.st.OpenCalls(); return len(calls) == 0 })
 }
+
+// A command is one agent's (docs/channels.md "叫起谁"): "@nick /command" by a person, the mention
+// of exactly one agent, the command after it; "/command" alone in a channel of one agent. Words
+// before it, several named, a nick of no agent there, no command of the agent's: none.
+func TestCommand(t *testing.T) {
+	g := newRig(t)
+	g.channel("c1", 0, "a", "b")
+	g.channel("c2", 0, "a")
+	for _, c := range []struct {
+		ch, text string
+		person   bool
+		to, cmd  string
+	}{
+		{"c1", "@b /compact", true, "b", "/compact"},
+		{"c1", "  @B\n/compact now ", true, "b", "/compact now"},
+		{"c1", `<at id="agent:a"/> /compact`, true, "a", "/compact"},
+		{"c1", "@a /clear", true, "a", "/clear"},
+		{"c1", "@b /compact", false, "", ""},
+		{"c1", "@a @b /compact", true, "", ""},
+		{"c1", "look @b /compact", true, "", ""},
+		{"c1", "@z /compact", true, "", ""},
+		{"c1", "@b /home/x", true, "", ""},
+		{"c1", "@b/compact", true, "", ""},
+		{"c1", "/compact", true, "", ""},
+		{"c2", "/compact", false, "a", "/compact"},
+		{"c2", "@a /compact", true, "a", "/compact"},
+	} {
+		to, cmd, ok := g.r.Command(c.ch, c.text, c.person)
+		if ok != (c.to != "") || ok && (to != c.to || cmd != c.cmd) {
+			t.Errorf("%s %q (person %v): %q %q %v, want %q %q", c.ch, c.text, c.person, to, cmd, ok, c.to, c.cmd)
+		}
+	}
+}

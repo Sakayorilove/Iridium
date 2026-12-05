@@ -146,8 +146,6 @@ type Records interface {
 	// the whole text of the block at at.
 	Messages(id string, before, after int64) (api.MessagePage, error)
 	Full(id, at string) (string, error)
-	// EditQueued changes the text of input of session id while it waits in the queue; nil drops it.
-	EditQueued(c Caller, id, input string, text *string) error
 	// Answer answers an ask's card as c.
 	Answer(ctx context.Context, c Caller, a api.CardAnswer) error
 	// Press gives button id, attached to session sid's page from source from, pressed by c, back

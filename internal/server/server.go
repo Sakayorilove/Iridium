@@ -634,12 +634,9 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	if _, ok := s.scriptCommandOf(id, strings.TrimSpace(req.Text)); ok {
 		return s.sayCommand(c, from, id, req)
 	}
-	// A session is no channel (kumo, 2026-12-06): what is said is said in a channel. Only a
-	// person's command (/clear, the agent's own) reaches a session, in no channel.
+	// A session is no channel (kumo, 2026-12-06): what is said is said in a channel, a command
+	// too ("@nick /compact").
 	if _, is := s.ch.Channel(id); !is {
-		if c.session == "" && s.isCommand(id, req.Text) {
-			return s.command(ctx, c, from, "", id, req)
-		}
 		if _, err := s.ss.State(id); err != nil {
 			return api.SendReply{}, err
 		}
@@ -652,29 +649,23 @@ func (s *Server) sendAs(ctx context.Context, c caller, from, id string, req api.
 	if c.session != "" && !s.ch.In(id, c.session) {
 		return api.SendReply{}, s.notInChannel(c, id)
 	}
-	// Said there, given to those it wakes (channels.go). In a channel with exactly one agent,
-	// /clear and that agent's slash commands are its own.
-	if solo := s.soloAgent(id); solo != "" && s.isCommand(solo, req.Text) {
-		return s.command(ctx, c, from, id, solo, req)
+	// A command is its agent's alone (relay.Command): "@nick /compact" by a person, or "/compact"
+	// in a channel of one agent. Else said there, given to those it wakes (channels.go).
+	if to, cmd, ok := s.relay.Command(id, req.Text, c.session == ""); ok {
+		req.Text = cmd
+		return s.command(ctx, c, from, id, to, req)
 	}
 	return s.sendChannel(ctx, c, from, id, req)
 }
 
-// isCommand: text is /clear or a command of session id's agent, which goes straight to it.
-func (s *Server) isCommand(id, text string) bool {
-	return strings.HasPrefix(strings.TrimSpace(text), "/") && (session.IsClear(text) || s.ss.IsCommand(id, text))
-}
-
-// command gives session to its own command (isCommand), said in channel ch as c ("": to the
-// session itself, in no channel). /clear replaces the session in place: a channel keeps its
-// member and its history and the answer names the channel; with no channel it names the new
-// session.
+// command gives session to its own command (relay.Command), said in channel ch as c: not written
+// in the channel. /clear replaces the session in place: the channel keeps its member and its
+// history, and the answer names the channel.
 func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req api.Send) (api.SendReply, error) {
 	if err := s.checkSend(c, to); err != nil {
 		return api.SendReply{}, err
 	}
-	at := cmp.Or(ch, to)
-	if err := s.inChannel(c, at); err != nil {
+	if err := s.inChannel(c, ch); err != nil {
 		return api.SendReply{}, err
 	}
 	via := c.session
@@ -689,12 +680,9 @@ func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req
 			}
 			s.noteInput(nid, "", s.originFor(c, via))
 		}
-		if ch == "" {
-			return api.SendReply{Session: nid, Command: true}, err
-		}
-		return api.SendReply{Session: ch, Command: true}, err
+		return api.SendReply{Session: ch, To: to, Command: true}, err
 	}
-	text, images, err := s.files.Message(at, req.Text, req.Attachments)
+	text, images, err := s.files.Message(ch, req.Text, req.Attachments)
 	if err != nil {
 		return api.SendReply{}, fileErr{err}
 	}
@@ -708,7 +696,7 @@ func (s *Server) command(ctx context.Context, c caller, from, ch, to string, req
 		s.unnoteInput(req.ID)
 		return api.SendReply{}, err
 	}
-	return api.SendReply{Input: input, Queued: queued, Command: s.ss.RunsItself(to, text)}, nil
+	return api.SendReply{Input: input, Queued: queued, To: to, Command: s.ss.RunsItself(to, text)}, nil
 }
 
 func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {

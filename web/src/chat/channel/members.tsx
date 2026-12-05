@@ -394,7 +394,7 @@ function Items({ channel, a, s, may, call, record, ask }: Parameters<typeof Memb
   );
   const draw: Record<MenuKey, (i: number, disabled?: boolean) => ReactNode> = {
     call: (i) => item(i, <AtSign size={15} />, t("channel.call"), later(() => call?.(a.nick))),
-    compact: (i) => item(i, <FoldVertical size={15} />, t("channel.compact"), act(() => api.send(a.session, "/compact"), t("err.action"))),
+    compact: (i) => item(i, <FoldVertical size={15} />, t("channel.compact"), act(() => api.command(channel, a.member, "/compact"), t("err.action"))),
     // The composer's model menu itself (kumo, 2026-11-16): its models, the effort track, UltraCode.
     model: (i) => (
       <Deeper

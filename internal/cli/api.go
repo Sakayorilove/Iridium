@@ -536,13 +536,20 @@ func (e *env) apiSend(c *apiCall) int {
 	}
 	// Said in a channel of several agents: given to those it wakes, nothing of this session's
 	// to wait for. What the caller had not seen of the channel is printed.
-	if last := ms[len(ms)-1].Data; last.Said {
+	last := ms[len(ms)-1].Data
+	if last.Said {
 		if last.Unseen != "" {
 			fmt.Fprintln(e.out, strings.TrimRight(last.Unseen, "\n"))
 		}
 		return exitDone
 	}
-	return e.afterSend(id, ms[len(ms)-1].Data, c.wait, before)
+	// A command named in the channel ("@nick /compact"): given to that agent alone, waited on
+	// there, from where its record is now.
+	if last.To != "" && last.Session == "" {
+		id = last.To
+		before, _ = e.latest(id)
+	}
+	return e.afterSend(id, last, c.wait, before)
 }
 
 // afterSend waits on a message sent to session id as wait asks.

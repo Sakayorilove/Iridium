@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -56,14 +58,20 @@ func (p *httpRig) do(method, path string, body, out any) int {
 	return resp.StatusCode
 }
 
-// The queue over HTTP: of the one agent of a channel. What waits in it is changed and taken back
-// as a message of the channel it was sent to (message.update, message.delete); the queue's own
-// routes are the agent's session's.
+// The queue over HTTP: of the one agent of a channel. A command named to it in the channel
+// ("@nick /compact") waits in its queue for the turn's end, no message of the channel: steered
+// in by the session's own route. What waits there for a message of another channel is changed
+// and taken back as that message (message.update, message.delete); a session's id is no channel.
 func TestQueueRoutes(t *testing.T) {
 	t.Parallel()
 	p := newHTTPRig(t)
 	ch, _ := createAt(p.t, http.DefaultClient, p.base, api.NewSession{Agent: api.AgentClaude, Cwd: p.work, Text: "one HOLD"})
-	id, sentInput := agentAt(p.t, http.DefaultClient, p.base, ch), ""
+	id := agentAt(p.t, http.DefaultClient, p.base, ch)
+	queue := func() []api.Queued {
+		var s api.SessionState
+		p.do("GET", "/v1/internal/sessions/"+id, nil, &s)
+		return s.Queue
+	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var s api.SessionState
 		p.do("GET", "/v1/internal/sessions/"+id, nil, &s)
@@ -74,27 +82,62 @@ func TestQueueRoutes(t *testing.T) {
 			t.Fatal("no turn")
 		}
 	}
-	// A command given to the session goes straight to it, and waits in its queue for the turn's
-	// end (words would join the turn): changed at the session's id (message.update), not one that
-	// is not there (message.delete). One given through the channel waits in the same queue, and
-	// is changed at the session's id too: it is no message of the channel.
-	if _, sent := sendAt(p.t, http.DefaultClient, p.base, id, api.Send{Text: "/compact two"}); !sent.Queued || sent.Input == "" {
-		t.Fatalf("not queued: %+v", sent)
-	} else {
-		var edited string
-		if code := satAt(p.t, http.DefaultClient, p.base, "message.update", map[string]any{"channel_id": id, "message_id": sent.Input, "content": "/compact two!"}, &edited); code != 200 {
-			t.Errorf("edit: %d %s", code, edited)
+	var ms api.ChannelMembers
+	p.do("GET", "/v1/internal/channels/"+ch+"/members", nil, &ms)
+	nick := ""
+	for _, m := range ms.Members {
+		if m.Session == id {
+			nick = m.Nick
 		}
-		var s api.SessionState
-		if p.do("GET", "/v1/internal/sessions/"+id, nil, &s); len(s.Queue) != 1 || s.Queue[0].Text != "/compact two!" {
-			t.Errorf("edited: %+v", s.Queue)
-		}
-		if code := satAt(p.t, http.DefaultClient, p.base, "message.delete", map[string]any{"channel_id": id, "message_id": "nope"}, nil); code != 422 {
-			t.Errorf("delete nothing: %d", code)
-		}
-		sentInput = sent.Input
 	}
-	if code := p.do("POST", "/v1/internal/sessions/"+id+"/queue/"+sentInput+"/steer", nil, nil); code != 200 {
+	code, cmd := sendAt(p.t, http.DefaultClient, p.base, ch, api.Send{Text: "@" + nick + " /compact two"})
+	if code != 200 || !cmd.Queued || cmd.Input == "" || cmd.Seq != 0 || cmd.Said {
+		t.Fatalf("the command: %d %+v", code, cmd)
+	}
+	// Another channel it is in: what is said there waits for the turn at work for the first.
+	other, _ := createAt(p.t, http.DefaultClient, p.base, api.NewSession{Cwd: p.work})
+	if code := p.do("POST", "/v1/internal/channels/"+other+"/members", api.NewMember{Session: id}, nil); code != 200 {
+		t.Fatalf("joined: %d", code)
+	}
+	code, later := sendAt(p.t, http.DefaultClient, p.base, other, api.Send{Text: "@" + nick + " later"})
+	if code != 200 || !later.Queued || later.Seq == 0 {
+		t.Fatalf("not queued: %d %+v", code, later)
+	}
+	waits := func(words string) bool {
+		return slices.ContainsFunc(queue(), func(q api.Queued) bool { return strings.Contains(q.Text, words) })
+	}
+	if !waits("later") || len(queue()) != 2 {
+		t.Fatalf("the queue: %+v", queue())
+	}
+	seq := strconv.FormatInt(later.Seq, 10)
+	if code := satAt(p.t, http.DefaultClient, p.base, "message.update", map[string]any{"channel_id": other, "message_id": seq, "content": "sooner"}, nil); code != 200 {
+		t.Errorf("edit: %d", code)
+	}
+	if !waits("sooner") || waits("later") {
+		t.Errorf("edited: %+v", queue())
+	}
+	// A session's queue is no channel: neither the command nor the message is changed there.
+	var e struct {
+		Code string `json:"code"`
+	}
+	for _, body := range []map[string]any{
+		{"channel_id": id, "message_id": cmd.Input, "content": "/compact two!"},
+		{"channel_id": id, "message_id": seq, "content": "x"},
+	} {
+		if code := satAt(p.t, http.DefaultClient, p.base, "message.update", body, &e); code != 422 || e.Code != "no_such_channel" {
+			t.Errorf("edit at the session %v: %d %+v", body, code, e)
+		}
+	}
+	if code := satAt(p.t, http.DefaultClient, p.base, "message.delete", map[string]any{"channel_id": id, "message_id": cmd.Input}, &e); code != 422 || e.Code != "no_such_channel" {
+		t.Errorf("delete at the session: %d %+v", code, e)
+	}
+	if code := satAt(p.t, http.DefaultClient, p.base, "message.delete", map[string]any{"channel_id": other, "message_id": seq}, nil); code != 200 {
+		t.Errorf("taken back: %d", code)
+	}
+	if q := queue(); len(q) != 1 || q[0].ID != cmd.Input || q[0].Text != "/compact two" {
+		t.Errorf("after the message was taken back: %+v", q)
+	}
+	if code := p.do("POST", "/v1/internal/sessions/"+id+"/queue/"+cmd.Input+"/steer", nil, nil); code != 200 {
 		t.Errorf("steer: %d", code)
 	}
 	if code := p.do("PUT", "/v1/internal/sessions/"+id+"/mode", api.SetMode{Mode: "nope"}, nil); code != 400 {

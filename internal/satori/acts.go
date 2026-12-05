@@ -114,13 +114,8 @@ func (s *Service) recall(c Caller, st *api.SessionState, m channel_.Message, act
 	if err != nil {
 		return err
 	}
-	// Not given yet: not given at all. Who was given it is told it is gone the next time it
-	// is called there.
-	if m.Kind == channel_.KindUser && m.Ref != "" && slices.ContainsFunc(st.Queue, func(q api.Queued) bool { return q.ID == m.Ref }) {
-		if err := s.b.EditQueued(c, st.ID, m.Ref, nil); err != nil {
-			s.logf("satori: channel %s: withdrawing %d: %v", st.ID, m.Seq, err)
-		}
-	}
+	// Not given yet: not given at all (withdrawn from the queues it waits in). Who was given it
+	// is told it is gone the next time it is called there.
 	if _, err := s.b.EditGiven(c, st.ID, m.Seq, m.Text, nil); err != nil {
 		s.logf("satori: channel %s: withdrawing %d: %v", st.ID, m.Seq, err)
 	}

@@ -523,16 +523,6 @@ func (b satoriBackend) MarkFolder(c satori.Caller, path string, p api.FolderPatc
 	return b.s.Discover.MarkFolder(path, p)
 }
 
-func (b satoriBackend) EditQueued(c satori.Caller, id, input string, text *string) error {
-	if _, err := b.s.using(callerAs(c), id); err != nil {
-		return err
-	}
-	if text == nil {
-		return b.s.ss.DeleteQueued(id, input)
-	}
-	return b.s.ss.EditQueued(id, input, *text)
-}
-
 // Member: c, an app's login, is one of channel id's people (its own name or its app's; everyone
 // does not count): its message events are of those channels alone (satori.MemberSeer).
 func (b satoriBackend) Member(c satori.Caller, id string) bool {

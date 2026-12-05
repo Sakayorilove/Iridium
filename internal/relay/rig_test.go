@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -78,6 +79,11 @@ func (f *fakeSessions) SendIfRunning(context.Context, string, string, assemble.I
 }
 
 func (f *fakeSessions) Requeue(context.Context, string, []string) error { return nil }
+
+// IsCommand: /compact is every agent's command.
+func (f *fakeSessions) IsCommand(_, text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text)+" ", "/compact ")
+}
 
 // given is what session id was given, in order.
 func (f *fakeSessions) given(id string) []sent {

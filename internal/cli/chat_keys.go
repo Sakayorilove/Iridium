@@ -1140,10 +1140,11 @@ func (c *chat) runArg(cmd, _ string) {
 	}
 }
 
-// compact has agent session id compact its context (/compact said to it, as the page does).
+// compact has agent session id compact its context: "@nick /compact" in the channel, the
+// command its alone (docs/channels.md "叫起谁"), as the page does.
 func (c *chat) compact(id string) {
 	c.async(func() error {
-		_, err := c.e.satori("message.create", map[string]any{"channel_id": id, "content": "/compact"})
+		_, err := c.e.satori("message.create", map[string]any{"channel_id": c.ch, "content": `<at id="agent:` + id + `"/> /compact`})
 		return err
 	}, c.fail)
 }
