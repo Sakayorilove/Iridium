@@ -22,18 +22,18 @@ var bg = context.Background()
 
 // Remote is the sessions another Iridium runs for this one (B's side), as Sessions: each call
 // made there over the connection it dialed (Attach). Its sessions' states carry App as their
-// Machine: where they are, and not here.
+// Iridium: where they are, and not here.
 type Remote struct {
 	App string // that Iridium, as an app here
 	// Notify is told each notice of its sessions; OnState, each state of one ({key, value}, the
-	// value's Machine made App); OnDraft, each piece of what one's agent writes. Set before Attach.
+	// value's Iridium made App); OnDraft, each piece of what one's agent writes. Set before Attach.
 	Notify  func(session.Notice)
 	OnState func(key string, value json.RawMessage)
 	OnDraft func(api.DraftEvent)
 	// OnConnect is told each time that Iridium connects, its hello had.
 	OnConnect func()
 	// Here makes a state of that Iridium's this one's: what this one keeps of the session itself
-	// (its name, group, channels here), over that one's. nil: its Machine alone.
+	// (its name, group, channels here), over that one's. nil: its Iridium alone.
 	Here func(st *api.SessionState)
 
 	mu      sync.Mutex
@@ -187,7 +187,7 @@ func (r *Remote) here(st *api.SessionState) {
 	if r.Here != nil {
 		r.Here(st)
 	}
-	st.Machine, st.Offline = r.App, false
+	st.Machine, st.Iridium, st.Offline = "", r.App, false
 }
 
 // Seed is session st.ID's last state as kept from before (this Iridium restarted): what it says
@@ -322,7 +322,7 @@ func (r *Remote) State(id string) (*api.SessionState, error) {
 			if r.Here != nil {
 				r.Here(&cp)
 			}
-			cp.Machine, cp.Offline = r.App, true
+			cp.Machine, cp.Iridium, cp.Offline = "", r.App, true
 			return &cp, nil
 		}
 		return nil, err

@@ -944,7 +944,7 @@ func (s *Server) membersOf(c caller, ch string) (api.ChannelMembers, error) {
 		if m.Agent() {
 			am.On = m.On()
 			if st, err := s.ss.State(m.Session); err == nil {
-				am.Agent, am.Status, am.Cwd, am.Machine = st.Agent, st.Status, st.Cwd, st.Machine
+				am.Agent, am.Status, am.Cwd, am.Machine, am.Iridium = st.Agent, st.Status, st.Cwd, st.Machine, st.Iridium
 				s.keepChoices(st)
 				am.Name = s.sessionName(st)
 				am.Model, am.Effort = satori.ModelID(*st), cmp.Or(st.Effort, st.EffortNow)
@@ -3798,7 +3798,7 @@ func (s *Server) archivedOf(ch string) []api.ChannelMember {
 		if err != nil || !st.Archived {
 			continue
 		}
-		am := api.ChannelMember{Member: member, Session: id, Nick: a.Nick, On: a.On, Agent: st.Agent, Status: st.Status, Cwd: st.Cwd, Machine: st.Machine, Name: s.sessionName(st)}
+		am := api.ChannelMember{Member: member, Session: id, Nick: a.Nick, On: a.On, Agent: st.Agent, Status: st.Status, Cwd: st.Cwd, Machine: st.Machine, Iridium: st.Iridium, Name: s.sessionName(st)}
 		p := s.agentProfile(id)
 		am.Avatar, am.Role = p.Avatar, p.Role
 		all = append(all, one{a.At, am})

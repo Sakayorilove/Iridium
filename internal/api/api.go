@@ -149,6 +149,9 @@ type Session struct {
 	// Offline: that executor is not connected now.
 	Machine string `json:"machine,omitempty"`
 	Offline bool   `json:"offline,omitempty"`
+	// Iridium: another Iridium runs it (that one, an app here; docs/link.md "会话接口"): its Cwd is
+	// a folder there, none here; Offline, that Iridium is not connected now.
+	Iridium string `json:"iridium,omitempty"`
 	// Loose: a dsh session at another machine in none of DSH Desktop's workspaces there (its 未分组):
 	// in no group, and not listed unless Own or hung under its launcher.
 	Loose bool `json:"loose,omitempty"`

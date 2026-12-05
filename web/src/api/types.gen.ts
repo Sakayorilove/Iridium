@@ -194,6 +194,11 @@ export interface Session {
   machine?: string;
   offline?: boolean;
   /**
+   * Iridium: another Iridium runs it (that one, an app here; docs/link.md "会话接口"): its Cwd is
+   * a folder there, none here; Offline, that Iridium is not connected now.
+   */
+  iridium?: string;
+  /**
    * Loose: a dsh session at another machine in none of DSH Desktop's workspaces there (its 未分组):
    * in no group, and not listed unless Own or hung under its launcher.
    */
@@ -1708,6 +1713,10 @@ export interface ChannelMember {
   status?: Status;
   cwd?: string;
   machine?: string;
+  /**
+   * Iridium: another Iridium runs it (an app here): Cwd is a folder there.
+   */
+  iridium?: string;
   /**
    * Its card (Profile): Avatar where it is an emoji or a colour; Role, the role its session was
    * started as.
