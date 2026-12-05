@@ -362,7 +362,6 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
           aria-controls="jump-list"
           aria-activedescendant={picked}
           aria-label={t("nav.search")}
-          placeholder={t("jump.placeholder")}
           value={typed}
           onChange={(e) => (setTyped(e.target.value), setPick(0))}
           onKeyDown={(e) => {
@@ -374,7 +373,7 @@ export function Jump({ close, tree, open, chatCode }: { close: () => void; tree?
             else if (e.key !== "Tab") return;
             e.preventDefault();
           }}
-          className="no-ring h-full min-w-0 flex-1 bg-transparent text-base placeholder:text-ink-3 pointer-coarse:text-md"
+          className="no-ring h-full min-w-0 flex-1 bg-transparent text-base pointer-coarse:text-md"
         />
       </label>
       {/* Empty till something is typed: nothing drawn under the box, nothing asked. */}

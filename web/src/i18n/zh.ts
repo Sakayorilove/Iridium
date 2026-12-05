@@ -692,7 +692,6 @@ export const zh = {
   "new.recvAll": "全部",
   "new.own": "自己",
 
-  "jump.placeholder": "会话名、目录或说过的话",
   "jump.none": "无结果",
   "jump.said": "消息",
   "jump.you": "你：",
