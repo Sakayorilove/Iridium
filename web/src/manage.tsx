@@ -1025,8 +1025,8 @@ function LinkDetail({ l, peer }: { l: ServerLink; peer?: App }) {
       {/* What it offers there: a role (a link made before 2026-12-05, or by ir) under 角色, a
           kind of agent under Agent. */}
       {[
-        { title: t("manage.roles"), list: l.offered.filter((o) => !!o.role) },
-        { title: t("manage.shared"), list: l.offered.filter((o) => !o.role) },
+        { title: t("manage.roles"), list: (l.offered ?? []).filter((o) => !!o.role) },
+        { title: t("manage.shared"), list: (l.offered ?? []).filter((o) => !o.role) },
       ]
         .filter((g) => g.list.length > 0)
         .map((g) => (

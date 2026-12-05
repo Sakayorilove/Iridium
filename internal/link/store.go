@@ -210,7 +210,9 @@ func save(path string, ls []Link) error {
 
 // view is l as given out.
 func (l Link) view() View {
-	v := View{ID: l.ID, Name: l.Name, URL: l.URL, App: l.App}
+	// Offered is a list where nothing is offered too: never null to a page (v0.2.98: a link with
+	// none drew its page blank).
+	v := View{ID: l.ID, Name: l.Name, URL: l.URL, App: l.App, Offered: []OfferState{}}
 	if l.Token == "" {
 		v.Pairing = "asking"
 		if p := l.Pair; p != nil {

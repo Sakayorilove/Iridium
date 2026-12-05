@@ -67,6 +67,9 @@ func TestCheck(t *testing.T) {
 	if l, err := Check(NewLink{URL: "https://b", Token: "t"}); err != nil || len(l.Offered) != 0 {
 		t.Errorf("nothing offered: %+v %v", l, err)
 	}
+	if l, _ := Check(NewLink{URL: "https://b", Token: "t"}); l.view().Offered == nil {
+		t.Error("nothing offered: its view says null, not an empty list")
+	}
 	for _, n := range []NewLink{
 		{URL: "ftp://b", Token: "t", Offered: ok.Offered},
 		{URL: "https://b", Token: "a b", Offered: ok.Offered},
