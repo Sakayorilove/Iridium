@@ -669,9 +669,9 @@ export function Avatar({ src, name, size = 20, type, badge, badgeSize, badgeLabe
   );
 }
 
-/** An Iridium's face where it has given none: Iridium's own mark, not a letter (kumo, 2026-12-05). */
+/** An Iridium's face where it has given none: Iridium's own mark, square as the app's (never round), not a letter (kumo, 2026-12-05). */
 export function PeerFace({ src, size }: { src?: string; size: number }) {
-  return src ? <Avatar src={src} name="" size={size} /> : <IrMark size={size} round className="text-ink" />;
+  return src ? <Avatar src={src} name="" size={size} /> : <IrMark size={size} className="text-ink" />;
 }
 
 /** An avatar that a press changes: under a pointer a shade over the face, the circle exactly, and a
