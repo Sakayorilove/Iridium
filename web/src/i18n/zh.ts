@@ -707,6 +707,8 @@ export const zh = {
   "me.nameBad": "名字只能用字母、数字、空格和 - _ .，最多 12 个字",
   "me.device": "设备标识",
   "me.theme": "外观",
+  "me.senderSize": "发言者字号",
+  "me.bodySize": "正文字号",
   "me.light": "浅色",
   "me.dark": "深色",
   "me.auto": "跟随系统",

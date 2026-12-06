@@ -4,6 +4,7 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { queryClient } from "./api/client";
 import { App } from "./app";
+import { applyChatSizes } from "./chat/size";
 import { restore, watch } from "./device/first";
 import { restoreFun } from "./fun";
 import { watchInstall } from "./install";
@@ -16,6 +17,7 @@ import { watchUpgrade } from "./upgrade";
 watchUpgrade();
 restoreFun();
 watchInstall();
+applyChatSizes();
 // The sidebar and the faces as this device last had them, in the first frame (device/first.ts).
 restore();
 watch();

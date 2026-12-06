@@ -707,6 +707,8 @@ export const en: Dict = {
   "me.nameBad": "Letters, digits, spaces and - _ . only, up to 12",
   "me.device": "Device badge",
   "me.theme": "Appearance",
+  "me.senderSize": "Sender font size",
+  "me.bodySize": "Text size",
   "me.light": "Light",
   "me.dark": "Dark",
   "me.auto": "System",

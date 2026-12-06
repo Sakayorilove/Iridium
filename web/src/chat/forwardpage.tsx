@@ -18,6 +18,7 @@ import { ForwardCard, ForwardHead, type FwdAt } from "./forwardcard";
 import { forwardCount, type Fwd, type FwdMsg } from "./forward";
 import { Markdown } from "./markdown";
 import { Attached, MsgRow, Run, YouBubble } from "./said";
+import { chatLogoSize, useChatFace } from "./size";
 
 /** The window's body: the forward on top of the stack, a forward inside it pushed over it. */
 export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
@@ -54,6 +55,7 @@ export default function ForwardPage({ f, at }: { f: Fwd; at?: FwdAt }) {
 /** One message of a forward, as the channel drew it. */
 function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: FwdAt }) {
   const d = useApps().data;
+  const size = useChatFace();
   const session = m.user.startsWith("agent:") ? m.user.slice(6) : undefined;
   const listed = useListRow(session);
   const inner = m.forwards.map((g, j) => <ForwardCard key={j} f={g} open={open} />);
@@ -82,17 +84,17 @@ function ForwardMsg({ m, open, at }: { m: FwdMsg; open: (f: Fwd) => void; at?: F
   return (
     <MsgRow className="flex min-w-0 items-start gap-2.5">
       {session ? (
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-fill">
-          {listed ? <ChannelFace id={session} agent={listed.agent} size={28} logo={16} /> : <MemberFace member={m.user} name={m.who} size={28} />}
+        <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: size, height: size }}>
+          {listed ? <ChannelFace id={session} agent={listed.agent} size={size} logo={chatLogoSize(size)} /> : <MemberFace member={m.user} name={m.who} size={size} />}
         </span>
       ) : (
-        <ServerFace size={28} />
+        <ServerFace size={size} />
       )}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="flex h-4 min-w-0 items-center">
-          <span className="truncate text-xs font-medium text-ink-2">{m.who || "?"}</span>
+        <div className="flex min-h-(--chat-name-line) min-w-0 items-center">
+          <span className="chat-sender-name truncate font-medium text-ink-2">{m.who || "?"}</span>
         </div>
-        {m.text && <Markdown text={m.text} className="w-full" session={linked.length ? at?.session : undefined} files={linked} />}
+        {m.text && <Markdown text={m.text} className="chat-body-text w-full" session={linked.length ? at?.session : undefined} files={linked} />}
         {under.length > 0 && <div className="flex min-w-0 flex-col items-start gap-1.5">{under}</div>}
         {inner.length > 0 && <div className="flex min-w-0 flex-col gap-1.5">{inner}</div>}
       </Run>

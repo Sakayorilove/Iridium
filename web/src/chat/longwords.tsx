@@ -12,6 +12,7 @@ import { moveLog } from "../motionlog";
 import { cn } from "../ui";
 import { FOLD_AT, FOLD_SHOW } from "./channel/folds";
 import { FoldMenu, useFold, type Fold } from "./foldstate";
+import { chatBodyLine, useChatSizes } from "./size";
 
 /** One of the words' lines: 15px type on 23px lines. */
 const LINE = 23;
@@ -33,14 +34,15 @@ type Prev = { h: number; mine: boolean; el: HTMLElement | null };
  *  it. onOpen: as it is opened (the whole of words cut short asked for: one key for both, kumo,
  *  2026-11-21). prev: Foldable's. quiet: its key says 展开 alone, not how many lines (a step's
  *  record, kumo, 2026-11-24). */
-export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, quiet }: { fold: boolean; lines: number; children: ReactNode; ctl?: Fold; onOpen?: () => void; onLong?: (long: boolean) => void; prev?: RefObject<Prev>; quiet?: boolean }) {
+export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, quiet, lineHeight = LINE, layout }: { fold: boolean; lines: number; children: ReactNode; ctl?: Fold; onOpen?: () => void; onLong?: (long: boolean) => void; prev?: RefObject<Prev>; quiet?: boolean; lineHeight?: number; layout?: object }) {
   useLang();
   const [own, setOwn] = useState(false);
   // Opened by a press here: 收起 under it, to fold it again.
   const [pressed, setPressed] = useState(false);
   // How many lines it draws, and whether that is long: measured while it folds, long kept as first
   // measured (undefined till then: taken as long, so the first frame drawn is folded already).
-  const [drawn, setDrawn] = useState<{ lines: number; long: boolean }>();
+  const [measurement, setMeasurement] = useState<{ layout?: object; lines: number; long: boolean }>();
+  const drawn = measurement?.layout === layout ? measurement : undefined;
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const outer = useRef<HTMLDivElement>(null);
@@ -62,10 +64,10 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
   useLayoutEffect(() => {
     if (open || !inner.current) return;
     const h = inner.current.offsetHeight;
-    const n = h > 0 ? Math.round(h / LINE) : lines;
+    const n = h > 0 ? Math.round(h / lineHeight) : lines;
     if (drawn?.lines === n) return;
     const was = drawn?.long;
-    setDrawn({ lines: n, long: was ?? n > FOLD_AT });
+    setMeasurement({ layout, lines: n, long: was ?? n > FOLD_AT });
     if (was === undefined) onLong?.(n > FOLD_AT);
   });
   if (!ctl && !fold) return <>{children}</>;
@@ -90,7 +92,7 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
     <div ref={outer} className="flex min-w-0 flex-col">
       {/* Its first lines, the last fading out: the last line and a half, never more (a step's
           record shows 28 lines and faded the 13 under them to nothing, kumo, 2026-11-24: 别虚化这么多). */}
-      <div ref={box} className={cn("min-w-0", folds && "overflow-clip", !open && "[mask-image:linear-gradient(to_bottom,black_max(55%,calc(100%_-_35px)),transparent)]")} style={open ? undefined : { maxHeight: show * LINE }}>
+      <div ref={box} className={cn("min-w-0", folds && "overflow-clip", !open && "[mask-image:linear-gradient(to_bottom,black_max(55%,calc(100%_-_35px)),transparent)]")} style={open ? undefined : { maxHeight: show * lineHeight }}>
         <div ref={inner} className="min-w-0">
           {children}
         </div>
@@ -109,9 +111,10 @@ export function LongWords({ fold, lines, children, ctl, onOpen, onLong, prev, qu
  *  words folded where they are drawn (wrap them: LongWords). auto: folded of itself till set by
  *  hand, when it draws long; lines: how many lines its text has. */
 export function Foldable({ scope, id, auto, lines, children }: { scope: string; id: string; auto: boolean; lines: number; children: (wrap: (words: ReactNode) => ReactNode) => ReactNode }) {
+  const layout = useChatSizes();
   // Measured short (LongWords): not folded of itself, its menu's 折叠 still folds it.
-  const [short, setShort] = useState(false);
-  const base = useFold(scope, id, auto && !short);
+  const [shortAt, setShortAt] = useState<typeof layout>();
+  const base = useFold(scope, id, auto && shortAt !== layout);
   const prev = useRef<Prev>({ h: 0, mine: false, el: null });
   const ctl: Fold = {
     folded: base.folded,
@@ -125,7 +128,7 @@ export function Foldable({ scope, id, auto, lines, children }: { scope: string; 
   return (
     <FoldMenu.Provider value={ctl}>
       {children((words) => (
-        <LongWords fold lines={lines} ctl={ctl} prev={prev} onLong={(long) => setShort(!long)}>
+        <LongWords fold lines={lines} ctl={ctl} prev={prev} lineHeight={chatBodyLine(layout.body)} layout={layout} onLong={(long) => setShortAt(long ? undefined : layout)}>
           {words}
         </LongWords>
       ))}

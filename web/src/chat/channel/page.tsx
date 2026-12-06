@@ -38,6 +38,7 @@ import { Gallery } from "../gallery";
 import { shotsOf, type Said } from "../gallery-lib";
 import { Assistant, Attached, clock, Compaction, EditedMark, Letter, Line, markDay, MsgRow, Pending, QUOTE_LINE, QuoteLine, Run, RunLine, When, YouBubble } from "../said";
 import { ShellRuns } from "../shell";
+import { chatLogoSize, useChatFace } from "../size";
 import { Stick, toEnd } from "../stick";
 import { justMade } from "./adding";
 import { ChannelSplash } from "../../splash/splash";
@@ -914,6 +915,7 @@ const sameRow = (a: Group<Sent>, b: Group<Sent>) => a.key === b.key && a.author 
 
 export const GroupView = memo(function GroupView({ g, channel, agents, who, record, call, may, quote, edit, quoted, bars, fold, old, jump, wrote, born, hidden, pending, waits, withdraw }: GroupProps) {
   const a = g.author;
+  const size = useChatFace();
   // Its own row of the list alone: not drawn again as any other session changes.
   const listed = useListRow(a?.kind === "agent" ? a.session : undefined);
   const msgs = g.lines.flatMap((l) => (l.m ? [l.m] : []));
@@ -938,17 +940,17 @@ export const GroupView = memo(function GroupView({ g, channel, agents, who, reco
     <MsgRow className="flex min-w-0 items-start gap-2.5">
       {g.bare ? (
         // Its run going on past an event's line: under no head again, where its words were.
-        <span className="w-7 shrink-0" />
+        <span className="shrink-0" style={{ width: size }} />
       ) : now ? (
-        <AgentFace channel={channel} a={now} call={may ? call : undefined} record={record} may={may} />
+        <AgentFace channel={channel} a={now} call={may ? call : undefined} record={record} may={may} size={size} />
       ) : (
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-fill">
-          {agent ? <ChannelFace id={a.session} agent={agent} size={28} logo={16} /> : <ChannelFace id={a.session} agent={"claude"} size={28} none={<span />} />}
+        <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: size, height: size }}>
+          {agent ? <ChannelFace id={a.session} agent={agent} size={size} logo={chatLogoSize(size)} /> : <ChannelFace id={a.session} agent={"claude"} size={size} none={<span />} />}
         </span>
       )}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div data-lead="" className={cn("flex h-4 min-w-0 items-center gap-1.5", g.bare && "hidden")}>
-          <span className="shrink-0 text-xs font-medium text-ink-2">{now?.nick || a.nick}</span>
+        <div data-lead="" className={cn("flex min-h-(--chat-name-line) min-w-0 items-center gap-1.5", g.bare && "hidden")}>
+          <span className="chat-sender-name min-w-0 shrink-[0.25] truncate font-medium text-ink-2">{now?.nick || a.nick}</span>
           <span className="min-w-0 truncate text-xs text-ink-4">{/* What it runs as now; that not known just now (its kind's name alone: its state between
               two turns, a limit hit), what its message says it ran as, not the bare kind: the
               line shortened and the row jumped (kumo, 2026-11-25). */}
@@ -1093,12 +1095,13 @@ function PersonLine({ m, a, bare, channel, who, call, may, quote, edit, quoted, 
 /** A command's messages (docs/channels.md "命令"): said as Iridium, its face and name over what
  *  it printed, as an agent's words are drawn (kumo, 2026-11-24: no face or name of its own). */
 function ScriptGroup({ msgs, bare, channel, agents, quote, quoted, old, jump }: { msgs: Msg[]; bare?: boolean; channel: string; agents: AgentRow[]; quote?: (m: Msg) => void; quoted: (n: number) => { who: string; text: string } | undefined; old?: (m: Msg) => boolean; jump?: (n: number) => void }) {
+  const size = useChatFace();
   return (
     <MsgRow className="flex min-w-0 items-start gap-2.5">
-      {bare ? <span className="w-7 shrink-0" /> : <ServerFace size={28} />}
+      {bare ? <span className="shrink-0" style={{ width: size }} /> : <ServerFace size={size} />}
       <Run className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div data-lead="" className={cn("flex h-4 min-w-0 items-center gap-1.5", bare && "hidden")}>
-          <span className="min-w-0 truncate text-xs font-medium text-ink-2">Iridium</span>
+        <div data-lead="" className={cn("flex min-h-(--chat-name-line) min-w-0 items-center gap-1.5", bare && "hidden")}>
+          <span className="chat-sender-name min-w-0 truncate font-medium text-ink-2">Iridium</span>
           <When time={msgs[0]?.time} n={msgs[0]?.n} lead />
         </div>
         {msgs.map((m) => {

@@ -623,6 +623,20 @@ body {
   }
 }
 
+/* The conversation's typography is independent of the rest of the page. */
+.chat-sender-name {
+  font-size: var(--chat-name-size, 11.5px);
+  line-height: var(--chat-name-line, 16px);
+}
+[data-chat-sender-large] .chat-sender-name {
+  color: var(--ink);
+  font-weight: 600;
+}
+.chat-body-text {
+  font-size: var(--chat-body-size, 15px);
+  line-height: var(--chat-body-line, 23px);
+}
+
 /* Agent text: quiet markdown (Streamdown's output, and plain paragraphs). Unlayered, so these win
    over the utility classes Streamdown puts on its elements; :where keeps each rule's weight low,
    so the spacing rule after the resets decides. */
@@ -650,6 +664,13 @@ body {
 }
 .prose-ir :where(h1) {
   font-size: 17px;
+}
+.prose-ir.chat-body-text :where(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  line-height: inherit;
+}
+.prose-ir.chat-body-text :where(h1) {
+  font-size: calc(1em + 2px);
 }
 .prose-ir :where(ul, ol) {
   padding-left: 1.35em;
@@ -698,6 +719,10 @@ body {
   font-size: 12.5px;
   line-height: 19px;
 }
+.prose-ir.chat-body-text pre {
+  font-size: calc(var(--chat-body-size, 15px) - 2.5px);
+  line-height: calc(var(--chat-body-line, 23px) - 4px);
+}
 /* Streamdown's table frames (two rounded boxes, Tailwind classes of its own) drawn as nothing:
    they showed once our code used a bare `border` (v0.1.30). The table stays scrollable. */
 .prose-ir div:has(> table),
@@ -718,6 +743,9 @@ body {
   text-align: left;
   vertical-align: top;
   box-shadow: inset 0 -0.5px 0 var(--edge);
+}
+.prose-ir.chat-body-text table {
+  font-size: calc(1em - 2px);
 }
 .prose-ir th {
   font-weight: 600;

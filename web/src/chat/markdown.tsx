@@ -174,7 +174,7 @@ export function Streamed({ text, live, className, session, files }: { text: stri
  *  (draftWords). live: words still come. No caret after them (the user, 2026-11-06). */
 export function Draft({ text, live }: { text: string; live: boolean }) {
   return (
-    <Streamdown {...MARKDOWN} isAnimating={live} className="prose-ir min-w-0 text-md">
+    <Streamdown {...MARKDOWN} isAnimating={live} className="chat-body-text prose-ir min-w-0">
       {draftWords(fromSatori(text), live)}
     </Streamdown>
   );

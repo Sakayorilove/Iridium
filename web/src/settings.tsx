@@ -9,6 +9,7 @@
 // or a quota are not here: as the config file says, by default 1h and on (the user, 2026-11-07).
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { ChatSizeRows } from "./chat/size-settings";
 import { CacheTotal } from "./device/total";
 import { ahead as cacheAhead } from "./device/state";
 import { manages as managesApps, useMe } from "./data";
@@ -70,6 +71,7 @@ export function SettingsPage({ theme, setTheme, initial = "main", shown = true }
           <Item label={t("me.theme")}>
             <ThemeSwitch theme={theme} setTheme={setTheme} />
           </Item>
+          <ChatSizeRows Row={Item} />
           <Item label={t("me.lang")}>
             <LangSwitch lang={lang} />
           </Item>

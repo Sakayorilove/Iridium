@@ -11,11 +11,13 @@
 // fast machine, with nothing fetched).
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { useChatSizes } from "../size";
 
 /** A row as last drawn: what it was of (same says whether it still is), its height, the column's
  *  width then. */
 type Seen<G> = { g: G; h: number; w: number };
-const seenOf = new WeakMap<object, Map<string, Seen<unknown>>>();
+type Cache<G> = { layout: ReturnType<typeof useChatSizes>; heights: Map<string, Seen<G>> };
+const seenOf = new WeakMap<object, Cache<unknown>>();
 /** The width the rows of a conversation were last drawn at, any conversation's: one kept at
  *  another is a guest. */
 let lastW = 0;
@@ -121,11 +123,12 @@ export function nextRows<G extends { key: string }>(rows: readonly G[], left: Re
  *  leaving: a row going, its room given up at once and its content faded where it stood (motion.css
  *  g-depart, the gap over it too). */
 export function LazyRows<G extends { key: string }>({ owner, rows, same, place, className, leaving, children }: { owner: object; rows: readonly G[]; same: (a: G, b: G) => boolean; place: { top: number | null; opened?: boolean }; className?: string; leaving?: (g: G) => boolean; children: (g: G) => ReactNode }) {
-  let seen = seenOf.get(owner) as Map<string, Seen<G>> | undefined;
-  if (!seen) seenOf.set(owner, (seen = new Map<string, Seen<G>>()) as Map<string, Seen<unknown>>);
-  const heights = seen;
+  const layout = useChatSizes();
+  let cache = seenOf.get(owner) as Cache<G> | undefined;
+  if (!cache) seenOf.set(owner, (cache = { layout, heights: new Map() }));
+  const { heights } = cache;
   const [left, setLeft] = useState<Map<string, number> | null>(() => {
-    if (!place.opened || typeof window === "undefined" || typeof ResizeObserver === "undefined") return null;
+    if (cache.layout !== layout || !place.opened || typeof window === "undefined" || typeof ResizeObserver === "undefined") return null;
     // The column's own: 64px over its first row, 20px between rows (page.tsx). A little off is a
     // row more or less drawn at first, nothing else.
     return boxes(rows, heights, same, place.top, window.innerHeight, lastW, 64, 20);
@@ -186,7 +189,7 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
     ro.current = r;
     for (const el of els.values()) r.observe(el);
     return () => void (r.disconnect(), (ro.current = null));
-  }, []);
+  }, [layout]);
   // The rows gone are forgotten.
   useEffect(() => {
     for (const k of heights.keys()) if (!now.has(k)) heights.delete(k);
@@ -271,6 +274,14 @@ export function LazyRows<G extends { key: string }>({ owner, rows, same, place, 
       for (const t of timers.values()) clearTimeout(t);
     };
   }, []);
+  // The saved heights belong to the size at which the messages were drawn.
+  useLayoutEffect(() => {
+    if (cache.layout === layout) return;
+    cache.layout = layout;
+    heights.clear();
+    setLeft(null);
+    for (const el of els.values()) if (far.has(el)) nearAgain.current(el);
+  }, [cache, layout]);
   // A row that is another now (written on, changed) is near again till it is measured anew; the
   // last rows are never far.
   useLayoutEffect(() => {

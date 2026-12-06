@@ -37,6 +37,7 @@ import { cmdOfCall, cpOfCall, isShell, newOfCall, type Cmd, type CpSide } from "
 import { argOf, bgLaunch, diffSum, foldLine, foldSaid, foldSpan, inputOf, kindOf, runCmds, unifiedDiff, type Diff, type Kind, type Shown, type Step, type Tool } from "./fold";
 import { Code } from "./hl";
 import { Markdown, Streamed } from "./markdown";
+import { chatLogoSize, useChatFace } from "./size";
 import { partialInput } from "./partial";
 import { machineNamed, MentionCard, NamedCards, Worded } from "./mention";
 import { draftWords, fromSatori, type Mention, sessionOf, type Source, withoutFiles, withoutNameLines } from "./refs";
@@ -211,7 +212,6 @@ export function MsgRow({ className, children }: { className?: string; children: 
   );
 }
 
-const FACE = 28;
 const BADGE = 12;
 const DEVICES: Record<Exclude<You["device"], "none">, [LucideIcon, Parameters<typeof t>[0]]> = { computer: [Monitor, "device.computer"], laptop: [Laptop, "device.laptop"], phone: [Smartphone, "device.phone"] };
 /** A sender's device mark and its name; none for a terminal that shows none. */
@@ -221,13 +221,13 @@ const youName = (who: You) => (who.local ? t("me.local") : who.name);
 /** A sender's face: a terminal's avatar (本机 its mark) with its device on the corner; a session's
  *  agent logo alone, no disc, no badge (the user, 2026-11-06); a plugin's or peer's avatar with its
  *  plug. */
-function Face({ who }: { who: You | From }) {
+function Face({ who, size }: { who: You | From; size: number }) {
   if (who.kind === "you") {
     const d = deviceOf(who);
-    if (!who.local) return <Avatar src={who.avatar} name={who.name} size={FACE} badge={d?.[0]} badgeSize={BADGE} badgeLabel={d && t(d[1])} />;
+    if (!who.local) return <Avatar src={who.avatar} name={who.name} size={size} badge={d?.[0]} badgeSize={BADGE} badgeLabel={d && t(d[1])} />;
     return (
-      <span className="relative inline-block shrink-0" style={{ width: FACE, height: FACE }}>
-        <LocalMark size={FACE} />
+      <span className="relative inline-block shrink-0" style={{ width: size, height: size }}>
+        <LocalMark size={size} />
         {d && <Badge icon={d[0]} size={BADGE} label={t(d[1])} />}
       </span>
     );
@@ -236,23 +236,23 @@ function Face({ who }: { who: You | From }) {
   if (who.agent) {
     const faceId = who.session;
     return (
-      <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: FACE, height: FACE }} aria-label={t(who.workflow ? "msg.workflow" : "msg.agent")}>
-        {faceId ? <ChannelFace id={faceId} agent={who.agent} size={FACE} logo={16} /> : <Logo agent={who.agent} size={16} />}
+      <span className="grid shrink-0 place-items-center rounded-full bg-fill" style={{ width: size, height: size }} aria-label={t(who.workflow ? "msg.workflow" : "msg.agent")}>
+        {faceId ? <ChannelFace id={faceId} agent={who.agent} size={size} logo={chatLogoSize(size)} /> : <Logo agent={who.agent} size={chatLogoSize(size)} />}
       </span>
     );
   }
   if (!who.channel) {
     // A session not in the list: try its custom face if its id is known, else a terminal-like mark and the bot.
     const fallback = (
-      <span className="relative grid shrink-0 place-items-center rounded-full bg-fill-2 text-ink-2" style={{ width: FACE, height: FACE }}>
-        <SquareTerminal size={14} strokeWidth={2} aria-hidden />
+      <span className="relative grid shrink-0 place-items-center rounded-full bg-fill-2 text-ink-2" style={{ width: size, height: size }}>
+        <SquareTerminal size={size / 2} strokeWidth={2} aria-hidden />
         {badge}
       </span>
     );
     const faceId = who.session;
-    return faceId ? <ChannelFace id={faceId} agent={"claude" as Agent} size={FACE} none={fallback} /> : fallback;
+    return faceId ? <ChannelFace id={faceId} agent={"claude" as Agent} size={size} none={fallback} /> : fallback;
   }
-  return <Avatar src={who.avatar} name={who.name} size={FACE} type={who.type} badgeSize={BADGE} />;
+  return <Avatar src={who.avatar} name={who.name} size={size} type={who.type} badgeSize={BADGE} />;
 }
 
 /** One message of the user's side, QQ-like: the face beside it, the name above, yours on the right.
@@ -295,7 +295,8 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   // A session's letter: its folder too, in the tip; the name is its title alone.
   const whole = !mine && who.where ? `${name} · ${tilde(who.where)}` : name;
   const tip = mine ? t("msg.fromPanel", { name: deviceOf(who) ? `${name} · ${t(deviceOf(who)![1])}` : name }) : jump ? t("msg.jump", { name: whole }) : who.channel ? t("msg.viaChannel", { name }) : whole;
-  const face = <Face who={who} />;
+  const size = useChatFace();
+  const face = <Face who={who} size={size} />;
   const press = jump ?? (mine && !left ? () => go({ name: "settings" }) : undefined);
   const row = useWhenRow();
   const runAt = runLine(useRun(), time, n);
@@ -305,7 +306,7 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
   return (
     <div ref={ref} {...row} onPointerEnter={run.onPointerEnter} onClick={(e) => (row.onClick(e), run.onClick?.(e))} className={cn(row.className, "flex items-start gap-2.5", left ? "pr-6 sm:pr-10" : "flex-row-reverse pl-6 sm:pl-10")}>
       {bare ? (
-        <span className="w-7 shrink-0" />
+        <span className="shrink-0" style={{ width: size }} />
       ) : card ? (
         <>
           <button ref={faceKey} type="button" aria-label={tip} aria-haspopup="dialog" aria-expanded={carded} {...menuKeys} onPointerDown={(e) => ((cardWas.current = carded), menu && lp.onPointerDown(e))} onClick={() => {
@@ -345,12 +346,12 @@ const Sender = forwardRef<HTMLDivElement, { who: You | From; time?: number; n?: 
           {/* The time on the inner side: after the name on the left, before it on the right. */}
           {!left && <When time={time} n={n} />}
           {jump ? (
-            <button type="button" onClick={jump} className="group flex min-w-0 items-center gap-0.5 rounded-sm px-0.5 text-xs leading-4 text-ink-3 hover:text-ink-2">
+            <button type="button" onClick={jump} className="chat-sender-name group flex min-w-0 items-center gap-0.5 rounded-sm px-0.5 text-ink-3 hover:text-ink-2">
               <span className="min-w-0 truncate">{name}</span>
               <ArrowUpRight size={11} className="shrink-0 text-ink-4 group-hover:text-ink-2" />
             </button>
           ) : (
-            <span className="min-w-0 truncate px-0.5 text-xs leading-4 text-ink-3">{name}</span>
+            <span className="chat-sender-name min-w-0 truncate px-0.5 text-ink-3">{name}</span>
           )}
           {left && <When time={time} n={n} />}
         </div>
@@ -459,7 +460,7 @@ export const YouBubble = forwardRef<HTMLDivElement, { text: string; who: You; fa
           <span data-bubble-bg className={cn("absolute inset-0 rounded-xl bg-fill", left ? "rounded-tl-sm" : "rounded-tr-sm", failed && "shadow-[inset_0_0_0_1px_var(--err)]")} aria-hidden />
           {quote && <span data-nopick className="relative mb-1 block">{quote}</span>}
           {text && (
-            <span className="relative block text-md whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <span className="chat-body-text relative block whitespace-pre-wrap [overflow-wrap:anywhere]">
               {words ?? <Worded text={text} />}
             </span>
           )}
@@ -543,7 +544,7 @@ export function Letter({ src, text, time, n, onJump, words, quote, card, menu, b
       {!far && (text || !files) && (
         <div className="max-w-[min(560px,100%)] min-w-0 rounded-xl rounded-tl-sm bg-fill px-3.5 py-2">
           {quote && <span data-nopick className="mb-1 block">{quote}</span>}
-          <p className="m-0 text-md whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <p className="chat-body-text m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
             {words ?? <Worded text={text} />}
           </p>
         </div>
@@ -670,9 +671,9 @@ export const Assistant = memo(function Assistant({ b, session, draft }: { b: Blo
   return (
     <div data-at={b.at} ref={draft?.rise} className="flex min-w-0 flex-col items-start gap-2 pr-6">
       {draft ? (
-        <Streamed text={draft.live ? draftWords(fromSatori(b.text ?? ""), true) : text} live={draft.live} className="w-full" session={session} files={b.files ?? undefined} />
+        <Streamed text={draft.live ? draftWords(fromSatori(b.text ?? ""), true) : text} live={draft.live} className="chat-body-text w-full" session={session} files={b.files ?? undefined} />
       ) : (
-        text && <Markdown text={text} className="w-full" session={session} files={b.files ?? undefined} />
+        text && <Markdown text={text} className="chat-body-text w-full" session={session} files={b.files ?? undefined} />
       )}
       {!draft?.live && <Forwards fs={fw.forwards} at={{ session, files: b.files ?? [] }} />}
       {!draft?.live && !!under.length && <Files session={session} files={under} />}

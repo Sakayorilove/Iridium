@@ -21,6 +21,7 @@ import { MainKey, SecondKey } from "./card";
 import { ConfirmCard, ConfirmIcon, confirmName, confirmTitle } from "./confirms";
 import { useLinkName, useOffers } from "./offers";
 import { isPair } from "./confirmname";
+import { ChatSizeRows } from "./chat/size-settings";
 import { SecretsPane, secretsQ } from "./credentials";
 import { isSeat } from "./chat/channel/setup";
 import { isComputer, manages as managesApps, useAgents, useApps, useMe, useSettings, useUpdate } from "./data";
@@ -515,6 +516,7 @@ function IrDetail({ theme, setTheme, publicOpen, host, unowned, joined, open: op
         <Field label={t("me.theme")}>
           <ThemeSwitch theme={theme} setTheme={setTheme} />
         </Field>
+        <ChatSizeRows Row={Field} />
         <Field label={t("me.lang")}>
           <LangSwitch lang={lang} />
         </Field>
