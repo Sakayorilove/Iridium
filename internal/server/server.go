@@ -204,7 +204,9 @@ func New(cfg config.Config, m *session.Manager, h *hub.Hub, logf func(string, ..
 	s := &Server{cfg: cfg, m: m, hub: h, st: m.Store(), logf: logf, terms: term.NewRegistry()}
 	s.ir = linkIr{s: s, takes: &sync.Map{}}
 	s.wireSessions()
-	s.files = newFiles(cfg, s.ss, logf)
+	s.files = newFiles(cfg, s.ss, func(id string) (string, string) {
+		return transcript.CodexHome(m.ShellEnv()), m.LocalCodexThread(id)
+	}, logf)
 	h.Set("terms", 0)
 	s.route = route.New(s.st)
 	s.route.Home = s.homeOf

@@ -6,12 +6,15 @@ const utf8 = (s: string) => new TextEncoder().encode(s);
 describe("preview", () => {
   it("knows a file's preview by its name, then its type", () => {
     expect(previewKind("README.md")).toBe("markdown");
+    expect(previewKind("architecture.MMD")).toBe("mermaid");
+    expect(previewKind("sequence.mermaid", "text/plain")).toBe("mermaid");
     expect(previewKind("data.CSV")).toBe("csv");
     expect(previewKind("x.tsv")).toBe("tsv");
     expect(previewKind("run.log")).toBe("text");
     expect(previewKind("main.go")).toBe("code");
     expect(previewKind("config.yaml")).toBe("code");
-    expect(previewKind("page.html")).toBe("code");
+    expect(previewKind("page.html")).toBe("html");
+    expect(previewKind("page.htm")).toBe("html");
     expect(previewKind("Dockerfile")).toBe("code");
     expect(previewKind(".gitignore")).toBe("code");
     expect(previewKind("paper.pdf")).toBe("pdf");

@@ -1,1 +1,3 @@
 - Local files/media: run `ir api POST internal/links path=<path>` and embed its Markdown (`![caption](ir:id)` inline: picture, video or sound; `[text](ir:id)` download). Raw paths, `file://` links or local images show as plain text.
+- Charts and diagrams: attach the rendered image inline when you generate one. Attach editable source separately when useful.
+- Interactive diagrams: attach the self-contained `.html` export and write `![caption](ir:id)` to display it in the conversation. `[caption](ir:id)` opens the same diagram in file preview.

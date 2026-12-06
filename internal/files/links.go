@@ -113,7 +113,7 @@ func (s *Service) Link(session, path string) (api.FileLink, error) {
 	}
 	l, ok := s.sameLink(session, path, st)
 	if !ok {
-		if l, err = s.newLink(session, path, st); err != nil {
+		if l, err = s.newLink(session, path, st, nil); err != nil {
 			return api.FileLink{}, err
 		}
 	}
@@ -139,7 +139,7 @@ func (s *Service) sameLink(session, path string, st os.FileInfo) (link, bool) {
 	return l, true
 }
 
-func (s *Service) newLink(session, path string, st os.FileInfo) (link, error) {
+func (s *Service) newLink(session, path string, st os.FileInfo, src io.Reader) (link, error) {
 	b := make([]byte, 7)
 	if _, err := rand.Read(b); err != nil {
 		return link{}, err
@@ -152,7 +152,15 @@ func (s *Service) newLink(session, path string, st os.FileInfo) (link, error) {
 		return link{}, err
 	}
 	if st.Size() <= linkCopyMax {
-		sum, err := s.copyLink(l)
+		if src == nil {
+			f, err := os.Open(path)
+			if err != nil {
+				return link{}, err
+			}
+			defer f.Close()
+			src = f
+		}
+		sum, err := s.copyLink(l, src)
 		if err != nil {
 			return link{}, err
 		}
@@ -179,16 +187,11 @@ func (s *Service) newLink(session, path string, st os.FileInfo) (link, error) {
 }
 
 // copyLink copies l's file to links/<id>/<name>, giving its sha256.
-func (s *Service) copyLink(l link) (string, error) {
+func (s *Service) copyLink(l link, src io.Reader) (string, error) {
 	dir := filepath.Join(s.linkDir(), l.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	src, err := os.Open(l.Path)
-	if err != nil {
-		return "", err
-	}
-	defer src.Close()
 	tmp, err := os.CreateTemp(dir, ".part-*")
 	if err != nil {
 		return "", err

@@ -4,7 +4,7 @@
 // opens in a tab of its own (2026-11-12, preview.tsx). Only paths the server says the conversation
 // named, and that exist, show; it serves them by the session.
 import { Dialog } from "@base-ui/react/dialog";
-import { Download, FileCode2, FileText, FileX2, LoaderCircle, X } from "lucide-react";
+import { Download, FileCode2, FileText, FileX2, LoaderCircle, Maximize2, X } from "lucide-react";
 import { createContext, lazy, Suspense, useCallback, useContext, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { api } from "../api/client";
 import { Copyable } from "./copyable";
@@ -13,6 +13,7 @@ import { FileWindow } from "../file-window";
 import { t } from "../i18n";
 import { cn, IconKey, Tip } from "../ui";
 import { LonePicture, spaceShuts, useGallery } from "./gallery";
+import { HTMLPreview } from "./html-preview";
 import { previewKind, type PreviewKind } from "./preview-lib";
 
 const PreviewBody = lazy(() => import("./preview"));
@@ -269,6 +270,28 @@ export function Linked({ id, label, inline }: { id: string; label: string; inlin
         </span>
       </Tip>
     );
+  if (!inline && previewKind(f.name, f.mime) === "html") {
+    const view = api.fileURL(it.session, f.ref, false, f.mtime);
+    return (
+      <span className="my-1 block w-full min-w-0 overflow-hidden rounded-lg border border-edge">
+        <span className="flex min-w-0 items-center justify-between gap-2 border-b border-edge px-3 py-1">
+          <span className="truncate text-sm">{label || f.name}</span>
+          <Preview
+            kind="html"
+            name={f.name}
+            view={view}
+            href={api.fileURL(it.session, f.ref, true, f.mtime)}
+            label={`${label || f.name} · ${t("msg.preview")}`}
+            tip={t("msg.preview")}
+            className="g-press grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:g-picked"
+          >
+            <Maximize2 size={14} />
+          </Preview>
+        </span>
+        <HTMLPreview url={view} name={label || f.name} />
+      </span>
+    );
+  }
   if (inline) {
     const href = api.fileURL(it.session, f.ref, true, f.mtime);
     const kind = previewKind(f.name, f.mime);

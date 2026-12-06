@@ -3,7 +3,7 @@
 
 /** How a file previews: Markdown drawn, a table, code in colours, plain text; a PDF in a tab of its
  *  own; none, it downloads. */
-export type PreviewKind = "markdown" | "csv" | "tsv" | "code" | "text" | "pdf";
+export type PreviewKind = "markdown" | "mermaid" | "html" | "csv" | "tsv" | "code" | "text" | "pdf";
 
 /** At most this much of a file is fetched to preview it. */
 export const PREVIEW_BYTES = 1 << 20;
@@ -11,7 +11,7 @@ export const PREVIEW_BYTES = 1 << 20;
 export const PREVIEW_ROWS = 5000;
 
 const TEXT = new Set(["txt", "text", "log", "out", "err"]);
-// Code and config, coloured where hl.tsx knows the language; markup (html, svg, xml) only as source.
+// Code and config, coloured where hl.tsx knows the language.
 const CODE = new Set(
   (
     "js jsx mjs cjs ts tsx mts cts go rs py pyi rb java kt kts scala c h cc cpp cxx hpp hh cs swift m mm php pl lua r dart zig nim ex exs erl hs ml clj " +
@@ -28,6 +28,8 @@ export function previewKind(name: string, mime?: string): PreviewKind | undefine
   const n = name.toLowerCase();
   const ext = /\.([a-z0-9]+)$/.exec(n)?.[1];
   if (ext === "md" || ext === "markdown" || ext === "mdx") return "markdown";
+  if (ext === "mmd" || ext === "mermaid") return "mermaid";
+  if (ext === "html" || ext === "htm") return "html";
   if (ext === "csv") return "csv";
   if (ext === "tsv" || ext === "tab") return "tsv";
   if (ext === "pdf") return "pdf";

@@ -159,6 +159,7 @@ export const en: Dict = {
   "msg.download": "Download",
   "msg.fileGone": "File unavailable",
   "msg.preview": "Preview",
+  "msg.diagram": "Mermaid diagram",
   "msg.openTab": "Open in a new tab",
   "msg.previewCut": "First 1 MB only",
   "msg.previewRows": "First {n} rows only",

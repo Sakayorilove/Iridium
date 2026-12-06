@@ -88,6 +88,8 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "lib", test: LIB, tags: ["$initial"], priority: 2 },
+            // Many Mermaid diagram types share large dependencies, but only with other diagrams.
+            { name: "lib-diagram", test: /node_modules\/mermaid\//, entriesAware: true, priority: 2 },
             { name: "lib-shared", test: LIB, minShareCount: 2, priority: 1 },
             { name: "lib", test: LIB, entriesAware: true },
           ],

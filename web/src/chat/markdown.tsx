@@ -7,10 +7,11 @@
 import { cjk } from "@streamdown/cjk";
 import { Check, Copy } from "lucide-react";
 import { isValidElement, memo, useState, type ComponentProps, type ReactNode } from "react";
-import { defaultComponents, defaultRemarkPlugins, defaultUrlTransform, Streamdown, type ExtraProps, type StreamdownProps } from "streamdown";
+import { defaultComponents, defaultRemarkPlugins, defaultUrlTransform, Streamdown, useIsCodeFenceIncomplete, type ExtraProps, type StreamdownProps } from "streamdown";
 import type { FileRef } from "../api/types.gen";
 import { t } from "../i18n";
 import { cn } from "../ui";
+import { Diagram } from "./diagram";
 import { Linked, LinkFiles } from "./files";
 import { Code } from "./hl";
 import { NamedLink } from "./mention";
@@ -22,8 +23,14 @@ import { useTyped } from "./typed";
 
 function CodeBlock({ className, children }: ComponentProps<"code"> & ExtraProps) {
   const [copied, setCopied] = useState(false);
+  const incomplete = useIsCodeFenceIncomplete();
   const code = String(children ?? "").replace(/\n$/, "");
   const lang = /language-(\S+)/.exec(className ?? "")?.[1];
+  const source = (
+    <pre className="overflow-x-auto py-2.5 pr-10 pl-3 whitespace-pre">
+      <code><Code text={code} lang={lang} /></code>
+    </pre>
+  );
   return (
     <div className="group/code relative my-1 rounded-md bg-fill">
       <button
@@ -37,11 +44,7 @@ function CodeBlock({ className, children }: ComponentProps<"code"> & ExtraProps)
       </button>
       {/* Its words clear of the key: a one-line block was written under it (the user, 2026-11-08).
           The language is the key's tip, not a label over the words. */}
-      <pre className="overflow-x-auto py-2.5 pr-10 pl-3 whitespace-pre">
-        <code>
-          <Code text={code} lang={lang} />
-        </code>
-      </pre>
+      {lang?.toLowerCase() === "mermaid" && !incomplete ? <Diagram source={code} fallback={source} /> : source}
     </div>
   );
 }

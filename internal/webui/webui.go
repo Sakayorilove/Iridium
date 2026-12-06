@@ -34,7 +34,7 @@ func Built() fs.FS {
 	return sub
 }
 
-// CSP is the page's: its own scripts only, no frames. WebAssembly from here may run (the voice's
+// CSP is the page's: its own scripts and frames only. WebAssembly from here may run (the voice's
 // noise suppression, RNNoise): 'wasm-unsafe-eval' lets that through and nothing else that evals.
 // Pictures from here, and a bound GitHub account's avatar from GitHub's.
 const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"

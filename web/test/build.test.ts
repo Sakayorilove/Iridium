@@ -61,6 +61,23 @@ test("the chat comes apart; its size", () => {
   for (const f of first) expect(later).not.toContain(`/${f}`);
 });
 
+test("the diagram renderer only loads for a diagram", () => {
+  const chunks = Object.values(manifest);
+  const renderer = chunks.flatMap((chunk) => chunk.dynamicImports ?? [])
+    .find((key) => /mermaid\.core(?:[.-]|$)/.test(key));
+  expect(renderer).toBeDefined();
+  const diagrams = chunks.filter((chunk) => chunk.file.startsWith("assets/lib-diagram"));
+  expect(diagrams).toContain(manifest[renderer!]);
+  const initial = files("index.html");
+  const chat = files("src/chat/chat.tsx");
+  const html = readFileSync(join(out, "index.html"), "utf8");
+  for (const { file } of diagrams) {
+    expect(initial.has(file)).toBe(false);
+    expect(chat.has(file)).toBe(false);
+    expect(html).not.toContain(file);
+  }
+});
+
 test("the settings and the jump box are fetched ahead too, after the chat", () => {
   const first = files("index.html");
   const later = /<meta name="later" content="([^"]*)"/.exec(readFileSync(join(out, "index.html"), "utf8"))![1]!.split(" ");

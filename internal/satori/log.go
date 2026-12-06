@@ -182,8 +182,18 @@ func fileOwner(m channel.Message) string {
 	return cmp.Or(m.D.Session, m.Channel)
 }
 
+func (s *Service) withVisualizations(m channel.Message) channel.Message {
+	if m.Kind == channel.KindSaid && !m.D.Sent {
+		if b, ok := s.b.(interface{ VisualizationText(string, string) string }); ok {
+			m.Text = b.VisualizationText(m.D.Session, m.Text)
+		}
+	}
+	return m
+}
+
 // logMessage is m as c reads it: its files as c's login may fetch them.
 func (s *Service) logMessage(c Caller, m channel.Message, ch *Channel, guild *Guild, seen map[string]*User) Message {
+	m = s.withVisualizations(m)
 	out := Message{ID: strconv.FormatInt(m.Seq, 10), Content: s.forApp(c.App, m.Channel, s.logContent(m)), Channel: ch, Guild: guild,
 		User: s.authorOf(m, seen), CreatedAt: m.At, UpdatedAt: m.Edited, Data: logData(m)}
 	out.Content += fileElements(c.App, c.Login, fileOwner(m), s.logFiles(m))
@@ -333,6 +343,7 @@ func (s *Service) logged(ch, id string) (channel.Message, bool) {
 // tell sends message m of the log as message-created (kind: user, progress, reply, error) to
 // those who see its channel.
 func (s *Service) tell(m channel.Message, kind, origin string) {
+	m = s.withVisualizations(m)
 	st, err := s.b.Session(m.Channel)
 	if err != nil {
 		return
@@ -347,6 +358,7 @@ func (s *Service) tell(m channel.Message, kind, origin string) {
 // Whole tells m, what an agent said in its turn, whole: to the connections that take messages
 // whole as made; to those that take them live (they have it since it began) as it is now.
 func (s *Service) Whole(m channel.Message, kind, origin string) {
+	m = s.withVisualizations(m)
 	st, err := s.b.Session(m.Channel)
 	if err != nil {
 		return

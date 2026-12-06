@@ -38,6 +38,15 @@ func (m *Manager) ref(id string) (harness.Ref, bool) {
 	return harness.Ref{ID: id, As: id, Agent: s.Agent, Machine: s.Machine, Cwd: s.Cwd, Found: true, Status: s.Status}, true
 }
 
+// LocalCodexThread is the native thread id for a Codex session on this computer.
+func (m *Manager) LocalCodexThread(id string) string {
+	r, ok := m.ref(id)
+	if !ok || r.Agent != api.AgentCodex || r.Machine != "" {
+		return ""
+	}
+	return r.As
+}
+
 // ref is h as a channel sees it.
 func (h *Hosted) ref() harness.Ref {
 	h.mu.Lock()

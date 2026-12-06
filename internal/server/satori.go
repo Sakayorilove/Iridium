@@ -452,6 +452,10 @@ func (b satoriBackend) Mask(text string) string { return b.s.MaskText(text) }
 
 func (b satoriBackend) LinkFiles(text string) []api.FileRef { return b.s.files.LinkFiles(text) }
 
+func (b satoriBackend) VisualizationText(id, text string) string {
+	return b.s.files.VisualizationText(id, text)
+}
+
 func (b satoriBackend) Relay(session string, blk api.Block) (satori.Relay, bool) {
 	return b.s.relay.RelayOf(session, blk)
 }

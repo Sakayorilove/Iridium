@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kumoSleeping/iridium/internal/api"
@@ -21,16 +22,17 @@ import (
 
 // newFiles is the file service over the manager's sessions, its guard denying the state and
 // config directories and the agents' homes, all but the state directory's uploads.
-func newFiles(cfg config.Config, ss sessions.Sessions, logf func(string, ...any)) *files.Service {
+func newFiles(cfg config.Config, ss sessions.Sessions, codexThread func(string) (string, string), logf func(string, ...any)) *files.Service {
 	state := cfg.StatePath()
 	deny := pathsafe.Deny(state, filepath.Dir(config.DefaultPath()), cfg.ClaudeDir())
 	return files.New(files.Options{
-		State:    state,
-		Guard:    pathsafe.New(nil, deny, []string{files.UploadsFallback(state)}),
-		Sessions: sessionsOf{ss},
-		Keep:     cfg.Uploads.Keep.D(),
-		MaxFile:  cfg.Uploads.MaxFile,
-		Logf:     logf,
+		State:       state,
+		Guard:       pathsafe.New(nil, deny, []string{files.UploadsFallback(state)}),
+		Sessions:    sessionsOf{ss},
+		CodexThread: codexThread,
+		Keep:        cfg.Uploads.Keep.D(),
+		MaxFile:     cfg.Uploads.MaxFile,
+		Logf:        logf,
 	})
 }
 
@@ -98,6 +100,15 @@ func (s *Server) farFile(w http.ResponseWriter, r *http.Request, info bool) bool
 	}
 	if info {
 		reply(w, http.StatusOK, f)
+		return true
+	}
+	if files.HTMLPreview(r) {
+		files.ServeHTMLPreview(w, r, f.Name, bytes.NewReader(b))
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(f.Name))
+	if ext == ".html" || ext == ".htm" || ext == ".xhtml" || strings.HasPrefix(f.Mime, "text/html") {
+		files.ServePathContent(w, r, f.Name, time.UnixMilli(f.Mtime), bytes.NewReader(b))
 		return true
 	}
 	if f.Mime != "" {

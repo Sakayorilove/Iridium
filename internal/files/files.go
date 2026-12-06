@@ -56,9 +56,11 @@ type Options struct {
 	State    string // Iridium's state directory: the key, upload records, thumbnails, the uploads fallback
 	Guard    *pathsafe.Guard
 	Sessions Sessions
-	Keep     time.Duration // uploads older are removed; 0 keeps them
-	MaxFile  int64         // the largest upload; 0 is 2 GB
-	Logf     func(string, ...any)
+	// CodexThread returns the artifact root and native thread of a local Codex session.
+	CodexThread func(session string) (home, thread string)
+	Keep        time.Duration // uploads older are removed; 0 keeps them
+	MaxFile     int64         // the largest upload; 0 is 2 GB
+	Logf        func(string, ...any)
 }
 
 type Service struct {
@@ -76,6 +78,8 @@ type Service struct {
 	copies  map[string]*copyJob
 	links   map[string]link   // id → record, as read (links.go)
 	linked  map[string]string // session NUL path → the link it was given
+
+	visualizations sync.Mutex // concurrent reads of a reference share one snapshot
 }
 
 type sumKey struct {
@@ -263,6 +267,9 @@ func (s *Service) Annotate(session string, page *api.MessagePage) {
 // a file line's path is absolute.
 func (s *Service) AnnotateBlocks(session, _ string, blocks []api.Block) {
 	for i := range blocks {
+		if blocks[i].Kind == api.BlockKindAssistant {
+			blocks[i].Text = s.VisualizationText(session, blocks[i].Text)
+		}
 		blocks[i].Files = s.files(session, blocks[i])
 	}
 }

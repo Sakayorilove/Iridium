@@ -43,6 +43,7 @@ func workElement(w *channel.Work) string {
 // Live tells the connections of m's channel that take messages live of m: typ
 // message-created or message-updated; passing: it will be told again soon.
 func (s *Service) Live(typ string, m channel.Message, passing bool, origin string) {
+	m = s.withVisualizations(m)
 	st, err := s.b.Session(m.Channel)
 	if err != nil {
 		return

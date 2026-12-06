@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"mime"
@@ -25,8 +26,94 @@ const sandbox = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; m
 // type, and the sandbox CSP. Images, video, audio, PDF and plain text show inline; the rest,
 // and any with ?download, download.
 func (s *Service) ServeFile(w http.ResponseWriter, r *http.Request, path string) {
+	if HTMLPreview(r) {
+		f, err := os.Open(path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		ServeHTMLPreview(w, r, filepath.Base(path), f)
+		return
+	}
 	s.serve(w, r, path, sniff(path), r.URL.Query().Has("download"))
 }
+
+// HTMLPreview is requested only by the interactive viewer. A download always gets original bytes.
+func HTMLPreview(r *http.Request) bool {
+	q := r.URL.Query()
+	return q.Get("preview") == "html" && !q.Has("download")
+}
+
+const maxHTMLPreview = 8 << 20
+
+// ServeHTMLPreview runs the document in a unique origin even when opened outside the viewer.
+// Codex fragments can load the published visualization runtime, including its versioned imports.
+func ServeHTMLPreview(w http.ResponseWriter, r *http.Request, name string, src io.Reader) {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".html", ".htm":
+	default:
+		http.Error(w, "HTML required", http.StatusUnsupportedMediaType)
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(src, maxHTMLPreview+1))
+	if err != nil {
+		http.Error(w, "unreadable file", http.StatusBadRequest)
+		return
+	}
+	if len(b) > maxHTMLPreview {
+		http.Error(w, "HTML preview exceeds 8 MB", http.StatusRequestEntityTooLarge)
+		return
+	}
+	const runtime = "https://persistent.oaistatic.com/plugins/visualize/"
+	h := w.Header()
+	h.Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' "+runtime+
+		"; style-src 'unsafe-inline' "+runtime+"; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "private, no-store")
+	// Archify exports a whole page. Codex normally writes an HTML fragment.
+	start := bytes.TrimSpace(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")))
+	head := bytes.ToLower(start[:min(len(start), 1024)])
+	if !bytes.Contains(head, []byte("<!doctype")) && !bytes.Contains(head, []byte("<html")) {
+		b = append([]byte(htmlFragmentHead), start...)
+	}
+	serveContent(w, r, name, "text/html; charset=utf-8", time.Time{}, bytes.NewReader(b), false)
+}
+
+const htmlFragmentHead = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root {
+  color-scheme: light dark;
+  --background: Canvas;
+  --foreground: CanvasText;
+  --card: Canvas;
+  --card-foreground: CanvasText;
+  --muted: color-mix(in srgb, CanvasText 7%, Canvas);
+  --muted-foreground: color-mix(in srgb, CanvasText 70%, Canvas);
+  --border: color-mix(in srgb, CanvasText 16%, Canvas);
+  --font-size-base: 14px;
+  --blue: #3973c4;
+  --green: #34855d;
+  --orange: #bd6227;
+  --red: #c0444b;
+  --purple: #8053b4;
+  --yellow: #9b7823;
+  --accent: var(--muted);
+  --accent-foreground: CanvasText;
+  --primary: CanvasText;
+  --primary-foreground: Canvas;
+  --viz-series-1: var(--blue);
+  --viz-series-2: var(--orange);
+  --viz-series-3: var(--green);
+  --viz-series-4: var(--purple);
+}
+body { margin: 12px; font: var(--font-size-base)/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+h1, h2, h3, p { margin: 0; }
+section + section { margin-block-start: 12px; }
+.text-small { font-size: 12px; }
+.text-muted { color: var(--muted-foreground); }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+</style>`
 
 func (s *Service) serve(w http.ResponseWriter, r *http.Request, path, typ string, download bool) {
 	f, err := os.Open(path)
@@ -67,6 +154,10 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, path, typ string
 // images and PDF show inline; everything else, and any with ?download, downloads as
 // application/octet-stream.
 func ServePathContent(w http.ResponseWriter, r *http.Request, name string, mtime time.Time, src io.ReadSeeker) {
+	if HTMLPreview(r) {
+		ServeHTMLPreview(w, r, name, src)
+		return
+	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")

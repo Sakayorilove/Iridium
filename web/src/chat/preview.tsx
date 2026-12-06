@@ -1,17 +1,24 @@
 // A file's preview, inside the overlay files.tsx opens (plan "网页", 2026-11-12): its first MB
 // fetched by a Range, as Markdown drawn, a table, code in its language's colours or plain text.
-// Markup (html, svg, xml) only ever as its source. Fetched apart, the first time one opens.
+// HTML runs in a sandboxed frame. Text previews fetch their first bytes separately.
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
+import { Diagram } from "./diagram";
 import { Code } from "./hl";
 import { Markdown } from "./markdown";
 import { parseTable, PREVIEW_BYTES, PREVIEW_ROWS, rangeTotal, textOf, type PreviewKind } from "./preview-lib";
+import { HTMLPreview } from "./html-preview";
 
 type Got = { text: string; cut: boolean } | "binary" | "error";
 
 /** The preview of the file at url (served inline), of kind (not pdf: that opens in a tab). */
 export default function PreviewBody({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
+  if (kind === "html") return <HTMLPreview url={url} name={name} />;
+  return <TextPreview url={url} name={name} kind={kind} />;
+}
+
+function TextPreview({ url, name, kind }: { url: string; name: string; kind: PreviewKind }) {
   const [got, setGot] = useState<Got | undefined>();
   useEffect(() => {
     const stop = new AbortController();
@@ -49,11 +56,12 @@ export default function PreviewBody({ url, name, kind }: { url: string; name: st
 function Shown({ text, name, kind, cut }: { text: string; name: string; kind: PreviewKind; cut: boolean }) {
   if (kind === "markdown") return <Markdown text={text} className="px-5 py-4" />;
   if (kind === "csv" || kind === "tsv") return <Table text={text} sep={kind === "csv" ? "," : "\t"} cut={cut} />;
-  return (
+  const source = (
     <pre className="px-4 py-3 font-mono text-sm leading-[1.55] break-words whitespace-pre-wrap">
       <code>{kind === "code" ? <Code text={text} lang={name} /> : text}</code>
     </pre>
   );
+  return kind === "mermaid" && !cut ? <Diagram source={text} fallback={source} /> : source;
 }
 
 /** A table: its first row the head, kept at the top as the rest scrolls under it. */
